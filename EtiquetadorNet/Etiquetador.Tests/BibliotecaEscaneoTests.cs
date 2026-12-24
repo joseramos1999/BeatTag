@@ -289,7 +289,7 @@ public class BibliotecaEscaneoTests : IDisposable
 
         var llamadas = 0;
         var store = Montar(r => { llamadas++; return LibraryScanner.Recorrer(r); }, _a, _b);
-        Assert.True(store.CargarDesdeCache());
+        Assert.True(await store.CargarDesdeCacheAsync());
 
         Assert.Equal(3, store.Tracks.Count);
         Assert.True(store.IsScanned);
@@ -304,8 +304,40 @@ public class BibliotecaEscaneoTests : IDisposable
 
         var store = Montar(null, _a, _b);
 
-        Assert.False(store.CargarDesdeCache());
+        Assert.False(await store.CargarDesdeCacheAsync());
         Assert.Empty(store.Tracks);
+        Assert.False(store.IsScanned);
+    }
+
+    // La carpeta de descargas ya repartida, o una borrada o en un disco sin conectar: no le falta nada a la
+    // biblioteca, y cada arranque escaneaba entera con las demás pestañas en gris.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Una_carpeta_vacia_o_que_no_esta_no_obliga_a_escanear_al_arrancar(bool existe)
+    {
+        await Montar(null, _a).ScanAsync();
+        var descargas = Path.Combine(_raiz, "Descargas");
+        if (existe) Directory.CreateDirectory(descargas);
+
+        var store = Montar(null, _a, descargas);
+
+        Assert.True(await store.CargarDesdeCacheAsync());
+        Assert.Equal(2, store.Tracks.Count);
+        Assert.True(store.IsScanned);
+    }
+
+    // Con todas vacías no hay nada que publicar: una biblioteca «escaneada» y sin canciones abriría la
+    // aplicación entera sobre nada.
+    [Fact]
+    public async Task Si_no_hay_nada_en_la_cache_no_se_publica_una_biblioteca_vacia()
+    {
+        var descargas = Path.Combine(_raiz, "Descargas");
+        Directory.CreateDirectory(descargas);
+
+        var store = Montar(null, descargas);
+
+        Assert.False(await store.CargarDesdeCacheAsync());
         Assert.False(store.IsScanned);
     }
 
@@ -316,7 +348,7 @@ public class BibliotecaEscaneoTests : IDisposable
     {
         await Montar(null, _a, _b).ScanAsync();
         var store = Montar(null, _a, _b);
-        store.CargarDesdeCache();
+        await store.CargarDesdeCacheAsync();
         var antes = store.Tracks.ToList();
         var avisos = 0;
         store.Changed += () => avisos++;
@@ -332,7 +364,7 @@ public class BibliotecaEscaneoTests : IDisposable
     {
         await Montar(null, _a, _b).ScanAsync();
         var store = Montar(null, _a, _b);
-        store.CargarDesdeCache();
+        await store.CargarDesdeCacheAsync();
         var b1 = store.Tracks.Single(t => t.FileName == "b1.mp3");
         File.Move(Path.Combine(_a, "a2.mp3"), Path.Combine(_a, "a2 (Intro).mp3"));   // renombrado fuera
         var avisos = 0;

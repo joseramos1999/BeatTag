@@ -386,7 +386,7 @@ public sealed class LibraryStore
     /// Comprueba en segundo plano que la biblioteca publicada sigue al día y aplica SOLO las
     /// diferencias. Avisa a las pestañas solo si algo ha cambiado, a diferencia de
     /// <see cref="ScanAsync"/>, que avisa siempre porque hay quien espera ese aviso para refrescarse.
-    /// Pensado para el arranque, después de <see cref="CargarDesdeCache"/>.
+    /// Pensado para el arranque, después de <see cref="CargarDesdeCacheAsync"/>.
     /// </summary>
     public Task VerificarAsync()
     {
@@ -670,11 +670,14 @@ public sealed class LibraryStore
     /// Antes el arranque escaneaba con la aplicación bloqueada: MEDIDO en los registros, 7.774 ms
     /// con el disco de giro en frío y 1.039-4.883 ms en caliente, con todas las pestañas en gris.
     ///
-    /// No publica nada (devuelve false) si alguna carpeta marcada no tiene NADA en la caché: sería
-    /// abrir una biblioteca a la que le falta una carpeta entera, y en ese caso hay que escanear de
-    /// la forma de siempre.
+    /// No publica nada (devuelve false) si a la caché le falta una carpeta entera: una marcada que no
+    /// tiene NADA en ella y sí música en el disco. En ese caso hay que escanear de la forma de siempre.
+    /// Una vacía (las descargas ya repartidas), borrada o en un disco sin conectar no le quita nada a la
+    /// biblioteca: antes obligaba a un escaneo completo, con las demás pestañas en gris, en cada arranque.
+    /// Solo se mira el disco de esas carpetas, y fuera del hilo de la interfaz: preguntar por una unidad
+    /// de red caída puede tardar segundos.
     /// </summary>
-    public bool CargarDesdeCache()
+    public async Task<bool> CargarDesdeCacheAsync()
     {
         if (IsScanning || IsScanned || Tracks.Count > 0) return false;
         var raices = EnabledPaths().OrderBy(r => r.Length).ToList();
@@ -682,7 +685,16 @@ public sealed class LibraryStore
 
         var guardadas = _cache.Guardadas(ruta => raices.FirstOrDefault(r => Rutas.EstaDentroDe(ruta, r)));
         var conCanciones = new HashSet<string>(guardadas.Select(t => t.Folder), StringComparer.OrdinalIgnoreCase);
-        if (raices.Any(r => !conCanciones.Contains(r))) return false;
+        // Sin ninguna canción no hay nada que publicar: quedaría una biblioteca «escaneada» y vacía.
+        if (guardadas.Count == 0) return false;
+        var sinNada = raices.Where(r => !conCanciones.Contains(r)).ToList();
+        if (sinNada.Count > 0)
+        {
+            var generacion = _generacion;
+            if (await Task.Run(() => sinNada.Any(r => RecorrerCarpeta(r, raices).Archivos.Count > 0))) return false;
+            // Mientras se miraba, el usuario ha podido escanear o cambiar las carpetas.
+            if (generacion != _generacion || IsScanning || IsScanned) return false;
+        }
 
         _tracks.Reemplazar(guardadas.OrderBy(t => raices.IndexOf(t.Folder)).ThenBy(t => t.FilePath, StringComparer.OrdinalIgnoreCase));
         IsScanned = true;

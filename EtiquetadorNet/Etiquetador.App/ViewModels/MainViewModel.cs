@@ -358,7 +358,7 @@ public partial class MainViewModel : ViewModelBase
                 // registros: el escaneo de arranque dejaba todas las pestañas en gris 1-8 s (7.774 ms
                 // con el disco de giro en frío). Si la caché no la tiene entera, se escanea como
                 // siempre.
-                if (Engine.Library.CargarDesdeCache()) _ = ComprobarBibliotecaAsync();
+                if (await Engine.Library.CargarDesdeCacheAsync()) _ = ComprobarBibliotecaAsync();
                 else await Library.ScanAsync();
             }
             Enrich.LoadCached();      // rellena la previsualización con lo que ya haya analizado
