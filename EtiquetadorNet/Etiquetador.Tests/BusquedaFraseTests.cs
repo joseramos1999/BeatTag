@@ -188,6 +188,60 @@ public class BusquedaFraseTests
     [InlineData("house sin remixes vocal", "genero=House")]
     [InlineData("house sin remixes de techno", "genero=House")]
     [InlineData("house de más de 120 bpm no remixes", "genero=House; bpm=120-0")]
+    // Con qué empieza o acaba la sesión no dice nada de toda la colección.
+    [InlineData("house, no empezar a más de 110 bpm", "genero=House")]
+    [InlineData("quiero house y no empezar a más de 110 bpm", "genero=House")]
+    [InlineData("house, no empezar a 110 bpm", "genero=House")]
+    [InlineData("no acabar por debajo de 120 bpm", "")]
+    [InlineData("no empieces por encima de 110 bpm", "")]
+    [InlineData("no abrir con temas de más de 110 bpm", "")]
+    [InlineData("no quiero empezar suave", "")]
+    [InlineData("house, no empezar con techno", "genero=House")]
+    [InlineData("que no empiece con techno", "")]
+    [InlineData("no abrir con los 90", "")]
+    [InlineData("no quiero cerrar con temas de Bad Bunny", "")]
+    [InlineData("house, no cerrar con voz", "genero=House")]
+    [InlineData("house que no empiece con voz a 122 bpm", "genero=House; bpm=120-124")]
+    [InlineData("quiero abrir con house, no con techno", "genero=House; momento=apertura")]
+    [InlineData("quiero abrir con house y cerrar con techno", "genero=House, Techno; momento=apertura; momento=cierre")]
+    [InlineData("house que no sea para abrir a 122 bpm", "genero=House; bpm=120-124")]
+    // El límite de lo que se niega se va con ello: «nada en inglés anterior a 2010» no pide «hasta 2009».
+    [InlineData("nada en inglés anterior a 2010", "")]
+    [InlineData("house y nada en inglés anterior a 2010", "genero=House")]
+    [InlineData("nada duro por encima de 130 bpm", "")]
+    [InlineData("en la boda nada duro por encima de 130 bpm", "")]
+    [InlineData("nada con voz por encima de 130 bpm", "voz=instrumental")]
+    [InlineData("todo menos lo duro por encima de 130 bpm", "")]
+    [InlineData("sin nada en inglés anterior a 2010", "")]
+    [InlineData("no quiero baladas en inglés anteriores a 2010", "")]
+    [InlineData("no me gusta lo duro a más de 130 bpm", "")]
+    [InlineData("no quiero escuchar nada duro posterior a 2010", "")]
+    [InlineData("quita el techno que pase de 140 bpm", "")]
+    [InlineData("house, nada de techno que supere los 140 bpm", "genero=House")]
+    [InlineData("house y nada de techno a más de 140 bpm", "genero=House")]
+    [InlineData("house pero no me gusta el techno a más de 140 bpm", "genero=House")]
+    [InlineData("latino pero no reggaeton anterior a 2010", "genero=Latino")]
+    [InlineData("no quiero reggaeton que sea explícito", "")]
+    [InlineData("latino sin colaboraciones con Bad Bunny", "genero=Latino")]
+    [InlineData("house no muy duro a menos de 122 bpm", "genero=House; bpm=0-122")]
+    [InlineData("house no explícito desde 2010", "genero=House; anio=2010-0; letra=limpia")]
+    [InlineData("no explícito desde 2010", "anio=2010-0; letra=limpia")]
+    [InlineData("latino que no sea en inglés desde 2010", "genero=Latino; anio=2010-0")]
+    [InlineData("latino que no sea reggaeton desde 2010", "genero=Latino; anio=2010-0")]
+    [InlineData("house sin voz por encima de 125 bpm", "genero=House; bpm=125-0; voz=instrumental")]
+    [InlineData("reggaeton sin palabrotas que no pase de 100 bpm", "genero=Reggaeton; bpm=0-100; letra=limpia")]
+    // Dos negaciones seguidas no son una.
+    [InlineData("quita las que no pasen de 120 bpm", "")]
+    [InlineData("no me pongas temas que no pasen de 120 bpm", "")]
+    [InlineData("house, menos los que no pasen de 120 bpm", "genero=House")]
+    [InlineData("quita lo que no sea posterior a 2010", "")]
+    [InlineData("quita el techno que no pase de 140 bpm", "")]
+    [InlineData("descarta las que no tengan voz", "")]
+    [InlineData("quita las que no sean instrumentales", "")]
+    [InlineData("quita las que no lleguen a 120 bpm", "bpm=120-0")]
+    [InlineData("nada que no pase de 120 bpm", "bpm=120-0")]
+    [InlineData("no me pongas techno que no soporto a Bad Bunny", "")]
+    [InlineData("no quiero que suba de 128 bpm ni que baje de 120", "bpm=120-128")]
     // Letra y voz: lo contrario también es una condición.
     [InlineData("reggaeton no explícito", "genero=Reggaeton; letra=limpia")]
     [InlineData("reggaeton que no lleve palabrotas", "genero=Reggaeton; letra=limpia")]
@@ -311,6 +365,15 @@ public class BusquedaFraseTests
     [InlineData("sin temas viejos anteriores a 2000", "")]
     [InlineData("quítame lo anterior a 2010", "anio=2010-0")]
     [InlineData("house que no baje el ritmo desde 2010", "genero=House")]
+    // Cuándo se pinchó no es de qué año es la canción.
+    [InlineData("temas que no he pinchado desde 2020", "")]
+    [InlineData("house sin pinchar desde 2010", "genero=House")]
+    [InlineData("que no haya sonado desde 2010", "")]
+    [InlineData("temas que no suenan en la radio desde 2010", "")]
+    [InlineData("temas añadidos desde 2020", "")]
+    [InlineData("no pongas nada desde 2010", "anio=0-2009")]
+    [InlineData("temas para pinchar desde 2010", "anio=2010-0")]
+    [InlineData("música que sonaba antes de 2010", "anio=0-2009")]
     public void La_frase_da_estas_condiciones_y_ninguna_mas(string frase, string esperado)
         => Assert.Equal(esperado, Condiciones(frase));
 
@@ -329,6 +392,7 @@ public class BusquedaFraseTests
     [InlineData("genero", "techno", "techno", "no pinches techno")]
     [InlineData("artista", "Bad Bunny", "Bad Bunny", "sin baladas de Bad Bunny")]
     [InlineData("bpm_min", "140", "más de 140 bpm", "no quiero techno a más de 140 bpm")]
+    [InlineData("anio_max", "2009", "anterior a 2010", "nada en inglés anterior a 2010")]
     public void La_ia_no_puede_proponer_lo_que_la_frase_excluye(string campo, string valor, string cita, string frase)
     {
         var f = Assert.Single(BusquedaIa.DesdeIa(Ia(campo, valor, cita), frase, Voc()));
@@ -344,6 +408,7 @@ public class BusquedaFraseTests
     [InlineData("bpm_max", "95", "no más de 95", "reggaeton de no más de 95")]
     [InlineData("bpm_max", "120", "de 100 a 120", "subir poco a poco de 100 a 120")]
     [InlineData("anio_min", "2010", "desde 2010", "house sin remixes desde 2010")]   // la regla no la pone, pero la frase no la excluye
+    [InlineData("bpm_min", "120", "que no pasen de 120 bpm", "quita las que no pasen de 120 bpm")]
     public void La_ia_si_puede_proponer_lo_que_la_frase_pide(string campo, string valor, string cita, string frase)
         => Assert.True(Assert.Single(BusquedaIa.DesdeIa(Ia(campo, valor, cita), frase, Voc())).Valido);
 
