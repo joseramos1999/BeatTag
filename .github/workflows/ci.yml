@@ -69,20 +69,54 @@ jobs:
         timeout-minutes: 25
         run: ../scripts/pruebas-vigiladas.sh
 
-      # Solo en macOS: comprobar que además se puede PUBLICAR para Apple Silicon. Compilar y pasar
-      # las pruebas no garantiza que el empaquetado salga; es un paso aparte y conviene verlo fallar
-      # por separado.
-      # Monta el BeatTag.app universal (arm64 + Intel). El mismo script que usa la publicación de
-      # una versión, para que lo que se prueba aquí y lo que se entrega sean exactamente lo mismo.
+      # Solo en macOS: comprobar que además se puede PUBLICAR. Compilar y pasar las pruebas no
+      # garantiza que el empaquetado salga; es un paso aparte y conviene verlo fallar por separado.
+      # Monta los dos paquetes, el de Apple Silicon y el de Intel. El mismo script que usa la
+      # publicación de una versión, para que lo que se prueba aquí y lo que se entrega sean
+      # exactamente lo mismo.
       - name: Montar BeatTag.app
         if: matrix.os == 'macos-latest'
         shell: bash
         run: ../scripts/empaquetar-macos.sh
 
-      - name: Guardar el resultado de macOS
+      - name: Guardar el paquete de Apple Silicon
         if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: BeatTag-macos-universal
-          path: BeatTag-macos-universal.tar.gz
+          name: BeatTag-macos-arm64
+          path: BeatTag-macos-arm64.tar.gz
           if-no-files-found: error
+
+      - name: Guardar el paquete de Intel
+        if: matrix.os == 'macos-latest'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: BeatTag-macos-intel
+          path: BeatTag-macos-intel.tar.gz
+          if-no-files-found: error
+
+      # macos-latest es Apple Silicon: aquí solo se puede arrancar el suyo.
+      - name: Arrancar el paquete de Apple Silicon
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: ../scripts/arrancar-macos.sh ../BeatTag-macos-arm64.tar.gz
+
+  # El de Intel se arranca en un equipo con ese procesador, y no con Rosetta en el de Apple Silicon:
+  # es donde va a usarse. macos-26-intel es la etiqueta Intel más reciente (las de macOS 15 se
+  # retiran en noviembre de 2027).
+  arranque-intel:
+    name: macOS (Intel)
+    needs: build-test
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: BeatTag-macos-intel
+
+      - name: Arrancar el paquete de Intel
+        run: scripts/arrancar-macos.sh BeatTag-macos-intel.tar.gz

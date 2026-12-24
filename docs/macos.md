@@ -6,8 +6,9 @@ repositorio es público).
 
 ## Qué funciona ya
 
-En cada commit, un Mac de verdad compila los tres proyectos, pasa **los 566 tests** y genera el
-ejecutable para Apple Silicon. Ese trabajo es bloqueante: si se rompe, el commit sale en rojo.
+En cada commit, un Mac de verdad compila los tres proyectos, pasa **los 566 tests**, genera los dos
+paquetes (Apple Silicon e Intel) y arranca cada uno en un equipo con su procesador. Ese trabajo es
+bloqueante: si se rompe, el commit sale en rojo.
 
 El núcleo entero cruza sin tocarlo — matching, scoring de proveedores, Mp3Gain, comparación de
 huellas, EBU R128, listas M3U8, rekordbox, IA local — y la interfaz también, porque Avalonia es
@@ -72,15 +73,29 @@ Nada de código conocido. Lo que queda es **comprobarlo en un Mac de verdad**.
 ## Cómo conseguir el .app
 
 El paquete lo monta `scripts/empaquetar-macos.sh`, que usan tanto la CI de cada commit como la
-publicación de una versión: así lo que se prueba y lo que se entrega son exactamente lo mismo. Es
-**universal** (Apple Silicon e Intel), así que se le puede pasar a cualquiera sin preguntar antes
-qué Mac tiene.
+publicación de una versión: así lo que se prueba y lo que se entrega son exactamente lo mismo. Son
+**dos paquetes**, uno por procesador:
+
+| Archivo | Para |
+|---|---|
+| `BeatTag-macos-arm64.tar.gz` | Apple Silicon (M1 o posterior) |
+| `BeatTag-macos-intel.tar.gz` | Mac con procesador Intel |
+
+Para saber cuál hace falta: menú Apple → **Acerca de este Mac**. Si pone «Chip: Apple M…», es Apple
+Silicon; si pone «Procesador: … Intel…», es Intel.
+
+Hasta la 1.11.0 era uno solo, universal, y lo esperable es que en Intel no llegara a abrirse (no se
+probó en ninguno): `lipo` une los ejecutables y las bibliotecas nativas, pero no las DLL del runtime de
+.NET, que también van compiladas para un procesador. Las de ese paquete eran todas de Apple Silicon, y
+el runtime no carga las de otro procesador. Por eso `scripts/arrancar-macos.sh` arranca ahora cada
+paquete, y el de Intel en un equipo Intel de GitHub (`macos-26-intel`), sin Rosetta.
 
 ### Para probarlo uno mismo
 
 En **[Actions](https://github.com/joseramos1999/BeatTag/actions)** → la última ejecución de *CI* en
-verde → abajo, en **Artifacts**, descargar **`BeatTag-macos-universal`**. Hay que descomprimir dos
-veces: GitHub envuelve el artefacto en un `.zip` y dentro está el `.tar.gz` con el `BeatTag.app`.
+verde → abajo, en **Artifacts**, descargar **`BeatTag-macos-arm64`** o **`BeatTag-macos-intel`**. Hay
+que descomprimir dos veces: GitHub envuelve el artefacto en un `.zip` y dentro está el `.tar.gz` con
+el `BeatTag.app`.
 
 Requiere sesión iniciada en GitHub: los artefactos de CI no se descargan de forma anónima ni en un
 repositorio público.
@@ -104,10 +119,11 @@ descargar el artefacto de la CI y enviar el `.tar.gz` por el medio que sea: es u
 
 La aplicación no está firmada ni notarizada —eso exige cuenta de desarrollador de Apple— y todo lo
 descargado llega además en cuarentena. macOS dirá *«no se puede abrir porque Apple no puede
-comprobar que no contenga malware»*. Para abrirlo igualmente:
+comprobar que no contenga malware»*. Para abrirlo igualmente (con procesador Intel, el archivo es
+`BeatTag-macos-intel.tar.gz`):
 
 ```bash
-tar -xzf BeatTag-macos-universal.tar.gz
+tar -xzf BeatTag-macos-arm64.tar.gz
 xattr -dr com.apple.quarantine BeatTag.app
 open BeatTag.app
 ```

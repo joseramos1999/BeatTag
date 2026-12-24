@@ -66,6 +66,29 @@ public class PublicacionTests
         Assert.Contains("Etiquetador.Core/AppInfo.cs", release);
     }
 
+    // Las DLL del runtime de .NET van compiladas para un procesador: el paquete «universal» llevaba las
+    // de Apple Silicon también para Intel. Cada uno se monta por separado y se arranca en un equipo con
+    // su procesador, y sin eso no se publica.
+    [Theory]
+    [InlineData("arm64", "macos-latest", "macos")]
+    [InlineData("intel", "macos-26-intel", "arranque-intel")]
+    public void Cada_paquete_de_macOS_se_monta_se_arranca_se_suma_y_se_publica(string procesador, string equipo, string trabajo)
+    {
+        if (Flujos() == null) return;
+        var paquete = $"BeatTag-macos-{procesador}.tar.gz";
+        Assert.Contains($"\n    {procesador}) RID=", Leer(Path.Combine("..", "..", "scripts", "empaquetar-macos.sh")));
+        foreach (var flujo in new[] { "ci.yml", "release.yml" })
+        {
+            var hastaElArranque = Regex.Match(Leer(flujo), $@"^[\s\S]*arrancar-macos\.sh \S*{Regex.Escape(paquete)}").Value;
+            Assert.Contains(equipo, Regex.Matches(hastaElArranque, @"(?:runs-on|- os): (.+)")[^1].Groups[1].Value);
+        }
+
+        var release = Leer("release.yml");
+        Assert.Matches($@"\n  {trabajo}:\n[\s\S]*\n  publicar:\n    needs: \[.*\b{trabajo}\b.*\]", release);
+        Assert.Contains($"${{{{ needs.macos.outputs.{procesador} }}}}  {paquete}\n", release);
+        Assert.Contains($"\n            entregas/macos/{paquete}\n", release);
+    }
+
     // La comprobación de la etiqueta lee la versión con esta misma expresión: si AppInfo cambiara de
     // forma, la publicación fallaría siempre. Se comprueba aquí, que sí se ejecuta en cada commit.
     [Fact]
