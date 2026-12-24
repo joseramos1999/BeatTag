@@ -1,5 +1,6 @@
 using Etiquetador.App.Services;
 using Etiquetador.App.ViewModels;
+using Etiquetador.App.Views;
 using Etiquetador.Core;
 using Etiquetador.Core.Dj;
 using Etiquetador.Core.Pipeline;
@@ -155,5 +156,78 @@ public class CerrarSinDanarTests : IDisposable
         Assert.Contains("cancelad", estado, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(antes, Bytes(canciones));
         Assert.False(vm.Busy);
+    });
+
+    /// <summary>El hilo de la interfaz, llevado a mano: lo que llega espera hasta que la prueba lo ejecuta.</summary>
+    private sealed class InterfazAMano : SynchronizationContext
+    {
+        private readonly System.Collections.Concurrent.BlockingCollection<Action> _cola = new();
+        public override void Post(SendOrPostCallback d, object? state) => _cola.Add(() => d(state));
+        public Action Siguiente() => _cola.TryTake(out var a, TimeSpan.FromSeconds(30)) ? a : throw new TimeoutException("el ajuste no ha avanzado");
+    }
+
+    // Al apagarse el sistema, el hilo de la interfaz ya no vuelve a ejecutar nada: la canción que se
+    // estaba ajustando tiene que quedar anotada sin él, o no se podría deshacer.
+    [Fact]
+    public void La_cancion_a_medio_ajustar_queda_anotada_aunque_la_interfaz_ya_no_responda()
+    {
+        var canciones = Canciones(3);
+        foreach (var c in canciones) File.WriteAllBytes(c.Ruta, Mp3GainSintetico.Tramas(30, _ => 150));
+        var antes = Bytes(canciones);
+        int Cambiadas() => Bytes(canciones).Zip(antes, (a, b) => a.SequenceEqual(b)).Count(igual => !igual);
+        var motor = MotorDePrueba.Crear(_paths.DataDir, new Logger());
+        var vm = new LoudnessViewModel(motor) { Modo = "Nivel de club" };
+        var filas = canciones.Select(c =>
+        {
+            motor.Loudness.Update(c.Ruta, -7.0, -0.2, -0.1);
+            return new LoudnessRow
+            {
+                FileName = c.Nombre, Folder = Path.GetDirectoryName(c.Ruta)!, FilePath = c.Ruta,
+                Lufs = -7.0, PeakDb = -0.2, TruePeakDb = -0.1, Target = vm.Target,
+            };
+        }).ToList();
+
+        var interfaz = new InterfazAMano();
+        var anterior = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(interfaz);
+        try
+        {
+            _ = vm.ApplyAsync(filas);
+            // Cada cosa que llega es que el trabajo de fondo ha terminado. En cuanto hay una canción
+            // cambiada, la interfaz no ejecuta nada más.
+            for (var pendiente = interfaz.Siguiente(); Cambiadas() == 0; pendiente = interfaz.Siguiente()) pendiente();
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(anterior); }
+
+        Assert.Equal(1, Cambiadas());
+        using var fs = new FileStream(Assert.Single(Directory.GetFiles(_paths.UndoDir, "*.jsonl")), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        Assert.Contains(canciones[0].Nombre, Assert.Single(new StreamReader(fs).ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries)));
+        Assert.Equal(-11.5, motor.Loudness.Get(canciones[0].Ruta)!.Value.Lufs, 9);   // y su medida, para que no se repita
+    }
+
+    // Cerrar la sesión de Windows no llega como apagado, y se quedaba detenida en la pregunta.
+    [Fact]
+    public void Cerrar_la_sesion_de_Windows_no_pregunta()
+    {
+        Assert.True(MainWindow.LoCierraElSistema(Avalonia.Controls.WindowCloseReason.OSShutdown));
+        Assert.False(MainWindow.LoCierraElSistema(Avalonia.Controls.WindowCloseReason.WindowClosing));
+        Assert.Equal(OperatingSystem.IsWindows(), MainWindow.LoCierraElSistema(Avalonia.Controls.WindowCloseReason.ApplicationShutdown));
+    }
+
+    // Tras importar no se recorren las carpetas, porque retrasaba el cierre: se releen las escritas.
+    [Fact]
+    public Task Tras_importar_de_rekordbox_la_biblioteca_tiene_lo_escrito() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var canciones = Canciones(3);
+        var store = new LibraryStore(new AppConfig(), () => { }, new ScanCache(_paths.ScanCachePath));
+        store.AddFolder(Path.Combine(_dir, "musica"));
+        await store.ScanAsync();
+        var vm = new MainViewModel(MotorDePrueba.Crear(_paths.DataDir, new Logger(), store));
+
+        await vm.Library.ImportRekordboxAsync(Coleccion(canciones.Take(2)));
+
+        Assert.StartsWith("rekordbox: 2 canciones encontradas · 2 actualizadas", vm.Library.Status);
+        Assert.Equal(new[] { (124u, "8A"), (124u, "8A"), (0u, "") },
+                     store.Tracks.OrderBy(t => t.FileName, StringComparer.Ordinal).Select(t => (t.Bpm, t.KeyCamelot)));
     });
 }

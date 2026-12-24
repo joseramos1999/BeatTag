@@ -454,7 +454,8 @@ public partial class MainViewModel : ViewModelBase
     /// <summary>
     /// Cierre porque el sistema se apaga: no hay tiempo para preguntar, pero lo que esté en marcha
     /// también se cancela para no cortar el guardado de una canción. La espera BLOQUEA a propósito: al
-    /// volver de aquí la ventana se cierra, y lo que escribe en los archivos va en otro hilo.
+    /// volver de aquí la ventana se cierra. Por eso escribir en un archivo y anotarlo para deshacer van
+    /// siempre juntos en otro hilo: lo que quede detrás de un await ya no llega a ejecutarse.
     /// </summary>
     public void CancelarPorApagado(TimeSpan espera)
     {
