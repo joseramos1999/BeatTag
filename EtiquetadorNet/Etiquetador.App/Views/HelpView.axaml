@@ -436,7 +436,7 @@
 
                     <TextBlock Text="Fuentes de datos" FontWeight="Bold" Margin="0,8,0,0" />
                     <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextoSecundario}"
-                               Text="Deezer · Apple Music / iTunes · Spotify · MusicBrainz · Discogs · AcoustID / Chromaprint · IA local vía Ollama (opcional)." />
+                               Text="Deezer · Apple Music / iTunes · Spotify · MusicBrainz · Discogs · AcoustID / Chromaprint · AudD · IA local vía Ollama (opcional)." />
 
                     <TextBlock Text="Tecnologías" FontWeight="Bold" Margin="0,8,0,0" />
                     <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextoSecundario}"

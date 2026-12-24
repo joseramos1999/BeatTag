@@ -87,6 +87,10 @@ public class PublicacionTests
         Assert.Matches($@"\n  {trabajo}:\n[\s\S]*\n  publicar:\n    needs: \[.*\b{trabajo}\b.*\]", release);
         Assert.Contains($"${{{{ needs.macos.outputs.{procesador} }}}}  {paquete}\n", release);
         Assert.Contains($"\n            entregas/macos/{paquete}\n", release);
+
+        // Y es el nombre que busca quien llega a descargarlo.
+        Assert.Contains(paquete, Leer(Path.Combine("..", "..", "README.md")));
+        Assert.Contains(paquete, Leer(Path.Combine("..", "..", "docs", "macos.md")));
     }
 
     // La comprobación de la etiqueta lee la versión con esta misma expresión: si AppInfo cambiara de

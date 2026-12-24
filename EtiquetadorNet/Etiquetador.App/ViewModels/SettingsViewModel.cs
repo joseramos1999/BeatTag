@@ -37,7 +37,7 @@ public sealed record LogLine(DateTime Time, string Message, LogKind Kind)
     public FontWeight Peso => Kind is LogKind.Sum or LogKind.Head ? FontWeight.SemiBold : FontWeight.Normal;
 }
 
-/// <summary>Pestaña Ajustes: claves de API (cifradas DPAPI), caché, prueba de conexión y registro (log).</summary>
+/// <summary>Pestaña Ajustes: claves de API (cifradas), caché, prueba de conexión y registro (log).</summary>
 public partial class SettingsViewModel : ViewModelBase, IEstadoPagina
 {
     private const int MaxLogLines = 500;
@@ -470,7 +470,7 @@ public partial class SettingsViewModel : ViewModelBase, IEstadoPagina
     {
         PushToConfig();
         Status = _engine.SaveConfig(out var error)
-            ? "Ajustes guardados (claves cifradas con DPAPI)."
+            ? "Ajustes guardados (claves cifradas)."
             : "⚠ NO se guardó (config anterior intacta): " + error;
     }
 
