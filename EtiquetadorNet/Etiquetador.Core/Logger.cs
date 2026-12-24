@@ -79,7 +79,7 @@ public sealed class Logger
         WriteFile(DateTime.Now, "INF", new string('=', 70));
     }
 
-    /// <summary>Borra los logs con más de <paramref name="days"/> días para que la carpeta no crezca sin fin.</summary>
+    /// <summary>Borra los registros y los informes de error con más de <paramref name="days"/> días para que la carpeta no crezca sin fin.</summary>
     public static int PruneOldLogs(string logsDir, int days = 30)
     {
         var n = 0;
@@ -87,7 +87,7 @@ public sealed class Logger
         {
             if (!Directory.Exists(logsDir)) return 0;
             var limit = DateTime.Now.AddDays(-days);
-            foreach (var f in Directory.EnumerateFiles(logsDir, "beattag_*.log"))
+            foreach (var f in Directory.EnumerateFiles(logsDir, "beattag_*.log").Concat(Directory.EnumerateFiles(logsDir, "crash_*.log")))
             {
                 try { if (File.GetLastWriteTime(f) < limit) { File.Delete(f); n++; } } catch { }
             }
