@@ -213,7 +213,7 @@ public static class RevisionBandeja
     /// </summary>
     public static (string Clave, string Recortada) ClaveCancion(Track t)
     {
-        var a = TextUtils.NkSinPerderLetras(Descriptors.CleanKeywords(t.Artist));
+        var a = TextUtils.NkArtista(Descriptors.CleanKeywords(t.Artist));
         var (titulo, recortado) = IndiceVersiones.SinVersion(t.Title, IndiceVersiones.ClavesArtista(t.Artist));
         string Clave(string s)
         {

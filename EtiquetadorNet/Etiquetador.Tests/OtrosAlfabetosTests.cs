@@ -69,6 +69,10 @@ public class OtrosAlfabetosTests
         var aviso = Assert.Single(RevisionBandeja.Revisar(descarga, new IndiceCanciones(new[] { enBiblioteca }), IndiceCanciones.Vacio, "", _ => false));
         Assert.Equal(TipoAviso.YaEnBiblioteca, aviso.Tipo);
         Assert.All(PorNombre, m => Assert.Single(DuplicateFinder.Find(new[] { enBiblioteca, descarga }, m)));
+
+        var remix = Tema("Musica", uno, "Dynamite (Remix)");
+        aviso = Assert.Single(RevisionBandeja.Revisar(descarga, new IndiceCanciones(new[] { remix }), IndiceCanciones.Vacio, "", _ => false));
+        Assert.Equal(TipoAviso.OtraVersion, aviso.Tipo);
     }
 
     // «Otra versión» y «Ver sus versiones» parten del mismo título.
