@@ -46,6 +46,32 @@ public static class ReglasCatalogo
     }
 
     /// <summary>
+    /// De quién es el remix que nombra el título de una etiqueta o de la huella («One Kiss (R3HAB Remix)» →
+    /// «r3hab»), o "" si no nombra a nadie: «(Remix)», «(El Remix)», «(2024 Remix)».
+    /// </summary>
+    public static string RemixerDelTitulo(string titulo)
+    {
+        var autor = TextUtils.Nk(RemixParser.Autor(RemixParser.ConAutor(titulo).FirstOrDefault(r => Regex.IsMatch(r.Kind, DeezerProvider.RemixRe)).Remixer));
+        return autor.Length > 2 && !autor.All(char.IsDigit) ? autor : "";
+    }
+
+    /// <summary>El título es el de un remix y lo que da el catálogo no: es la original o el remix de otro.</summary>
+    public static bool CambiaElRemix(string titulo, string enCatalogo)
+        => Regex.IsMatch(titulo, DeezerProvider.RemixRe)
+           && !(Regex.IsMatch(enCatalogo, DeezerProvider.RemixRe) && TextUtils.Nk(enCatalogo).Contains(RemixerDelTitulo(titulo)));
+
+    /// <summary>
+    /// ¿Es un directo? Si el «Live» es del título que se busca («Live Forever»), en él y en el del catálogo
+    /// solo cuenta el que va detrás del paréntesis o del guion: «Live Forever (Live at Knebworth)».
+    /// </summary>
+    public static bool EsDirecto(string titulo, string buscado)
+    {
+        const string antesDeLaVersion = @"^.*?(?=[(\[]|\s[-–—]\s|$)";
+        var delTitulo = Regex.IsMatch(Regex.Match(buscado, antesDeLaVersion).Value, DeezerProvider.LiveRe);
+        return Regex.IsMatch(delTitulo ? Regex.Replace(titulo, antesDeLaVersion, "") : titulo, DeezerProvider.LiveRe);
+    }
+
+    /// <summary>
     /// Parecido mínimo entre títulos para el respaldo aproximado. Estaba en 0,88/0,90 y era
     /// demasiado laxo: medido sobre una tirada real de 12.428 canciones, en la franja 0,88-0,95
     /// entraban temas DISTINTOS que empiezan igual («Carnavalito Style» contra «Carnavalito

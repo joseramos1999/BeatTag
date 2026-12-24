@@ -387,7 +387,8 @@ public sealed class UndoEngine
     /// archivo, y se deja de seguir. Hay que llamarla con las líneas en orden, de la más antigua a la
     /// más reciente. <paramref name="clave"/> dice qué ruta seguida cambió.
     /// </summary>
-    internal static string? Reubicar(string linea, Dictionary<string, string> seguir, out string? clave)
+    /// <param name="recuperados">Nombres a los que ha vuelto una canción de una línea anterior de este mismo manifiesto.</param>
+    internal static string? Reubicar(string linea, Dictionary<string, string> seguir, out string? clave, HashSet<string>? recuperados = null)
     {
         clave = null;
         if (seguir.Count == 0) return null;
@@ -398,10 +399,14 @@ public sealed class UndoEngine
         {
             seguir.Remove(r.Antes);
             seguir.Remove(r.Despues);
-            return null;
+            // Si otra ha podido volver a ese nombre, la canción de esta línea no estaba ahí (se borró o se movió):
+            // se la busca solo por el anterior, o el reintento tomaría a la otra por ella.
+            if (recuperados?.Contains(r.Despues) != true) return null;
+            seguir[r.Despues] = r.Antes;
         }
-        if (!seguir.TryGetValue(r.Antes, out var nueva)) return null;
-        clave = r.Antes;
+        var esperada = r.Renombra ? r.Despues : r.Antes;
+        if (!seguir.TryGetValue(esperada, out var nueva)) return null;
+        clave = esperada;
         if (o!.ContainsKey("OrigPath"))
         {
             o["OrigPath"] = nueva;
@@ -617,17 +622,18 @@ public sealed class UndoEngine
         if (porLinea.Count == 0) return;
         var desde = porLinea.Keys.Min();
         var seguir = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var recuperados = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var j = desde; j < textos.Count; j++)
         {
             // Primero la línea, con lo que venía de antes (si es un renombrado pendiente, deja de
             // seguirse esa ruta), y después la vuelta que empieza en ella: nunca se sigue a sí misma.
             if (seguir.Count > 0 && pendiente[j])
             {
-                var nueva = Reubicar(textos[j], seguir, out _);
+                var nueva = Reubicar(textos[j], seguir, out _, recuperados);
                 if (nueva != null) textos[j] = nueva;
             }
             if (porLinea.TryGetValue(j, out var empiezan))
-                foreach (var v in empiezan) seguir[v.Desde] = v.Hasta;
+                foreach (var v in empiezan) { seguir[v.Desde] = v.Hasta; recuperados.Add(v.Hasta); }
         }
     }
 
@@ -1190,6 +1196,10 @@ public sealed class UndoEngine
         if (path == null) { _log?.Log($"  deshacer: NO encontrado [{Path.GetFileName(r.OrigPath)}]", LogKind.Err); return Outcome.Missing; }
 
         ef.Sellar(path);
+        // Antes de tocar nada: si no puede volver a su nombre, se queda entero como lo dejó la ejecución.
+        if (r.Renamed && path == r.FinalPath && !ComparadorRutas.Instancia.Equals(path, r.OrigPath) && File.Exists(r.OrigPath))
+            throw new IOException("ya hay otro archivo con su nombre anterior");
+
         bool restoredAny = false, skippedAny = false, volumenFallido = false, volumenDevuelto = false;
 
         // El volumen no es un tag: se revierte aplicando la ganancia inversa sobre el propio audio.
@@ -1482,8 +1492,10 @@ public sealed class UndoEngine
         var idx = Tagging.IndicePortada(tf.Tag, imagenes);
         if (huellaPuesta != null)
         {
-            var datos = idx >= 0 ? imagenes[idx].Data?.Data : null;
-            if (datos is not { Length: > 0 } || !string.Equals(Sha1(datos), huellaPuesta, StringComparison.OrdinalIgnoreCase))
+            bool EsLaPuesta(TagLib.IPicture p) => p.Data?.Data is { Length: > 0 } d && string.Equals(Sha1(d), huellaPuesta, StringComparison.OrdinalIgnoreCase);
+            // En un M4A, donde esté: la 1.11.0 la dejaba detrás de una imagen que TagLib lee sin tipo.
+            if (tf.Tag.TagTypes.HasFlag(TagLib.TagTypes.Apple)) idx = imagenes.FindIndex(EsLaPuesta);
+            if (idx < 0 || !EsLaPuesta(imagenes[idx]))
             {
                 _log?.Log($"  deshacer: la carátula se cambió después de aplicar; se conserva la actual [{Path.GetFileName(path)}]", LogKind.No);
                 return (false, true);

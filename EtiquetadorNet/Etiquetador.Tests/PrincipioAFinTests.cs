@@ -130,6 +130,32 @@ public class PrincipioAFinTests : IDisposable
         Assert.All(cadena, c => Assert.Equal(c.Item1, guardadas.Obtener(Ruta(c.Item2))?.Idioma));
     });
 
+    // «Uno» se borra antes de deshacer. «Dos» recupera su nombre, que es el que tenía «Uno»: el siguiente «Deshacer última»
+    // no puede tomarla por ella.
+    [Fact]
+    public Task Deshacer_una_cadena_de_nombres_sin_una_de_sus_canciones() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var motor = await MotorAsync();
+        var vm = new EnrichViewModel(motor) { Overwrite = true };
+        foreach (var (titulo, antes, despues) in new[] { ("Dos", "Fisher - Tema.mp3", "Fisher - Tema (Extended).mp3"), ("Uno", "tema.mp3", "Fisher - Tema.mp3") })
+        {
+            Cancion(Ruta(antes), titulo);
+            var r = new ProcessResult { FilePath = Ruta(antes), Old = antes, New = despues, Title = "Nuevo", Artist = "Fisher", Found = true };
+            var fila = new PreviewRow { Result = r, Old = antes, Apply = true };
+            fila.UpdateFrom(r);
+            vm.Rows.Add(fila);
+        }
+        await vm.AplicarMarcadasAsync(soloVisibles: false);
+        File.Delete(Ruta("Fisher - Tema.mp3"));
+
+        for (var i = 0; i < 3; i++)
+        {
+            await new EnrichViewModel(motor).DeshacerUltimaAsync(_ => Task.FromResult(true));
+            Assert.Equal(["Fisher - Tema.mp3"], EnLaCarpeta());
+            Assert.Equal("Dos", Mp3Fixture.GetTitle(Ruta("Fisher - Tema.mp3")));
+        }
+    });
+
     [Fact]
     public Task Aceptar_sugerencias_en_No_encontradas() => UnSoloHilo.Ejecutar(async () =>
     {

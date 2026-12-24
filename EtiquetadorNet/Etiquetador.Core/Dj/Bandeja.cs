@@ -204,6 +204,8 @@ public static class RevisionBandeja
         (new(@"\bmash\s*-?\s*ups?\b", IC), "mashup"),
         (new(@"\btransicion(?:es)?\b", IC), "transition"),
         (new(@"\bextendid[oa]\b", IC), "extended"),
+        (new(@"\bremastered\b", IC), "remaster"),
+        (new(@"\b(?:128|160|192|224|256|320)\s*k(?:bps)?\b", IC), " "),   // la calidad del archivo, no la versión
         (new(Descriptors.PoolRe, IC), " "),
         // Los dos tempos de una transición, en una sola palabra: «100-128» no es «128-100».
         (new(@"\b(\d{2,3})\s*bpm\b", IC), "$1 "),

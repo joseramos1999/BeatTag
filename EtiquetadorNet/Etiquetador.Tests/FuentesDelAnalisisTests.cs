@@ -64,7 +64,15 @@ public class FuentesDelAnalisisTests : IDisposable
     [InlineData("iTunes", true, false)]
     public async Task El_remix_que_dicen_la_huella_o_la_etiqueta_no_se_cambia_por_la_original(string fuente, bool porHuella, bool estaElRemix)
     {
-        (string Titulo, int Seg)[] pistas = estaElRemix ? [("One Kiss", 46), ("One Kiss (R3HAB Remix)", 2)] : [("One Kiss", 46)];
+        var r = await AnalizarOneKissAsync(fuente, porHuella, estaElRemix ? [("One Kiss", 46), ("One Kiss (R3HAB Remix)", 2)] : [("One Kiss", 46)]);
+
+        Assert.Equal("Calvin Harris - One Kiss (R3HAB Remix).mp3", r.New, ignoreCase: true);
+        Assert.Equal(!estaElRemix, r.Why.StartsWith("revisar", StringComparison.Ordinal));
+    }
+
+    /// <summary>«Track 07.mp3», de 2 segundos, que la etiqueta o la huella llaman «One Kiss (R3HAB Remix)».</summary>
+    private async Task<ProcessResult> AnalizarOneKissAsync(string fuente, bool porHuella, IReadOnlyList<(string Titulo, int Seg)> pistas)
+    {
         string Lista(Func<string, int, string> pista) => string.Join(",", pistas.Select(p => pista(p.Titulo, p.Seg)));
         _m.Red.Responde("api.deezer.com/search", "{\"data\":[" + Lista((t, s) => $$"""{"id":1,"title":"{{t}}","duration":{{s}},"artist":{"name":"Calvin Harris"},"album":{"title":"A","id":7} }""") + "]}")
               .Responde("itunes.apple.com/search", "{\"results\":[" + Lista((t, s) => $$"""{"artistName":"Calvin Harris","trackName":"{{t}}","trackTimeMillis":{{s * 1000}} }""") + "]}")
@@ -80,14 +88,79 @@ public class FuentesDelAnalisisTests : IDisposable
             new Fingerprint(_m.Paths) { FpcalcPath = HuellasDuplicadosTests.ProgramaFalso(_m.Dir, "fpcalc", "echo " + huella, "echo '" + huella + "'") },
             _m.Http, new ArtistExceptions(null, new ArtistAliases()));
 
-        var r = await procesador.ProcessAsync(cancion, isAcapella: false, new ProcessOptions
+        return await procesador.ProcessAsync(cancion, isAcapella: false, new ProcessOptions
         {
             Deezer = fuente == "Deezer", Itunes = fuente == "iTunes", Spotify = fuente == "Spotify", SpotifyId = "id", SpotifySecret = "secreto",
             AcoustId = porHuella, AcoustIdKey = "clave-de-prueba",
         });
+    }
 
-        Assert.Equal("Calvin Harris - One Kiss (R3HAB Remix).mp3", r.New, ignoreCase: true);
-        Assert.Equal(!estaElRemix, r.Why.StartsWith("revisar", StringComparison.Ordinal));
+    // El remix de otro tampoco es el que dicen la huella o la etiqueta: ganaba el primero de la lista, con confianza
+    // alta y marcado. Tampoco lo es la original, aunque dure lo mismo.
+    [Theory]
+    [InlineData("Deezer", true, true)]
+    [InlineData("Deezer", false, true)]
+    [InlineData("iTunes", true, true)]
+    [InlineData("iTunes", false, true)]
+    [InlineData("Spotify", false, true)]
+    [InlineData("Deezer", true, false)]   // el catálogo no lo tiene
+    [InlineData("Deezer", false, false)]
+    [InlineData("iTunes", true, false)]
+    [InlineData("iTunes", false, false)]
+    [InlineData("Spotify", false, false)]
+    public async Task El_remix_que_dicen_la_huella_o_la_etiqueta_no_se_cambia_por_el_de_otro(string fuente, bool porHuella, bool estaElSuyo)
+    {
+        var pistas = new List<(string Titulo, int Seg)> { ("One Kiss (Jauz Remix)", 2) };
+        if (estaElSuyo) pistas.Add(("One Kiss (R3HAB Remix)", 2));
+        if (fuente == "Deezer") pistas.Insert(0, ("One Kiss", 2));
+
+        var r = await AnalizarOneKissAsync(fuente, porHuella, pistas);
+
+        var suyo = r.New.Equals("Calvin Harris - One Kiss (R3HAB Remix).mp3", StringComparison.OrdinalIgnoreCase);
+        var aRevisar = r.Why.StartsWith("revisar", StringComparison.Ordinal);
+        Assert.Equal((estaElSuyo || porHuella, !estaElSuyo), (suyo, aRevisar));
+    }
+
+    // En iTunes, «(DJ Pepe Remix)» sumaba con el remix oficial de cualquiera, y la edición del DJ pasaba a llamarse como él.
+    // Si DJ Pepe solo firma la intro, el remix sí es el publicado.
+    [Theory]
+    [InlineData("Dua Lipa - Levitating (DJ Pepe Remix).mp3", "Levitating")]
+    [InlineData("Dua Lipa - Levitating (Remix) (DJ Pepe Intro).mp3", "Levitating (The Blessed Madonna Remix)")]
+    [InlineData("Dua Lipa - Levitating (Remix) (DJ Pepe Remix).mp3", "Levitating (The Blessed Madonna Remix)")]
+    [InlineData("Dua Lipa - Levitating (The Blessed Madonna Remix).mp3", "Levitating (The Blessed Madonna Remix)")]
+    public async Task En_iTunes_la_edicion_de_un_dj_no_es_el_remix_de_otro(string archivo, string elegida)
+    {
+        _m.Red.Responde("itunes.apple.com/search", """
+            {"results":[{"artistName":"Dua Lipa","trackName":"Levitating","trackTimeMillis":46000,"collectionName":"La original"},
+                        {"artistName":"Dua Lipa","trackName":"Levitating (The Blessed Madonna Remix)","trackTimeMillis":1000,"collectionName":"El remix"}]}
+            """);
+
+        var r = await Procesador().ProcessAsync(Cancion(archivo), isAcapella: false, new ProcessOptions { Deezer = false, Itunes = true });
+
+        Assert.Equal(elegida == "Levitating" ? "La original" : "El remix", r.Album);
+    }
+
+    // «Live» también es parte de títulos: sin él se buscaba «Long», y con él cualquier directo contaba como el pedido.
+    [Theory]
+    [InlineData("Taylor Swift", "Long Live", "Long Live (Taylor's Version)", false)]
+    [InlineData("Taylor Swift", "Long Live", "Long Live (Taylor's Version)", true)]
+    [InlineData("Guns N' Roses", "Live And Let Die", "Live And Let Die (Live)", false)]
+    [InlineData("Queen", "Who Wants To Live Forever", "Who Wants To Live Forever (Live in Budapest)", true)]
+    public async Task Un_titulo_que_lleva_Live_no_pide_un_directo(string artista, string titulo, string otra, bool porEtiqueta)
+    {
+        // En la última la de estudio no dura lo que el archivo y el directo sí.
+        _m.Red.Responde("api.deezer.com/search", $$"""
+            {"data":[{"id":1,"title":"{{otra}}","duration":1,"artist":{"name":"{{artista}}"},"album":{"title":"Otra","id":7} },
+                     {"id":2,"title":"{{titulo}}","duration":{{(artista == "Queen" ? 46 : 1)}},"artist":{"name":"{{artista}}"},"album":{"title":"La suya","id":8} }]}
+            """);
+        var cancion = Cancion(porEtiqueta ? "Pista.mp3" : $"{artista} - {titulo}.mp3");
+        if (porEtiqueta) Mp3Fixture.SetTags(cancion, titulo, artista, null);
+
+        var r = await Procesador().ProcessAsync(cancion, isAcapella: false, new ProcessOptions { Deezer = true });
+
+        Assert.Equal("La suya", r.Album);
+        if (!porEtiqueta) Assert.Contains(_m.Red.Pedidas, p => Uri.UnescapeDataString(p).Contains(titulo.Split(' ')[^1], StringComparison.OrdinalIgnoreCase)
+                                                             && Uri.UnescapeDataString(p).Contains("Live", StringComparison.OrdinalIgnoreCase));
     }
 
     // Con Spotify en pausa por sus 429 no se le pregunta: guardarla como «no encontrada» la cerraba.

@@ -123,7 +123,7 @@ public sealed class SpotifyProvider
 
     /// <param name="wantTool">El archivo es una instrumental o una acapella (ver <see cref="DeezerProvider.SearchAsync"/>).</param>
     public async Task<ProviderResult?> SearchAsync(string artist, string title, string id, string secret,
-        bool wantRemix, bool wantLive, int localDur = 0, bool isEdit = false, CancellationToken ct = default, bool wantTool = false)
+        bool wantRemix, bool wantLive, int localDur = 0, bool isEdit = false, CancellationToken ct = default, bool wantTool = false, string expectedRemixer = "")
     {
         // En pausa no se ha preguntado: cuenta como fallo de red, para que la canción no quede guardada
         // como «no encontrada» (lo mismo que hace ApiClient con un servidor en pausa).
@@ -162,7 +162,7 @@ public sealed class SpotifyProvider
         }
         Sp429 = 0;
 
-        var pick = SelectBest(items, artist, title, wantRemix, wantLive, localDur, isEdit, out var bestSc, wantTool);
+        var pick = SelectBest(items, artist, title, wantRemix, wantLive, localDur, isEdit, out var bestSc, wantTool, expectedRemixer);
         if (pick == null) { SpDiag = "nomatch/" + items.Count; return null; }
         SpDiag = "ok";
 
@@ -198,14 +198,16 @@ public sealed class SpotifyProvider
 
     /// <summary>Selección/scoring pura sobre los items de Spotify (sin fuzzy, como el .ps1).</summary>
     public static JsonNode? SelectBest(JsonArray items, string artist, string title, bool wantRemix, bool wantLive,
-        int localDur, bool isEdit, out double bestSc, bool wantTool = false)
+        int localDur, bool isEdit, out double bestSc, bool wantTool = false, string expectedRemixer = "")
     {
         var na = TextUtils.Nk(artist);
         var nt = TextUtils.Nk(Descriptors.CleanKeywords(title));
         // Misma regla que Deezer: la instrumental o la acapella no es la canción (ver DeezerProvider).
         var pideHerramienta = wantTool || ReglasCatalogo.EsHerramienta(title);
         wantRemix |= Regex.IsMatch(title, DeezerProvider.RemixRe, IC);
-        wantLive |= Regex.IsMatch(title, DeezerProvider.LiveRe, IC);
+        if (ReglasCatalogo.RemixerDelTitulo(title) is { Length: > 0 } delTitulo) expectedRemixer = delTitulo;
+        var remixer = TextUtils.Nk(expectedRemixer);
+        wantLive |= ReglasCatalogo.EsDirecto(title, title);
         JsonNode? pick = null;
         bestSc = -999.0;
 
@@ -222,10 +224,10 @@ public sealed class SpotifyProvider
             var rt = J.S(J.P(x, "name"));
             double sc = 0.0;
             if (rn == nt) sc += 10;
-            else if (wantRemix && rn.Contains(nt) && Regex.IsMatch(rt, DeezerProvider.RemixRe, IC)) sc += 6;
+            else if (wantRemix && rn.Contains(nt) && rn.Contains(remixer) && Regex.IsMatch(rt, DeezerProvider.RemixRe, IC)) sc += 6;
             if (Regex.IsMatch(rt, DeezerProvider.BadRe, IC)) sc -= 9;
             else if (!pideHerramienta && ReglasCatalogo.EsHerramienta(rt)) sc -= 9;
-            if (!wantLive && Regex.IsMatch(rt, DeezerProvider.LiveRe, IC)) sc -= 9;
+            if (!wantLive && ReglasCatalogo.EsDirecto(rt, title)) sc -= 9;
             if (!wantRemix && Regex.IsMatch(rt, DeezerProvider.RemixRe, IC)) sc -= 6;
             if (!wantRemix && !wantLive && Regex.IsMatch(rt, DeezerProvider.VerRe, IC)) sc -= 2;
             sc -= Math.Max(0, rn.Length - nt.Length) * 0.03;
@@ -248,7 +250,7 @@ public sealed class SpotifyProvider
                 if (TextUtils.Nk(J.S(J.P(x, "name"))) == nt)
                 {
                     var rt = J.S(J.P(x, "name"));
-                    if (!Regex.IsMatch(rt, DeezerProvider.BadRe, IC) && (wantLive || !Regex.IsMatch(rt, DeezerProvider.LiveRe, IC)) && (wantRemix || !Regex.IsMatch(rt, DeezerProvider.RemixRe, IC)))
+                    if (!Regex.IsMatch(rt, DeezerProvider.BadRe, IC) && (wantLive || !ReglasCatalogo.EsDirecto(rt, title)) && (wantRemix || !Regex.IsMatch(rt, DeezerProvider.RemixRe, IC)))
                     { pick = x; break; }
                 }
             if (pick == null)

@@ -205,6 +205,28 @@ public class CatalogosPuntuacionTests
         Assert.Equal("The Way I Are", pick?["title"]?.ToString());
     }
 
+    // El «Live» del propio título no pide un directo; el de «(Live)» sí.
+    [Theory]
+    [InlineData("Who Wants To Live Forever", "Who Wants To Live Forever")]
+    [InlineData("Who Wants To Live Forever (Live)", "Who Wants To Live Forever (Live in Budapest)")]
+    public void Deezer_y_Spotify_distinguen_el_Live_del_titulo(string buscado, string elegido)
+    {
+        var dz = Deezer(("Queen", "Who Wants To Live Forever (Live in Budapest)", 240), ("Queen", "Who Wants To Live Forever", buscado == elegido ? 297 : 700));
+        Assert.Equal(elegido, DeezerProvider.SelectBest(dz, "Queen", buscado, false, false, 240, false, out _)?["title"]?.ToString());
+        var sp = Spotify(("Queen", "Who Wants To Live Forever (Live in Budapest)", 240_000));
+        SpotifyProvider.SelectBest(sp, "Queen", buscado, false, false, 240, false, out var sc);
+        Assert.Equal(buscado != elegido, sc >= UmbralRevision);
+    }
+
+    [Theory]
+    [InlineData("One Kiss (Valentino Khan Extended Remix)", "valentinokhan")]
+    [InlineData("One Kiss (Ozuna & Mora Remix)", "ozunamora")]
+    [InlineData("One Kiss (2024 Remix)", "")]
+    [InlineData("One Kiss (El Remix)", "")]
+    [InlineData("One Kiss (Remix)", "")]
+    public void De_quien_es_el_remix_que_nombra_un_titulo(string titulo, string esperado)
+        => Assert.Equal(esperado, ReglasCatalogo.RemixerDelTitulo(titulo));
+
     [Fact]
     public void Itunes_y_Spotify_aplican_la_misma_regla()
     {

@@ -488,7 +488,7 @@ public partial class DuplicatesViewModel : ScanViewModelBase
             var etiquetas = ediciones > 1 ? EdicionesPorAudio.Etiquetas(g.Tracks, alineacion) : null;
             int EdicionDe(Track t) => ediciones > 1 && alineacion!.TryGetValue(t.FilePath, out var a) ? a.Edicion : 0;
 
-            var label = $"{(string.IsNullOrWhiteSpace(g.Artist) ? "¿?" : g.Artist)} - {g.Title}   "
+            var label = $"{(string.IsNullOrWhiteSpace(g.Artist) ? "¿?" : g.Artist)} - {g.Title}{(g.Version.Length > 0 ? $" · {g.Version}" : "")}   "
                         + (ediciones > 1 ? $"({Cuenta(g.Tracks.Count, "archivo", "archivos")} · {ediciones} ediciones)" : $"({g.Tracks.Count} copias)");
 
             // Al agrupar por AUDIO, un grupo reúne el original con sus ediciones de DJ: comparten la

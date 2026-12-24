@@ -582,6 +582,28 @@ public class HistorialDeshacerTests : IDisposable
         Assert.Equal("copia", Mp3Fixture.GetTitle(copia));
     }
 
+    // El segundo no puede volver a su nombre, así que tampoco deja libre el del primero: los dos se quedan enteros como
+    // estaban, y el plan no promete lo contrario. Antes se les devolvían las etiquetas y no el nombre.
+    [Fact]
+    public void Si_uno_no_puede_volver_no_se_promete_el_nombre_que_ocupa()
+    {
+        var tema = Cancion("tema.mp3", "original");
+        var copia = Cancion("tema (1).mp3", "copia");
+        var renombrado = Path.Combine(_musica, "Bad Bunny - Tema.mp3");
+        Escribir("run_20261001_100000.jsonl", Renombrar(tema, renombrado, titulo: "Tema"), Renombrar(copia, tema, titulo: "Copia"));
+        Cancion("tema (1).mp3", "otra descarga");
+
+        var h = Historial;
+        var e = h.Listar().Single();
+        var analisis = h.Analizar(e, null);
+        Assert.Empty(analisis.ADeshacer);
+        Assert.Equal(2, analisis.NombreOcupado.Count);
+
+        var res = new UndoEngine(_paths).UndoLastRun(e.Manifiesto!);
+        Assert.Equal((0, 2), (res.Reverted, res.Errors));
+        Assert.Equal(("Tema", "Copia", "otra descarga"), (Mp3Fixture.GetTitle(renombrado), Mp3Fixture.GetTitle(tema), Mp3Fixture.GetTitle(copia)));
+    }
+
     [Fact]
     public void Se_sabe_si_la_posterior_que_pierde_su_archivo_cambio_el_volumen()
     {

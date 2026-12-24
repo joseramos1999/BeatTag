@@ -67,7 +67,8 @@ public static class FileNameParser
         if (parts.Length >= 2) { fnArtist = parts[0].Trim(); fnTitle = parts[1].Trim(); }
         else { fnArtist = ""; fnTitle = b.Trim(); }
 
-        var qTitle = Descriptors.CleanTitle(fnTitle);
+        // Fuera de un paréntesis, «Live» suele ser del título («Long Live», «Live And Let Die»), y sin él se buscaba otra canción.
+        var qTitle = Descriptors.CleanTitle(fnTitle, conLive: true);
         if (qTitle.Length == 0) qTitle = TextUtils.Rx(@"\([^)]*\)").Replace(fnTitle, "").Trim();
         if (qTitle.Length == 0) qTitle = fnTitle;
 

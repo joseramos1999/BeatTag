@@ -172,6 +172,8 @@ public sealed class DeezerProvider
         int localDur, bool isEdit, out double bestSc, out string bestWhy, Action<string>? trace = null, string expectedRemixer = "",
         bool wantTool = false, Explicitness letra = Explicitness.Unknown)
     {
+        // El remix que nombra el título (la etiqueta, la huella) manda sobre el que nombra el archivo.
+        if (ReglasCatalogo.RemixerDelTitulo(title) is { Length: > 0 } delTitulo) expectedRemixer = delTitulo;
         var nRemixer = TextUtils.Nk(expectedRemixer);
         var na = TextUtils.Nk(artist);
         var nt = TextUtils.Nk(Descriptors.CleanKeywords(title));
@@ -183,13 +185,13 @@ public sealed class DeezerProvider
         // La versión también la puede pedir el propio título: el de la etiqueta o el que da la huella de
         // audio («One Kiss (R3HAB Remix)»), aunque el nombre del archivo no la diga.
         wantRemix |= Regex.IsMatch(title, RemixRe, IC);
-        wantLive |= Regex.IsMatch(title, LiveRe, IC);
+        wantLive |= ReglasCatalogo.EsDirecto(title, title);
         JsonNode? pick = null;
         bestSc = -999.0;
         bestWhy = "";
-        // El desempate por la letra del candidato elegido (ver CoherenciaDeLetra): decide la elección
-        // pero no entra en la confianza que se devuelve.
-        var bestLetra = 0.0;
+        // El desempate del candidato elegido, por la letra (ver CoherenciaDeLetra) y por ser del remezclador
+        // pedido: decide la elección pero no entra en la confianza que se devuelve.
+        var bestDesempate = 0.0;
         // Motivo por el que gana el candidato elegido. Antes solo iba a la traza y se perdia: es
         // justo lo que hace falta para decidir sobre una propuesta dudosa sin abrir el registro.
         var razones = new List<string>();
@@ -220,18 +222,20 @@ public sealed class DeezerProvider
             // remixer) que el archivo ya nombraba. Antes esto valía 0 (solo puntuaba el título idéntico),
             // así que remixes bien identificados se quedaban por debajo del umbral de revisión.
             var esLaVersionPedida = false;
+            var desempate = 0.0;
             if (tn == nt) { sc += 10; why.Add("titulo exacto +10"); }
             else if (nt.Length > 0 && tn.Contains(nt))
             {
                 if (nRemixer.Length > 2 && tn.Contains(nRemixer))
                 {
                     sc += 9; esLaVersionPedida = true; why.Add($"version de '{expectedRemixer}' +9");
+                    desempate = 1.5;   // si dura lo mismo que la original, que vale un punto más por el título
                 }
                 else if (wantRemix && Regex.IsMatch(rt, RemixRe, IC))
                 {
                     sc += 6; esLaVersionPedida = true; why.Add("remix pedido +6");
                 }
-                else if (wantLive && Regex.IsMatch(rt, LiveRe, IC))
+                else if (wantLive && ReglasCatalogo.EsDirecto(rt, title))
                 {
                     sc += 6; esLaVersionPedida = true; why.Add("live pedido +6");
                 }
@@ -251,7 +255,7 @@ public sealed class DeezerProvider
             {
                 sc -= 9; esVersionNoPedida = true; why.Add("instrumental/acapella no pedida -9");
             }
-            if (!wantLive && Regex.IsMatch(rt, LiveRe, IC)) { sc -= 9; esVersionNoPedida = true; why.Add("live no pedido -9"); }
+            if (!wantLive && ReglasCatalogo.EsDirecto(rt, title)) { sc -= 9; esVersionNoPedida = true; why.Add("live no pedido -9"); }
             if (!wantRemix && Regex.IsMatch(rt, RemixRe, IC)) { sc -= 6; esVersionNoPedida = true; why.Add("remix no pedido -6"); }
             if (!wantRemix && !wantLive && Regex.IsMatch(rt, VerRe, IC)) { sc -= 2; why.Add("otra version -2"); }
 
@@ -315,9 +319,9 @@ public sealed class DeezerProvider
                 else why.Add($"dur Δ{dd}s (edit)");
             }
             else why.Add("sin duracion");
-            var letraP = PuntuarLetra(letra, x, why);
+            desempate += PuntuarLetra(letra, x, why);
             trace?.Invoke($"candidato '{J.S(J.P(x, "artist", "name"))} - {rt}' = {sc:0.##}  [{string.Join(", ", why)}]");
-            if (sc + letraP > bestSc + bestLetra) { bestSc = sc; bestLetra = letraP; pick = x; razones = why; }
+            if (sc + desempate > bestSc + bestDesempate) { bestSc = sc; bestDesempate = desempate; pick = x; razones = why; }
         }
         if (pick != null && bestSc <= -8)
         {
@@ -348,7 +352,7 @@ public sealed class DeezerProvider
                 double sc;
                 if (conRemixer) { sc = 9; why.Add($"titulo + version de '{expectedRemixer}' +9"); }
                 else { sc = 5; why.Add("titulo exacto (sin artista en el nombre) +5"); }
-                if (!wantLive && Regex.IsMatch(rt, LiveRe, IC)) { sc -= 9; why.Add("live no pedido -9"); }
+                if (!wantLive && ReglasCatalogo.EsDirecto(rt, title)) { sc -= 9; why.Add("live no pedido -9"); }
                 if (!wantRemix && Regex.IsMatch(rt, RemixRe, IC)) { sc -= 6; why.Add("remix no pedido -6"); }
                 var dur2 = J.I(J.P(x, "duration"));
                 if (localDur > 0 && dur2 > 0)
@@ -381,7 +385,7 @@ public sealed class DeezerProvider
                 var rt = J.S(J.P(x, "title"));
                 var tn = TextUtils.Nk(rt);
                 var noPedida = Regex.IsMatch(rt, BadRe, IC)
-                            || (!wantLive && Regex.IsMatch(rt, LiveRe, IC))
+                            || (!wantLive && ReglasCatalogo.EsDirecto(rt, title))
                             || (!wantRemix && Regex.IsMatch(rt, RemixRe, IC) && !(nRemixer.Length > 2 && tn.Contains(nRemixer)))
                             || (!pideHerramienta && ReglasCatalogo.EsHerramienta(rt));
                 return new ReglasCatalogo.CandidatoAproximado(x!, J.S(J.P(x, "artist", "name")), rt,

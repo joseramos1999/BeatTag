@@ -72,13 +72,13 @@ public static class Descriptors
     }
 
     /// <summary>Limpia un título para query: quita corchetes/paréntesis, descriptores, BPM y clean/dirty.</summary>
-    public static string CleanTitle(string? s)
+    public static string CleanTitle(string? s, bool conLive = false)
     {
         if (string.IsNullOrEmpty(s)) return "";
         s = Rep(s, @"\[[^\]]*\]", " ");
         s = Rep(s, @"\([^)]*\)", " ");
         s = Rep(s, @"[\[\]\(\)]", " ");
-        s = Rep(s, DescRe, " ");
+        s = TextUtils.Rx(DescRe, IC).Replace(s, m => conLive && m.Value.Equals("live", StringComparison.OrdinalIgnoreCase) ? m.Value : " ");
         s = Rep(s, @"\b\d{1,3}\s*bpm\b", " ");
         s = Rep(s, @"\b\d{1,2}[AB]\b", " ");
         s = Rep(s, @"\b(clean|dirty)\b", " ");

@@ -98,6 +98,23 @@ public class AnalysisTests
         Assert.Equal(new[] { 4, 2 }, grupos.Select(g => g.Tracks.Count));
     }
 
+    // La calidad del archivo no es otra versión, ni «Remastered» otra que «Remaster».
+    [Theory]
+    [InlineData("Fisher - Losing It (Extended Mix)", "Fisher - Losing It Extended Mix 320kbps")]
+    [InlineData("Fisher - Losing It (Extended Mix)", "Fisher - Losing It (Extended Mix) 320 kbps")]
+    [InlineData("Fisher - Losing It (Remastered 2011)", "Fisher - Losing It (2011 Remaster)")]
+    public void Duplicados_la_misma_version_escrita_de_otra_forma(string a, string b)
+        => Assert.Single(DuplicateFinder.Find(new[] { a, b }.Select(n => T($@"C:\a\{n}.mp3", "Fisher", "Losing It"))));
+
+    // Dos versiones de la misma canción, cada una con su copia: son dos grupos y salían bajo una sola cabecera.
+    [Theory]
+    [InlineData(DuplicateMode.ArtistTitle, new[] { "clean", "dirty" })]
+    [InlineData(DuplicateMode.ArtistTitleDuration, new[] { "clean 3:20", "dirty 3:20" })]
+    [InlineData(DuplicateMode.TitleOnly, new[] { "" })]
+    public void Duplicados_cada_grupo_dice_su_version(DuplicateMode modo, string[] versiones)
+        => Assert.Equal(versiones, DuplicateFinder.Find(new[] { "(Clean)", "(Clean) (1)", "(Dirty)", "(Dirty) (1)" }.Select(v =>
+            new Track { FilePath = $@"C:\a\Fisher - Losing It {v}.mp3", Artist = "Fisher", Title = "Losing It", DurationSeconds = 200 }), modo).Select(g => g.Version).Order());
+
     [Fact]
     public void Duplicados_ignora_sin_titulo()
     {

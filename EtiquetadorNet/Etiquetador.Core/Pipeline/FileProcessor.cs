@@ -276,6 +276,11 @@ public sealed class FileProcessor
         if (remix.HasRemixer) _log?.Detail($"    remix  -> '{remix.Remixer}' ({remix.Kind})"
             + (remixBusqueda.HasRemixer && remixBusqueda.Remixer != remix.Remixer ? $" · se busca la versión de '{remixBusqueda.Remixer}'" : ""));
         var remixerBusqueda = remixBusqueda.Remixer ?? "";
+        // A iTunes y Spotify se les dice solo si lo que firma es el único remix que nombra el archivo: en «(Remix) (DJ Nev
+        // Intro)» el remix es el publicado, y DJ Nev solo hizo la intro.
+        var firmados = RemixParser.ConAutor(nameForRemix).Count(r => Regex.IsMatch(r.Kind, DeezerProvider.RemixRe));
+        var remixerExigido = Regex.IsMatch(remixBusqueda.Kind ?? "", DeezerProvider.RemixRe)
+                             && Regex.Matches(nameForRemix, DeezerProvider.RemixRe).Count <= Math.Max(1, firmados) ? remixerBusqueda : "";
 
         const string splitArt = @"(?i)\s*(?:,| x | vs\.?| feat\.?| ft\.?)\s*";
         var firstArtist = fnArtist.Length > 0 ? Regex.Split(fnArtist, splitArt)[0].Trim() : "";
@@ -305,20 +310,20 @@ public sealed class FileProcessor
             if (onlyIt || (o.Itunes && dz == null && !onlyDz && !onlySp))
             {
                 Step("iTunes", 0.3);
-                it = await _it.SearchAsync(fnArtist, qTitle, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool).ConfigureAwait(false); if (it != null) variant = "nombre";
-                if (it == null && fnArtist.Length > 0) { it = await _it.SearchAsync(fnTitle, fnArtist, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool).ConfigureAwait(false); if (it != null) variant = "invertido"; }
-                if (it == null && tagTitle.Length > 0 && Nk2(tagArtist, tagTitle) != Nk2(fnArtist, qTitle)) { it = await _it.SearchAsync(tagArtist, tagTitle, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool).ConfigureAwait(false); if (it != null) variant = "tag"; }
-                if (it == null && firstArtist.Length > 0 && firstTitle.Length > 0 && Nk2(firstArtist, firstTitle) != Nk2(fnArtist, qTitle)) { it = await _it.SearchAsync(firstArtist, firstTitle, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool).ConfigureAwait(false); if (it != null) variant = "principal"; }
-                if (it == null && firstTitleArtist.Length > 0 && firstArtist.Length > 0 && Nk2(firstTitleArtist, firstArtist) != Nk2(fnTitle, fnArtist)) { it = await _it.SearchAsync(firstTitleArtist, firstArtist, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool).ConfigureAwait(false); if (it != null) variant = "principal"; }
-                if (it == null && firstTitle.Length > 0) { it = await _it.SearchAsync("", firstTitle, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool).ConfigureAwait(false); if (it != null) variant = "titulo"; }
+                it = await _it.SearchAsync(fnArtist, qTitle, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool, expectedRemixer: remixerExigido).ConfigureAwait(false); if (it != null) variant = "nombre";
+                if (it == null && fnArtist.Length > 0) { it = await _it.SearchAsync(fnTitle, fnArtist, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool, expectedRemixer: remixerExigido).ConfigureAwait(false); if (it != null) variant = "invertido"; }
+                if (it == null && tagTitle.Length > 0 && Nk2(tagArtist, tagTitle) != Nk2(fnArtist, qTitle)) { it = await _it.SearchAsync(tagArtist, tagTitle, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool, expectedRemixer: remixerExigido).ConfigureAwait(false); if (it != null) variant = "tag"; }
+                if (it == null && firstArtist.Length > 0 && firstTitle.Length > 0 && Nk2(firstArtist, firstTitle) != Nk2(fnArtist, qTitle)) { it = await _it.SearchAsync(firstArtist, firstTitle, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool, expectedRemixer: remixerExigido).ConfigureAwait(false); if (it != null) variant = "principal"; }
+                if (it == null && firstTitleArtist.Length > 0 && firstArtist.Length > 0 && Nk2(firstTitleArtist, firstArtist) != Nk2(fnTitle, fnArtist)) { it = await _it.SearchAsync(firstTitleArtist, firstArtist, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool, expectedRemixer: remixerExigido).ConfigureAwait(false); if (it != null) variant = "principal"; }
+                if (it == null && firstTitle.Length > 0) { it = await _it.SearchAsync("", firstTitle, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool, expectedRemixer: remixerExigido).ConfigureAwait(false); if (it != null) variant = "titulo"; }
             }
             if (o.SpotifyId.Length > 0 && o.SpotifySecret.Length > 0
                 && (onlySp || (o.Spotify && dz == null && it == null && !forced)))
             {
                 Step("Spotify", 0.42);
-                sp = await _sp.SearchAsync(fnArtist, qTitle, o.SpotifyId, o.SpotifySecret, wantRemix, wantLive, localDur, isEdit, ct, wantTool).ConfigureAwait(false); if (sp != null) variant = "nombre";
-                if (sp == null && fnArtist.Length > 0) { sp = await _sp.SearchAsync(fnTitle, fnArtist, o.SpotifyId, o.SpotifySecret, wantRemix, wantLive, localDur, isEdit, ct, wantTool).ConfigureAwait(false); if (sp != null) variant = "invertido"; }
-                if (sp == null && tagTitle.Length > 0) { sp = await _sp.SearchAsync(tagArtist, tagTitle, o.SpotifyId, o.SpotifySecret, wantRemix, wantLive, localDur, isEdit, ct, wantTool).ConfigureAwait(false); if (sp != null) variant = "tag"; }
+                sp = await _sp.SearchAsync(fnArtist, qTitle, o.SpotifyId, o.SpotifySecret, wantRemix, wantLive, localDur, isEdit, ct, wantTool, remixerExigido).ConfigureAwait(false); if (sp != null) variant = "nombre";
+                if (sp == null && fnArtist.Length > 0) { sp = await _sp.SearchAsync(fnTitle, fnArtist, o.SpotifyId, o.SpotifySecret, wantRemix, wantLive, localDur, isEdit, ct, wantTool, remixerExigido).ConfigureAwait(false); if (sp != null) variant = "invertido"; }
+                if (sp == null && tagTitle.Length > 0) { sp = await _sp.SearchAsync(tagArtist, tagTitle, o.SpotifyId, o.SpotifySecret, wantRemix, wantLive, localDur, isEdit, ct, wantTool, remixerExigido).ConfigureAwait(false); if (sp != null) variant = "tag"; }
             }
             primary = dz ?? it ?? sp;
             _log?.Detail($"    fuentes-> Deezer={Desc(dz)} · iTunes={Desc(it)} · Spotify={Desc(sp)}"
@@ -353,7 +358,7 @@ public sealed class FileProcessor
                 {
                     var aiA = ai.Artist; var aiT = ai.Title;
                     if (o.Deezer) { dz = await _dz.SearchAsync(aiA, aiT, wantRemix, wantLive, localDur, isEdit, ct, remixerBusqueda, verbatim: manual, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false); if (dz == null && aiA.Length > 0) dz = await _dz.SearchAsync(aiT, aiA, wantRemix, wantLive, localDur, isEdit, ct, remixerBusqueda, verbatim: manual, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false); }
-                    if (dz == null && o.Itunes) { it = await _it.SearchAsync(aiA, aiT, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool).ConfigureAwait(false); if (it == null && aiA.Length > 0) it = await _it.SearchAsync(aiT, aiA, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool).ConfigureAwait(false); }
+                    if (dz == null && o.Itunes) { it = await _it.SearchAsync(aiA, aiT, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool, expectedRemixer: remixerExigido).ConfigureAwait(false); if (it == null && aiA.Length > 0) it = await _it.SearchAsync(aiT, aiA, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool, expectedRemixer: remixerExigido).ConfigureAwait(false); }
                     primary = dz ?? it;
                     if (primary != null) variant = "ia";
                     _log?.Log($"        · IA local propuso: {aiA} - {aiT} (conf {ai.Confidence}) -> {(primary != null ? "VERIFICADO en " + (dz != null ? "Deezer" : "iTunes") : "no verificado en catalogo")}", LogKind.Dim, true);
@@ -402,8 +407,8 @@ public sealed class FileProcessor
                         if (o.Deezer) dz = await _dz.SearchAsync(ac.Artist, ac.Title, false, false, localDur, isEdit, ct, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false);
                         if (dz == null && o.Itunes) it = await _it.SearchAsync(ac.Artist, ac.Title, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool).ConfigureAwait(false);
                         primary = dz ?? it;
-                        // La huella dice qué grabación es: si es un remix, la original que tenga el catálogo no la sustituye.
-                        if (primary != null && Regex.IsMatch(ac.Title, DeezerProvider.RemixRe) && !Regex.IsMatch(primary.Title, DeezerProvider.RemixRe))
+                        // La huella dice qué grabación es: si es un remix, ni la original ni el remix de otro la sustituyen.
+                        if (primary != null && ReglasCatalogo.CambiaElRemix(ac.Title, primary.Title))
                             dz = it = primary = null;
                         if (primary == null) acHit = ac;
                     }
@@ -672,6 +677,8 @@ public sealed class FileProcessor
             if (manual) partes.Add(o.SearchSource.Length > 0 ? $"coincidencia elegida por ti en {o.SearchSource}" : "búsqueda dictada por ti");
             why = string.Join(" · ", partes);
 
+            if (variant == "tag" && ReglasCatalogo.CambiaElRemix(tagTitle, winner.Title))
+                revisar.Add("la etiqueta nombra otro remix");
             // Lo que solo encontró una fuente de rescate no se aplica de oficio: MusicBrainz y AcoustID
             // se consultan precisamente cuando los catálogos principales no dan con la canción.
             if (soloRescate)

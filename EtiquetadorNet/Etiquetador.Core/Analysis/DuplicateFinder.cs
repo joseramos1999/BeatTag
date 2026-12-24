@@ -14,7 +14,8 @@ public enum DuplicateMode
 }
 
 /// <summary>Un grupo de posibles duplicados (misma canción según el criterio elegido).</summary>
-public sealed record DuplicateGroup(string Key, string Artist, string Title, IReadOnlyList<Track> Tracks);
+/// <param name="Version">La versión de sus copias («clean»), o "" si no la nombran o el criterio no la mira.</param>
+public sealed record DuplicateGroup(string Key, string Artist, string Title, IReadOnlyList<Track> Tracks, string Version = "");
 
 /// <summary>Detecta canciones duplicadas por clave normalizada, con distintos criterios.</summary>
 public static class DuplicateFinder
@@ -37,7 +38,7 @@ public static class DuplicateFinder
 
         return (mode == DuplicateMode.TitleOnly ? withTitle.GroupBy(t => KeyOf(t, mode)) : PorVersion(withTitle))
             .Where(g => g.Count() > 1)
-            .Select(g => { var f = g.First(); return new DuplicateGroup(KeyOf(f, mode), f.Artist ?? "", f.Title ?? "", g.ToList()); })
+            .Select(g => { var f = g.First(); return new DuplicateGroup(KeyOf(f, mode), f.Artist ?? "", f.Title ?? "", g.ToList(), mode == DuplicateMode.TitleOnly ? "" : g.Key); })
             .OrderByDescending(g => g.Tracks.Count)
             .ThenBy(g => g.Artist)
             .ToList();
@@ -65,7 +66,7 @@ public static class DuplicateFinder
                 if (j - i > 1)
                 {
                     var run = sorted.GetRange(i, j - i);
-                    result.Add(new DuplicateGroup(KeyOf(run[0]), run[0].Artist ?? "", run[0].Title ?? "", run));
+                    result.Add(new DuplicateGroup(KeyOf(run[0]), run[0].Artist ?? "", run[0].Title ?? "", run, $"{g.Key} {run[0].Duration}".Trim()));
                 }
                 i = j;
             }

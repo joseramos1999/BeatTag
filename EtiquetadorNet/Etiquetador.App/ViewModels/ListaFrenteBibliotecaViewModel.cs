@@ -1107,14 +1107,10 @@ public sealed class IndiceBiblioteca
     private static bool EsEseRemix(Copia copia, string pedido)
     {
         var exigidas = Autor(pedido).ToHashSet();
-        var firmado = exigidas.Count > 0;
-        if (!firmado)
-        {
-            if (copia.Orden != OrdenRemix) return false;
-            exigidas = pedido.Split(' ').Where(p => p is not ("remix" or "rmx") && EsRemix(p)).ToHashSet();
-        }
+        if (exigidas.Count == 0 && copia.Orden != OrdenRemix) return false;
+        exigidas.UnionWith(pedido.Split(' ').Where(p => p is not ("remix" or "rmx") && EsRemix(p)));
         return exigidas.Count == 0
-            || copia.Remixes.Any(r => (EsRemix(r) || !EsRemix(pedido) || firmado && r.Split(' ').Contains("mix")) && exigidas.IsSubsetOf(r.Split(' ')));
+            || copia.Remixes.Any(r => (EsRemix(r) || !EsRemix(pedido) || r.Split(' ').Contains("mix")) && exigidas.IsSubsetOf(r.Split(' ')));
     }
 
     private static readonly Regex Invitados = new(@"\b(?:feat|ft|featuring|with|con)\b.*$", RegexOptions.CultureInvariant);

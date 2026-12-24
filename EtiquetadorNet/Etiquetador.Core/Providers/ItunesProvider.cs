@@ -16,7 +16,7 @@ public sealed class ItunesProvider
     /// <param name="wantRemix">El archivo es un remix: sin esto, un remix del catálogo no entra por el respaldo aproximado.</param>
     /// <param name="wantTool">El archivo es una instrumental o una acapella (ver <see cref="DeezerProvider.SearchAsync"/>).</param>
     public async Task<ProviderResult?> SearchAsync(string artist, string title, int localDur = 0, bool isEdit = false, CancellationToken ct = default, bool verbatim = false,
-        bool wantRemix = false, bool wantTool = false)
+        bool wantRemix = false, bool wantTool = false, string expectedRemixer = "")
     {
         var kw = verbatim ? Descriptors.BuildKwVerbatim(artist, title) : Descriptors.BuildKw(artist, title);
         if (kw.Length == 0) kw = Descriptors.CleanKeywords(title);
@@ -27,7 +27,7 @@ public sealed class ItunesProvider
         var results = J.A(J.P(r, "results"));
         if (results == null || results.Count == 0) return null;
 
-        var pick = SelectBest(results, artist, title, localDur, isEdit, out var bestSc, wantRemix, wantTool);
+        var pick = SelectBest(results, artist, title, localDur, isEdit, out var bestSc, wantRemix, wantTool, expectedRemixer);
         if (pick == null) return null;
 
         var rd = J.S(J.P(pick, "releaseDate"));
@@ -48,7 +48,7 @@ public sealed class ItunesProvider
     }
 
     public static JsonNode? SelectBest(JsonArray results, string artist, string title, int localDur, bool isEdit, out int bestSc,
-        bool wantRemix = false, bool wantTool = false)
+        bool wantRemix = false, bool wantTool = false, string expectedRemixer = "")
     {
         var na = TextUtils.Nk(artist);
         var nt = TextUtils.Nk(Descriptors.CleanKeywords(title));
@@ -58,6 +58,8 @@ public sealed class ItunesProvider
         // Misma regla que Deezer: la instrumental o la acapella no es la canción (ver DeezerProvider).
         var pideHerramienta = wantTool || ReglasCatalogo.EsHerramienta(title);
         wantRemix |= Regex.IsMatch(title, DeezerProvider.RemixRe, IC);
+        if (ReglasCatalogo.RemixerDelTitulo(title) is { Length: > 0 } delTitulo) expectedRemixer = delTitulo;
+        var remixer = TextUtils.Nk(expectedRemixer);
 
         foreach (var x in results)
         {
@@ -70,7 +72,7 @@ public sealed class ItunesProvider
 
             int sc = 0;
             if (rn == nt) sc += 10;
-            else if (wantRemix && rn.Contains(nt) && Regex.IsMatch(J.S(J.P(x, "trackName")), DeezerProvider.RemixRe, IC)) sc += 6;
+            else if (wantRemix && rn.Contains(nt) && rn.Contains(remixer) && Regex.IsMatch(J.S(J.P(x, "trackName")), DeezerProvider.RemixRe, IC)) sc += 6;
             if (!wantVer && (Regex.IsMatch(J.S(J.P(x, "trackName")), BadRe, IC) || Regex.IsMatch(J.S(J.P(x, "collectionName")), BadRe, IC))) sc -= 8;
             else if (!pideHerramienta && ReglasCatalogo.EsHerramienta(J.S(J.P(x, "trackName")))) sc -= 9;
             var remixNoPedido = !wantRemix && Regex.IsMatch(J.S(J.P(x, "trackName")), DeezerProvider.RemixRe, IC);

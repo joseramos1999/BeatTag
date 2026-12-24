@@ -29,6 +29,14 @@ public class DuplicadosEdicionesTests : IDisposable
             esPrioritaria: _ => false,
             alineacion: alineacion);
 
+    [Fact]
+    public void La_cabecera_dice_de_que_version_es_el_grupo()
+    {
+        Track[] copias = [Pista(@"E:\Musica\a.mp3", 320, 193), Pista(@"E:\Musica\b.mp3", 192, 193)];
+        var (filas, _) = Filas([new("k", "Fisher", "Losing It", copias, "clean"), new("k", "Fisher", "Losing It", copias)], null, porAudio: false);
+        Assert.Equal(["Fisher - Losing It · clean   (2 copias)", "Fisher - Losing It   (2 copias)"], filas.Select(f => f.Group).Distinct());
+    }
+
     // Original en dos copias, una Extended y otra edición sin descriptor en el nombre: la copia peor
     // del Original es la única sobrante. Las otras dos son las únicas de su edición y se conservan,
     // diciendo por qué.

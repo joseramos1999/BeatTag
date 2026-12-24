@@ -550,11 +550,12 @@ public sealed class HistorialDeshacer
         var elegidos = Cambios(ejecucion)
             .Where(c => c.Estado == EstadoCambio.Pendiente && c.Legible && (elegidas == null || elegidas.Contains(c.Huella)))
             .ToList();
-        // Nombres que dejan libres los renombrados elegidos de esta misma ejecución al deshacerse.
+        // Nombres que dejan libres los renombrados de esta misma ejecución que sí se van a deshacer.
         // Por ejemplo, al aplicar: «tema.mp3» pasa a «Artista - Tema.mp3» y, en la misma
         // ejecución, «tema (1).mp3» pasa a «tema.mp3». Deshacer va del último registro al primero,
-        // así que el segundo deja libre «tema.mp3» antes de que el primero vuelva a él.
-        var liberados = new HashSet<string>(elegidos.Where(c => c.Renombra).Select(c => c.Despues), StringComparer.OrdinalIgnoreCase);
+        // así que el segundo deja libre «tema.mp3» antes de que el primero vuelva a él. En ese orden se miran.
+        var liberados = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        elegidos.Reverse();
 
         todas ??= Listar();
         var grupos = Agrupar();
@@ -640,6 +641,7 @@ public sealed class HistorialDeshacer
                 continue;
             }
             aDeshacer.Add(cambio);
+            if (cambio.Renombra) liberados.Add(cambio.Despues);
             if (tocan.Count > 0) solapes.Add(new SolapeDeshacer(cambio, tocan, compartidos.ToList(), cambio.Renombra, volumen));
             if (!File.Exists(cambio.Despues) && !File.Exists(cambio.Antes)) noEncontrados.Add(cambio);
         }
