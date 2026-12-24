@@ -38,6 +38,8 @@
             <!-- Solo para el envío a la papelera: con miles de canciones seleccionadas puede durar minutos. -->
             <Button Grid.Column="1" Content="Cancelar el envío" Command="{Binding CancelarCommand}" IsVisible="{Binding EnviandoPapelera}"
                     Margin="8,0,0,0" ToolTip.Tip="Para entre un archivo y el siguiente. Lo ya enviado se queda en la papelera y sale de la biblioteca." />
+            <Button Grid.Column="1" Content="Cancelar la importación" Command="{Binding CancelarCommand}" IsVisible="{Binding Importando}"
+                    Margin="8,0,0,0" ToolTip.Tip="Para entre una canción y la siguiente. Lo ya importado se queda y se puede deshacer desde Enriquecer." />
         </Grid>
 
         <!-- El menú contextual se monta en el código: sus opciones dependen de cuántas filas hay seleccionadas. -->

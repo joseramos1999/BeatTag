@@ -216,6 +216,8 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
         if (IsBusy) { Status = "Hay un proceso en curso; espera a que termine."; return; }
 
         _engine.ReleaseAudio();   // el reproductor mantiene el archivo abierto y el renombrado fallaría
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
         IsBusy = true;
         Status = filas.Count == 1 ? $"Aplicando «{filas[0].Suggestion}»…" : $"Aplicando {filas.Count} sugerencias…";
         _engine.Logger.Head($"Sugerencias de la IA aceptadas por el usuario: {filas.Count}");
@@ -232,6 +234,8 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
         {
             foreach (var row in filas)
             {
+                // Solo entre una canción y la siguiente: lo empezado se termina y se anota.
+                if (ct.IsCancellationRequested) break;
                 tocadas.Add(row.FilePath);
                 var titulo = row.AiVersion.Trim().Length > 0 ? $"{row.AiTitle} ({row.AiVersion.Trim()})" : row.AiTitle;
                 var info = new ProcessResult
@@ -284,11 +288,13 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
             // M12: se releen solo los archivos tocados (nombre de antes y de después), no todas las carpetas.
             await _engine.Library.RefrescarAsync(tocadas);
 
+            var sinEmpezar = filas.Count - hechas - sinRenombrar - fallidas;
             Status = ResumenSugerencias(filas.Count, hechas, sinRenombrar, fallidas, filas[0], ultimo)
+                   + (sinEmpezar > 0 ? $" · Cancelado: {(sinEmpezar == 1 ? "1 sigue" : $"{sinEmpezar} siguen")} en la lista sin cambios" : "")
                    + (sinHistorial > 0 ? $"  ⚠ {sinHistorial} no quedaron anotadas: esos cambios no se pueden deshacer." : "");
         }
         catch (Exception e) { Status = "Error al aplicar la sugerencia: " + e.Message; }
-        finally { IsBusy = false; }
+        finally { IsBusy = false; _cts.Dispose(); _cts = null; }
     }
 
     /// <summary>

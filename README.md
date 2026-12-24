@@ -148,7 +148,7 @@ Reescritura en **C# / .NET 10 + Avalonia** de la app original en PowerShell. Win
   Artista) y **poner o corregir el género por carpeta y por artista**, con el estilo que indique la
   propia versión por delante. Ver [IA local](#-ia-local-opcional).
 - **Estadísticas**: reparto de la biblioteca por BPM, género, calidad, década y Clean/Explícito.
-- **Importar rekordbox**: trae BPM y clave musical desde un XML de rekordbox.
+- **Importar rekordbox**: trae BPM y clave musical desde un XML de rekordbox. Se puede cancelar a mitad.
 - **rekordbox**: una página que compara la colección exportada de rekordbox con la biblioteca,
   repara las rutas rotas sin perder los cue points y lleva a rekordbox las listas de BeatTag (ver
   «rekordbox y los cue points», más abajo).

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Collections;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -217,21 +218,29 @@ public partial class FichasViewModel : ScanViewModelBase, IPaginaVisible
     {
         if (IsBusy || Seleccion.Count == 0) return;
         var rutas = Seleccion.Select(r => r.FilePath).ToList();
+        using var cts = new CancellationTokenSource();
+        _cts = cts;
         IsBusy = true;
         Status = $"Escribiendo la ficha en el comentario de {rutas.Count} canción(es)…";
         try
         {
             _engine.ReleaseAudio();
-            var res = await Task.Run(() => _engine.VolcarFichasAlComentario(rutas));
+            var res = await Task.Run(() => _engine.VolcarFichasAlComentario(rutas, cts.Token));
             Status = TextoVolcado(res);
         }
         catch (Exception e) { Status = "Error al escribir el comentario: " + e.Message; }
-        finally { IsBusy = false; }
+        finally { _cts = null; IsBusy = false; }
     }
+
+    private CancellationTokenSource? _cts;
+
+    /// <summary>Para la escritura en los comentarios entre un archivo y el siguiente. Lo usa también el cierre de la ventana.</summary>
+    [RelayCommand]
+    public void Cancelar() => _cts?.Cancel();
 
     internal static string TextoVolcado(AppEngine.ResultadoVolcado res)
     {
-        var texto = $"Comentario actualizado en {res.Escritas} canción(es)";
+        var texto = (res.Cancelado ? "Escritura cancelada. " : "") + $"Comentario actualizado en {res.Escritas} canción(es)";
         if (res.SinCambio > 0) texto += $" · {res.SinCambio} ya estaban al día";
         if (res.Fallos.Count > 0) texto += $" · {res.Fallos.Count} no se pudieron escribir (detalle en el registro)";
         if (res.Detenido.Length > 0) texto += " · ⚠ " + res.Detenido.TrimEnd('.');   // se paró sin poder anotar para deshacer

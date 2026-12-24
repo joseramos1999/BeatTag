@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using Avalonia.Data.Converters;
 using System.ComponentModel;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -189,9 +190,11 @@ public partial class MainViewModel : ViewModelBase
                 {
                     // Cancelar: el envío a la papelera se detiene entre un archivo y el siguiente al
                     // cerrar, en lugar de esperar 15 s y cortarse a medias (hallazgo rendimiento-3).
-                    // En la Bandeja, también el paso a la biblioteca.
+                    // En Biblioteca, también la importación de rekordbox; en la Bandeja, el paso a la
+                    // biblioteca. Toda página que escriba en un lote de canciones necesita su Cancelar:
+                    // sin él, cerrar corta el guardado de una y le daña el audio.
                     new() { Indice = 0,  Icono = "📚", Nombre = "Biblioteca", Vm = Library, Ocupada = () => Library.IsBusy,
-                            Cancelar = Library.CancelarPapelera },
+                            Cancelar = Library.Cancelar },
                     new() { Indice = 13, Icono = "📥", Nombre = "Bandeja de entrada", Vm = Bandeja, Ocupada = () => Bandeja.IsBusy,
                             Cancelar = Bandeja.Cancelar },
                     new() { Indice = 2,  Icono = "✏",  Nombre = "Editor",     Vm = Editor, Ocupada = () => Editor.IsBusy },
@@ -215,7 +218,8 @@ public partial class MainViewModel : ViewModelBase
                             Cancelar = () => NotFound.CancelCommand.Execute(null) },
                     new() { Indice = 7,  Icono = "🎤", Nombre = "Comprobar audio", Vm = Identify, Ocupada = () => Identify.IsBusy,
                             Cancelar = () => Identify.CancelCommand.Execute(null) },
-                    new() { Indice = 14, Icono = "🎚", Nombre = "Ficha DJ", Vm = Fichas, Ocupada = () => Fichas.IsBusy },
+                    new() { Indice = 14, Icono = "🎚", Nombre = "Ficha DJ", Vm = Fichas, Ocupada = () => Fichas.IsBusy,
+                            Cancelar = Fichas.Cancelar },
                 },
             },
             new()
@@ -438,14 +442,33 @@ public partial class MainViewModel : ViewModelBase
     public async Task CancelarParaCerrarAsync()
     {
         Cerrando = true;
+        CancelarLoQueEstaEnMarcha();
+        if (!await EsperarAQueTermineAsync(() => Busy, EsperaAlCerrar, TimeSpan.FromMilliseconds(100)))
+            Engine.Logger.Err($"El proceso no terminó en {EsperaAlCerrar.TotalSeconds:0} s; se cierra guardando lo que haya.");
+        GuardarAlCerrar();
+    }
+
+    /// <summary>Lo que se espera con el sistema apagándose: da para terminar la canción en curso.</summary>
+    public static readonly TimeSpan EsperaAlApagar = TimeSpan.FromSeconds(1.5);
+
+    /// <summary>
+    /// Cierre porque el sistema se apaga: no hay tiempo para preguntar, pero lo que esté en marcha
+    /// también se cancela para no cortar el guardado de una canción. La espera BLOQUEA a propósito: al
+    /// volver de aquí la ventana se cierra, y lo que escribe en los archivos va en otro hilo.
+    /// </summary>
+    public void CancelarPorApagado(TimeSpan espera)
+    {
+        CancelarLoQueEstaEnMarcha();
+        Thread.Sleep(espera);
+        GuardarAlCerrar();
+    }
+
+    private void CancelarLoQueEstaEnMarcha()
+    {
         var pagina = Paginas.FirstOrDefault(p => p.Indice == BusyTabIndex);
         Engine.Logger.Head($"Cerrando con un proceso en marcha en «{pagina?.Nombre ?? BusyWhat}»: se cancela y se guarda lo hecho.");
         try { pagina?.Cancelar?.Invoke(); }
         catch (Exception e) { Engine.Logger.Error("No se pudo cancelar el proceso al cerrar", e); }
-
-        if (!await EsperarAQueTermineAsync(() => Busy, EsperaAlCerrar, TimeSpan.FromMilliseconds(100)))
-            Engine.Logger.Err($"El proceso no terminó en {EsperaAlCerrar.TotalSeconds:0} s; se cierra guardando lo que haya.");
-        GuardarAlCerrar();
     }
 
     /// <summary>

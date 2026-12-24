@@ -1684,6 +1684,8 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
     {
         if (IsBusy || ejecucion.Manifiesto is not { } manifiesto) return null;
         _engine.ReleaseAudio();   // deshacer también renombra: el archivo no puede estar sonando
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
         IsBusy = true;
         var cuantos = huellas?.Count ?? ejecucion.Pendientes;
         Status = $"Deshaciendo {(cuantos == 1 ? "1 cambio" : $"{cuantos} cambios")} de «{ejecucion.TipoTexto}»…";
@@ -1691,8 +1693,6 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                           + (huellas == null ? "todo lo pendiente" : $"{huellas.Count} cambio(s) elegidos") + "…");
         UndoResult res;
         var vuelven = 0;
-        _cts = new CancellationTokenSource();
-        var ct = _cts.Token;
         try
         {
             try { res = await Task.Run(() => _engine.DeshacerCambios(manifiesto, huellas, ct)); }

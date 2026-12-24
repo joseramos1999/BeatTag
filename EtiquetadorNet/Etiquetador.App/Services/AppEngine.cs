@@ -1161,8 +1161,9 @@ public sealed class AppEngine
 
     /// <param name="UndoErr">Cambios que están en disco y NO quedaron anotados para deshacer ("" si ninguno).</param>
     /// <param name="Detenido">Por qué se paró porque el historial no se podía escribir, o "" (hallazgo M10).</param>
+    /// <param name="Cancelado">Se paró a petición del usuario antes de llegar a la última.</param>
     public sealed record ResultadoVolcado(int Escritas, int SinCambio, IReadOnlyList<string> Fallos, string UndoErr,
-                                          string Detenido = "");
+                                          string Detenido = "", bool Cancelado = false);
 
     /// <summary>
     /// Copia la ficha de cada archivo a su comentario, conservando lo que el comentario ya tenía.
@@ -1170,28 +1171,32 @@ public sealed class AppEngine
     /// Es la única acción de las fichas que toca la música, y por eso queda anotada para deshacer
     /// como cualquier otra escritura: cada cambio se anota ANTES de hacerlo, y si el historial no se
     /// puede escribir no se toca ningún archivo más. Hay que llamarla fuera del hilo de la interfaz y
-    /// con el reproductor parado (<see cref="ReleaseAudio"/>).
+    /// con el reproductor parado (<see cref="ReleaseAudio"/>). <paramref name="ct"/> se mira solo entre
+    /// un archivo y el siguiente: cortar un guardado a mitad (al cerrar la ventana) daña el audio.
     /// </summary>
-    public ResultadoVolcado VolcarFichasAlComentario(IReadOnlyList<string> rutas)
+    public ResultadoVolcado VolcarFichasAlComentario(IReadOnlyList<string> rutas, CancellationToken ct = default)
     {
         ResultadoVolcado res;
         using (var manifiesto = ManifiestoDeshacer.Abrir(Paths.NuevoManifiesto(), out var error))
-            res = VolcarComentarios(rutas, r => Fichas.Obtener(r), manifiesto, error, SeguirArchivo, Logger);
+            res = VolcarComentarios(rutas, r => Fichas.Obtener(r), manifiesto, error, SeguirArchivo, Logger, ct);
         GuardarCachesDeAudio();
         return res;
     }
 
     /// <summary>El bucle de <see cref="VolcarFichasAlComentario"/>, aparte para poder probar qué pasa si el historial falla.</summary>
     internal static ResultadoVolcado VolcarComentarios(IReadOnlyList<string> rutas, Func<string, FichaDj?> fichaDe,
-        IHistorialDeshacer? historial, string errorHistorial, Action<string, string, SelloArchivo>? seguir, Logger? log)
+        IHistorialDeshacer? historial, string errorHistorial, Action<string, string, SelloArchivo>? seguir, Logger? log,
+        CancellationToken ct = default)
     {
         int escritas = 0, sinCambio = 0;
         var fallos = new List<string>();
         if (historial == null)
             return new ResultadoVolcado(0, 0, fallos, "", SinHistorial(errorHistorial, log));
 
+        var cancelado = false;
         foreach (var ruta in rutas)
         {
+            if (ct.IsCancellationRequested) { cancelado = true; break; }
             try
             {
                 SelloArchivo? sello = null;
@@ -1227,8 +1232,8 @@ public sealed class AppEngine
                 log?.Log($"Ficha al comentario: {Path.GetFileName(ruta)}: {e.Message}", LogKind.Err);
             }
         }
-        log?.Detail($"Fichas al comentario: {escritas} escritas · {sinCambio} ya estaban al día · {fallos.Count} fallos.");
-        return new ResultadoVolcado(escritas, sinCambio, fallos, "");
+        log?.Detail($"Fichas al comentario: {escritas} escritas · {sinCambio} ya estaban al día · {fallos.Count} fallos{(cancelado ? " · cancelado" : "")}.");
+        return new ResultadoVolcado(escritas, sinCambio, fallos, "", Cancelado: cancelado);
     }
 
     /// <summary>Opciones de proceso a partir de la config actual.</summary>
