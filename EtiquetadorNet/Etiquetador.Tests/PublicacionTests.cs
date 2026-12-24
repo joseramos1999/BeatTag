@@ -88,8 +88,11 @@ public class PublicacionTests
         Assert.Contains($"${{{{ needs.macos.outputs.{procesador} }}}}  {paquete}\n", release);
         Assert.Contains($"\n            entregas/macos/{paquete}\n", release);
 
-        // Y es el nombre que busca quien llega a descargarlo.
-        Assert.Contains(paquete, Leer(Path.Combine("..", "..", "README.md")));
+        // Y es el nombre que busca quien llega a descargarlo, junto al macOS que exige el paquete.
+        var minimo = Regex.Match(Leer(Path.Combine("..", "..", "scripts", "empaquetar-macos.sh")),
+                                 @"LSMinimumSystemVersion</key>\s*<string>(\d+)").Groups[1].Value;
+        foreach (var texto in new[] { Leer(Path.Combine("..", "..", "README.md")), release })
+            Assert.Matches($@"\n.*macOS {minimo} o más reciente.*`{Regex.Escape(paquete)}`", texto);
         Assert.Contains(paquete, Leer(Path.Combine("..", "..", "docs", "macos.md")));
     }
 

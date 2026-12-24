@@ -180,8 +180,8 @@ La versión compilada se publica en la página de **[Releases](../../releases)**
 | Sistema | Archivo |
 |---|---|
 | Windows 10/11 (x64) | `BeatTag.exe`, un solo archivo |
-| macOS con Apple Silicon (M1 o posterior) | `BeatTag-macos-arm64.tar.gz` |
-| macOS con procesador Intel | `BeatTag-macos-intel.tar.gz` |
+| macOS 12 o más reciente, con Apple Silicon (M1 o posterior) | `BeatTag-macos-arm64.tar.gz` |
+| macOS 12 o más reciente, con procesador Intel | `BeatTag-macos-intel.tar.gz` |
 
 En macOS, la primera vez hay que autorizarla, porque no está notarizada por Apple. Descomprime el
 archivo, intenta abrir `BeatTag.app` y después ve a **Ajustes del Sistema → Privacidad y seguridad →

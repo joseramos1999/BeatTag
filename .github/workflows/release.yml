@@ -234,8 +234,8 @@ jobs:
             ## Descargas
 
             - **Windows**: `BeatTag.exe` — un solo archivo, no necesita instalación.
-            - **macOS con Apple Silicon** (M1 o posterior): `BeatTag-macos-arm64.tar.gz`.
-            - **macOS con procesador Intel**: `BeatTag-macos-intel.tar.gz`.
+            - **macOS 12 o más reciente, con Apple Silicon** (M1 o posterior): `BeatTag-macos-arm64.tar.gz`.
+            - **macOS 12 o más reciente, con procesador Intel**: `BeatTag-macos-intel.tar.gz`.
             - `SHA256SUMS.txt` — sumas para comprobar que la descarga es la que compiló GitHub.
 
             Para saber qué Mac tienes: menú Apple → **Acerca de este Mac**. Si pone «Chip: Apple M…», es
