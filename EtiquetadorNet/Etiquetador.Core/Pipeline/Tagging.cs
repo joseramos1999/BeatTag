@@ -197,7 +197,7 @@ public static class Tagging
     public static FieldChange? SustituirCaratula(TagLib.Tag tag, TagLib.IPicture nueva, bool overwrite, string? carpetaPortadas)
     {
         var imagenes = (tag.Pictures ?? Array.Empty<TagLib.IPicture>()).ToList();
-        var idx = IndiceCaratula(imagenes);
+        var idx = IndiceCaratula(tag, imagenes);
         if (idx >= 0 && !overwrite) return null;
 
         var anterior = "";
@@ -217,11 +217,23 @@ public static class Tagging
         return FieldChange.Portada(anterior, pic.Data?.Data);
     }
 
-    /// <summary>Posición de la carátula frontal: la de tipo «FrontCover» o, si no hay, la primera de tipo «Otro». -1 si no hay.</summary>
-    public static int IndiceCaratula(IReadOnlyList<TagLib.IPicture> imagenes)
+    /// <summary>
+    /// Posición de la primera imagen que es portada, o -1. Un M4A no guarda qué es cada imagen porque todas
+    /// son portadas, y TagLib lo deduce de sus bytes: a un JPEG con bytes de más al final no le da ningún
+    /// tipo. Solo en M4A: en un MP3, lo que llega sin tipo no es una imagen (los datos de Serato).
+    /// </summary>
+    internal static int IndicePortada(TagLib.Tag tag, IReadOnlyList<TagLib.IPicture> imagenes)
     {
+        if (tag.TagTypes.HasFlag(TagLib.TagTypes.Apple)) return imagenes.Count > 0 ? 0 : -1;
         for (int i = 0; i < imagenes.Count; i++)
             if (imagenes[i].Type == TagLib.PictureType.FrontCover) return i;
+        return -1;
+    }
+
+    /// <summary>Posición de la carátula frontal (<see cref="IndicePortada"/>) o, si no hay, la primera de tipo «Otro». -1 si no hay.</summary>
+    private static int IndiceCaratula(TagLib.Tag tag, IReadOnlyList<TagLib.IPicture> imagenes)
+    {
+        if (IndicePortada(tag, imagenes) is >= 0 and var portada) return portada;
         for (int i = 0; i < imagenes.Count; i++)
             if (imagenes[i].Type == TagLib.PictureType.Other) return i;
         return -1;

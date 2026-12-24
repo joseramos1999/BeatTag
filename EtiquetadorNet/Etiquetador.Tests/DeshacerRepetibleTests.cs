@@ -412,6 +412,55 @@ public class DeshacerRepetibleTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    // A un JPEG con bytes de más al final TagLib no le da ningún tipo al releerlo de un M4A: la canción
+    // pasaba por no tener carátula, y deshacer dejaba la nueva diciendo que la había devuelto.
+    [Fact]
+    public void En_un_m4a_una_portada_con_bytes_de_mas_tambien_es_la_portada()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var paths = new AppPaths(dir);
+            var cancion = Path.Combine(dir, "pista01.m4a");
+            File.WriteAllBytes(cancion, M4aMinimo());
+            byte[] vieja = PortadaVieja.Append((byte)0).ToArray(), nueva = PortadaNueva.Append((byte)0).ToArray();
+            PonerImagenes(cancion, Imagen(vieja, TagLib.PictureType.FrontCover, "image/jpeg"));
+
+            FieldChange? cambio;
+            using (var f = TagLib.File.Create(cancion))
+            {
+                var puesta = Imagen(nueva, TagLib.PictureType.FrontCover, "image/jpeg");
+                Assert.Null(Tagging.SustituirCaratula(f.Tag, puesta, overwrite: false, paths.PortadasDir));   // ya tiene
+                cambio = Tagging.SustituirCaratula(f.Tag, puesta, overwrite: true, paths.PortadasDir);
+                f.Save();
+            }
+            Assert.Equal(new[] { nueva }, Imagenes(cancion).Select(p => p.Data.Data));
+            var manifiesto = Path.Combine(dir, "run_20261017_120000.jsonl");
+            File.WriteAllText(manifiesto, Linea(new UndoRecord
+            {
+                OrigPath = cancion, FinalPath = cancion, Fields = new() { [UndoEngine.CoverField] = cambio! },
+            }) + "\n");
+
+            Assert.Equal(1, new UndoEngine(paths).UndoLastRun(manifiesto).Reverted);
+
+            Assert.Equal(new[] { vieja }, Imagenes(cancion).Select(p => p.Data.Data));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // En un MP3, lo que llega sin tipo no es una imagen: son datos de otro programa (los de Serato).
+    [Fact]
+    public void Los_datos_de_otro_programa_en_un_mp3_no_son_la_portada()
+    {
+        var tag = new TagLib.Id3v2.Tag();
+        tag.AddFrame(new TagLib.Id3v2.AttachmentFrame { Type = TagLib.PictureType.NotAPicture, Description = "Serato Markers2", Data = new TagLib.ByteVector(1, 2, 3) });
+        Assert.Single(tag.Pictures);
+
+        Assert.NotNull(Tagging.SustituirCaratula(tag, Imagen(PortadaNueva, TagLib.PictureType.FrontCover, "image/jpeg"), overwrite: true, null));
+
+        Assert.Equal(2, tag.Pictures.Length);
+    }
+
     /// <summary>Lo justo para que TagLib lo abra y guarde etiquetas: ftyp, moov con su mvhd y mdat.</summary>
     private static byte[] M4aMinimo()
     {

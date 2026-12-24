@@ -1459,7 +1459,7 @@ public sealed class UndoEngine
     /// Devuelve la carátula frontal que tenía el archivo antes de sustituirla (contrato
     /// <see cref="CoverField"/>). Solo se toca la PRIMERA frontal, que es la que pone la aplicación
     /// (<see cref="Tagging.SustituirCaratula"/>): las demás imágenes se quedan como estén, también si
-    /// son frontales (TagLib da por frontales todas las de un M4A). (restaurado, omitido).
+    /// son frontales (en un M4A lo son todas). (restaurado, omitido).
     /// </summary>
     private (bool restored, bool skipped) RestoreCover(TagLib.File tf, FieldChange fc, string path)
     {
@@ -1474,7 +1474,7 @@ public sealed class UndoEngine
         // aplicación. Antes se devolvía siempre, y una carátula cambiada a mano DESPUÉS de la
         // ejecución (otra portada elegida en Mp3tag, por ejemplo) se pisaba al deshacer.
         var imagenes = tf.Tag.Pictures.ToList();
-        var idx = imagenes.FindIndex(p => p.Type == TagLib.PictureType.FrontCover);
+        var idx = Tagging.IndicePortada(tf.Tag, imagenes);
         if (huellaPuesta != null)
         {
             var datos = idx >= 0 ? imagenes[idx].Data?.Data : null;
