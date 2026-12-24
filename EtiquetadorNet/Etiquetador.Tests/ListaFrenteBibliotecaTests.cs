@@ -159,6 +159,7 @@ public class ListaFrenteBibliotecaTests
     [InlineData("No Te Hagas (Remix Deluxe)", "No Te Hagas (Remix)", true)]
     [InlineData("No Te Hagas - Tiësto's Remix", "No Te Hagas (Tiesto Remix)", true)]
     [InlineData("No Te Hagas - Remixed by Tiësto", "No Te Hagas (Tiesto Remix)", true)]
+    [InlineData("No Te Hagas (U.S. Remix)", "No Te Hagas (Remix)", true)]
     [InlineData("No Te Hagas (Tiësto Remix)", "No Te Hagas (Remixed by Tiesto)", true)]
     // Una mezcla o una edición firmada por otro es de quien la firma.
     [InlineData("No Te Hagas - Tiësto Mix", "No Te Hagas (Extended Mix)", false)]
@@ -183,6 +184,9 @@ public class ListaFrenteBibliotecaTests
     [InlineData("No Te Hagas - Extended Dance Mix")]
     [InlineData("No Te Hagas (12\" Mix)")]
     [InlineData("No Te Hagas (Video Edit)")]
+    [InlineData("No Te Hagas - UK Radio Edit")]
+    [InlineData("No Te Hagas (US Club Mix)")]
+    [InlineData("No Te Hagas (U.K. 12\" Mix)")]
     [InlineData("No Te Hagas (Bad Bunny Radio Edit)")]
     public void Una_edicion_sin_otro_autor_no_exige_nada(string enLaLista)
     {

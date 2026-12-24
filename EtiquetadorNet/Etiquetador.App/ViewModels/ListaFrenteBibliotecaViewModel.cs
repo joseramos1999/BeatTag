@@ -1119,15 +1119,16 @@ public sealed class IndiceBiblioteca
 
     /// <summary>
     /// Lo que acompaña a «Remix», «Mix» o «Edit» sin decir de quién es, además de las genéricas de
-    /// <see cref="RemixParser"/>. Los géneros son los que nombran una edición, como «Club Mix». MEDIDO en
-    /// 8.983 títulos de listas públicas: 578 llevan un «… Mix» o «… Edit» con palabras propias, y en 95 de
-    /// ellos no hay más que estas.
+    /// <see cref="RemixParser"/>. Los géneros y los países son los que nombran una edición, como «Club Mix»
+    /// o «UK Edit». MEDIDO en 8.983 títulos de listas públicas: 578 llevan un «… Mix» o «… Edit» con palabras
+    /// propias, y en 102 de ellos no hay más que estas.
     /// </summary>
     private static readonly HashSet<string> NoSonElAutor = new(StringComparer.Ordinal)
     {
         "x", "y", "n", "and", "vs", "by", "de", "del", "el", "la", "los", "las", "s", "re",
         "oficial", "extendido", "extendida", "deluxe", "mixed", "cut", "full", "long", "length", "maxi", "inch",
         "video", "vocal", "airplay", "alternate", "classic",
+        "uk", "us", "usa", "u", "k",   // «U.S.» llega ya partido en letras
         "dance", "house", "disco", "techno", "trance", "deep", "tribal", "party",
     };
 
