@@ -10,7 +10,7 @@ public static class Feat
     private static readonly string SepRe = @"(?i)\s*(?:,|&| y | and | x )\s*";
 
     // Reconstruye el "feat." dejando solo los nombres que NO están ya en el artista.
-    // palabras = las del artista completo, en NK; artistNames = cada artista por separado.
+    // palabras = las del artista completo; artistNames = cada artista por separado.
     private static string FeatKeep(string namesStr, string[] palabras, IReadOnlyList<string> artistNames, string fmt)
     {
         var names = TextUtils.Rx(SepRe).Split(namesStr);
@@ -21,7 +21,7 @@ public static class Feat
             if (nm.Length == 0) continue;
 
             // Caso simple: el invitado entero ya está en el artista.
-            var k = TextUtils.Nk(nm);
+            var k = string.Concat(Palabras(nm));
             if (k.Length > 0 && SonPalabrasSeguidas(palabras, k)) continue;
 
             // Caso real del material DJ: los invitados vienen pegados por espacios
@@ -35,11 +35,15 @@ public static class Feat
             }
             nm = TextUtils.Rx(@"\s{2,}").Replace(nm, " ").Trim().Trim(',', '&', '-').Trim();
 
-            if (nm.Length > 0 && TextUtils.Nk(nm).Length > 0) remain.Add(nm);
+            if (Palabras(nm).Length > 0) remain.Add(nm);
         }
         if (remain.Count == 0) return "";
         return string.Format(fmt, string.Join(", ", remain));
     }
+
+    /// <summary>Las palabras de un nombre, normalizadas. Con NkClave: Nk deja en blanco un nombre en cirílico, y se perdía el invitado.</summary>
+    private static string[] Palabras(string? s)
+        => TextUtils.Rx(@"[^\p{L}\p{N}]+").Split(TextUtils.RemoveDiacritics(s)).Select(TextUtils.NkClave).Where(x => x.Length > 0).ToArray();
 
     /// <summary>
     /// Una o varias palabras seguidas forman justo la clave. Buscarla dentro del artista entero daba por
@@ -60,7 +64,7 @@ public static class Feat
     public static string RemoveRedundantFeat(string? title, string? artists)
     {
         if (string.IsNullOrEmpty(title)) return title ?? "";
-        var palabras = TextUtils.Rx(@"[^\p{L}\p{N}]+").Split(TextUtils.RemoveDiacritics(artists)).Select(TextUtils.Nk).Where(x => x.Length > 0).ToArray();
+        var palabras = Palabras(artists);
         var artistNames = TextUtils.Rx(SepRe).Split(artists ?? "")
             .Select(x => x.Trim())
             .Where(x => x.Length > 0)

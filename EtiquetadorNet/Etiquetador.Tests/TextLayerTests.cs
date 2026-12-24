@@ -157,6 +157,8 @@ public class TextLayerTests
     [InlineData("Tema (feat. Kes)", "Kesha")]
     [InlineData("Loco (feat. Omi)", "Naomi")]
     [InlineData("Calma (feat. Ty)", "Party Favor")]
+    [InlineData("Tema (feat. Тимати)", "Kartashow")]         // otro alfabeto: se quedaba en blanco
+    [InlineData("Tema (feat. DJ Тимати)", "DJ Smash")]
     public void Rrf_conserva_al_invitado_que_es_un_trozo_de_otro_nombre(string titulo, string artista)
         => Assert.Equal(titulo, Feat.RemoveRedundantFeat(titulo, artista));
 
@@ -166,6 +168,8 @@ public class TextLayerTests
     [InlineData("Tema (feat. JayZ)", "Rihanna, Jay Z")]
     [InlineData("Tema (feat. Beyonce)", "Beyoncé")]
     [InlineData("Tema (feat. Natasja)", "Enur feat. Natasja")]
+    [InlineData("Tema (feat. Тимати)", "Kartashow, Тимати")]
+    [InlineData("Tema (feat. 嵐)", "宇多田, 嵐")]
     public void Rrf_quita_al_invitado_aunque_se_escriba_de_otra_forma(string titulo, string artista)
         => Assert.Equal("Tema", Feat.RemoveRedundantFeat(titulo, artista));
 
