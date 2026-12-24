@@ -85,6 +85,10 @@ public partial class LibraryViewModel : ViewModelBase, IEstadoPagina
     /// </summary>
     public bool AddFolder(string folder)
     {
+        // Soltar una carpeta no pasa por un botón que se apague: el escaneo que viene detrás daba por
+        // terminado el proceso en curso y desbloqueaba el resto de la aplicación. La comprobación de
+        // fondo no cuenta (por eso IsBusy y no Ocupada): la biblioteca admite carpetas mientras dura.
+        if (IsBusy) { Status = "Espera a que termine el proceso en curso para añadir carpetas."; return false; }
         var alta = _store.AddFolder(folder);
         if (alta.Aviso.Length > 0) Status = alta.Aviso;
         return alta.Anadida;

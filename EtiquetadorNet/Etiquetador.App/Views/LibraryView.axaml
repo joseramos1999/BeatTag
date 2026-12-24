@@ -19,7 +19,7 @@
         <WrapPanel DockPanel.Dock="Top" ItemSpacing="8" LineSpacing="6" Margin="0,0,0,6">
             <Button Content="Añadir carpeta…" Click="AddFolder_Click" IsEnabled="{Binding !IsBusy}"
                     Background="#0D9488" Foreground="White" FontWeight="SemiBold" />
-            <Button Content="Vaciar carpetas" Command="{Binding ClearFoldersCommand}"
+            <Button Content="Vaciar carpetas" Click="ClearFolders_Click" IsEnabled="{Binding !IsBusy}"
                     Background="#6B7280" Foreground="White" FontWeight="SemiBold"
                     ToolTip.Tip="Quita todas las carpetas de la lista." />
             <Button Content="Escanear" Command="{Binding ScanCommand}" IsEnabled="{Binding !IsBusy}"

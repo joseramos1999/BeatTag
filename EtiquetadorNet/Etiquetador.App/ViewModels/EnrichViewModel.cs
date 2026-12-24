@@ -375,6 +375,8 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
     /// </summary>
     public void AddFolder(string folder)
     {
+        // Soltar una carpeta no pasa por un botón que se apague.
+        if (IsBusy) { Status = "Espera a que termine el proceso en curso para añadir carpetas."; return; }
         var alta = _engine.Library.AddFolder(folder);
         if (alta.Aviso.Length > 0) Status = alta.Aviso;
     }

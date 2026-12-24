@@ -14,6 +14,22 @@ public partial class FolderListView : UserControl
 {
     public FolderListView() => InitializeComponent();
 
+    /// <summary>
+    /// «Vaciar carpetas» (Biblioteca y Enriquecer) pregunta antes: está entre «Añadir carpeta…» y
+    /// «Escanear», y un clic equivocado obligaba a volver a añadirlas una a una y a escanear.
+    /// </summary>
+    internal static async Task<bool> ConfirmarVaciarAsync(Control vista, int carpetas)
+    {
+        if (carpetas == 0 || TopLevel.GetTopLevel(vista) is not Window owner) return false;
+        var (titulo, cuerpo, nota) = TextosVaciar(carpetas);
+        return await ConfirmDialog.AskAsync(owner, titulo, cuerpo, nota, "Vaciar carpetas");
+    }
+
+    internal static (string Titulo, string Cuerpo, string Nota) TextosVaciar(int carpetas) =>
+        (carpetas == 1 ? "Quitar la carpeta de la lista" : $"Quitar las {carpetas:N0} carpetas de la lista",
+         "La biblioteca quedará vacía y las demás páginas, bloqueadas hasta que añadas alguna carpeta y la escanees.",
+         "No se borra ningún archivo de música. No se puede deshacer: para recuperarlas hay que volver a añadirlas.");
+
     // --- F1: analizar una carpeta sin desmarcar las demás ---
 
     /// <summary>
