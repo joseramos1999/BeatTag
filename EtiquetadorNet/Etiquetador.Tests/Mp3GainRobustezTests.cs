@@ -1,4 +1,5 @@
 using System.Text;
+using Etiquetador.Core;
 using Etiquetador.Core.Analysis;
 using static Etiquetador.Tests.Mp3GainSintetico;
 
@@ -38,15 +39,20 @@ public class Mp3GainRobustezTests
             {
                 var r = Mp3Gain.Apply(p, +2);
                 Assert.False(r.Ok);
+                Assert.StartsWith("Está abierto en otro programa", r.Error);
             }
+            using (new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.StartsWith("Está abierto en otro programa", Mp3Gain.Apply(p, +2).Error);
 
             Assert.Empty(Directory.GetFiles(dir, "*.beattag.tmp"));
             Assert.Equal(original, File.ReadAllBytes(p));   // la canción, intacta
         });
     }
 
-    [WindowsFact]
-    public void Si_la_cancion_es_de_solo_lectura_no_queda_el_temporal()
+    // Ajustar el volumen y escribir etiquetas dicen lo mismo de un archivo de solo lectura, y qué hacer.
+    // En los dos sistemas: en macOS el ajuste sí podía sustituirlo, y la protección se perdía.
+    [Fact]
+    public void Una_cancion_de_solo_lectura_no_se_toca_y_se_dice_por_que()
     {
         EnTemporal((dir, p) =>
         {
@@ -57,10 +63,20 @@ public class Mp3GainRobustezTests
             var r = Mp3Gain.Apply(p, +2);
 
             Assert.False(r.Ok);
+            Assert.StartsWith("El archivo es de solo lectura", r.Error);
             Assert.Empty(Directory.GetFiles(dir, "*.beattag.tmp"));
             Assert.Equal(original, File.ReadAllBytes(p));
+
+            var e = Assert.Throws<UnauthorizedAccessException>(() => Etiquetador.Core.Pipeline.Tagging.AbrirParaEscribir(p));
+            Assert.Equal(r.Error, e.Message);
         });
     }
+
+    // Lo que no es ni una cosa ni la otra se cuenta como lo dice el sistema: con el disco lleno, decir
+    // que está abierto en otro programa sería falso.
+    [Fact]
+    public void Un_fallo_que_no_se_reconoce_conserva_su_motivo()
+        => Assert.Equal("Disco lleno", ErroresDeArchivo.Motivo(Path.Combine(Path.GetTempPath(), "no existe.mp3"), new IOException("Disco lleno", unchecked((int)0x80070070))));
 
     [Fact]
     public void Tras_un_ajuste_correcto_no_queda_ningun_temporal()

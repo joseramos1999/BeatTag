@@ -116,10 +116,12 @@ public static class Tagging
     /// Abre el archivo con TagLib para cambiar sus etiquetas. Un AIFF-C, que TagLib no sabe abrir,
     /// se rechaza con un texto claro (<see cref="LectorAiff.TextoNoSeEscribe"/>): antes llegaba a la
     /// lista de Enriquecer el «File form type is not AIFF» de TagLib, en inglés y sin decir qué hacer.
-    /// Lo demás lanza lo mismo que TagLib.
+    /// Uno de solo lectura también se rechaza aquí: TagLib lo abre sin protestar y falla al guardar,
+    /// cuando quien llama ya puede haber anotado el cambio. Lo demás lanza lo mismo que TagLib.
     /// </summary>
     public static TagLib.File AbrirParaEscribir(string ruta)
     {
+        if (ErroresDeArchivo.EsSoloLectura(ruta)) throw new UnauthorizedAccessException(ErroresDeArchivo.SoloLectura);
         try { return TagLib.File.Create(ruta); }
         catch (Exception e) when (e is not IOException and not UnauthorizedAccessException && LectorAiff.EsAifc(ruta))
         {

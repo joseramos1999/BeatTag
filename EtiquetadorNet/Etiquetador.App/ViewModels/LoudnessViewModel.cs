@@ -715,6 +715,7 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
 
         int hechas = 0, parciales = 0, fallidas = 0, sinMargen = 0, enNivel = 0, sinLeer = 0, contrario = 0, i = 0;
         var sinHistorial = false;
+        var motivoFallo = "";
         try
         {
             Directory.CreateDirectory(_engine.Paths.UndoDir);
@@ -767,6 +768,7 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
                 if (!res.Ok)
                 {
                     fallidas++;
+                    motivoFallo = res.Error;
                     _engine.Logger.Err($"Volumen: no se pudo ajustar '{fila.FileName}': {res.Error}");
                     continue;
                 }
@@ -802,7 +804,7 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
                    + AjusteVolumenSeleccion.TextoYaEnNivel(enNivel)
                    + AjusteVolumenSeleccion.TextoSentidoContrario(contrario)
                    + AjusteVolumenSeleccion.TextoSinLeer(sinLeer)
-                   + AjusteVolumenSeleccion.TextoFallidas(fallidas)
+                   + AjusteVolumenSeleccion.TextoFallidas(fallidas, motivoFallo)
                    + (sinHistorial
                         ? ". ⚠ SE DETUVO: no se pudo escribir el historial para deshacer, y la última canción ajustada NO se puede revertir automáticamente. Revisa que la carpeta de datos tenga permiso de escritura."
                         : $". Se puede deshacer desde Enriquecer. {Resumen}");

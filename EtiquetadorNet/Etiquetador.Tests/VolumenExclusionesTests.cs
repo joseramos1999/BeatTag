@@ -224,9 +224,10 @@ public class VolumenExclusionesTests
         Assert.Equal("", AjusteVolumenSeleccion.TextoSinLeer(0));
         Assert.Equal(" · 1 sin cambios: no se pudo leer para medirla antes del ajuste (ver el registro)", AjusteVolumenSeleccion.TextoSinLeer(1));
         Assert.StartsWith(" · 3 sin cambios: no se pudieron leer para medirlas", AjusteVolumenSeleccion.TextoSinLeer(3));
-        Assert.Equal("", AjusteVolumenSeleccion.TextoFallidas(0));
-        Assert.Equal(" · 1 no se pudo ajustar (ver el registro)", AjusteVolumenSeleccion.TextoFallidas(1));
-        Assert.Equal(" · 4 no se pudieron ajustar (ver el registro)", AjusteVolumenSeleccion.TextoFallidas(4));
+        Assert.Equal("", AjusteVolumenSeleccion.TextoFallidas(0, ""));
+        Assert.Equal(" · 1 no se pudo ajustar (está abierto en otro programa)", AjusteVolumenSeleccion.TextoFallidas(1, "Está abierto en otro programa"));
+        Assert.Equal(" · 1 no se pudo ajustar (ver el registro)", AjusteVolumenSeleccion.TextoFallidas(1, ""));
+        Assert.Equal(" · 4 no se pudieron ajustar (ver el registro)", AjusteVolumenSeleccion.TextoFallidas(4, "Está abierto en otro programa"));
     }
 
     [Fact]

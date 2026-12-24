@@ -286,12 +286,15 @@ public static class AjusteVolumenSeleccion
             _ => $" · {n} sin cambios: no se pudieron leer para medirlas antes del ajuste (ver el registro)",
         };
 
-    /// <summary>Las que no se pudieron ajustar al escribir el archivo, con dónde mirar el motivo. "" si no hay ninguna.</summary>
-    public static string TextoFallidas(int n)
+    /// <summary>
+    /// Las que no se pudieron ajustar al escribir el archivo. Con una sola se dice el motivo
+    /// (<paramref name="motivo"/>); con varias, dónde mirarlo. "" si no hay ninguna.
+    /// </summary>
+    public static string TextoFallidas(int n, string motivo)
         => n switch
         {
             0 => "",
-            1 => " · 1 no se pudo ajustar (ver el registro)",
+            1 => $" · 1 no se pudo ajustar ({(motivo.Length == 0 ? "ver el registro" : char.ToLowerInvariant(motivo[0]) + motivo[1..].TrimEnd('.'))})",
             _ => $" · {n} no se pudieron ajustar (ver el registro)",
         };
 

@@ -80,6 +80,9 @@ public static class Mp3Gain
     {
         if (!EsAjustable(path)) return new Mp3GainResult(false, 0, 0, MotivoNoAjustable);
         if (steps == 0) return new Mp3GainResult(true, 0, 0, "");
+        // Se mira antes, y no solo al fallar: en macOS sustituir un archivo de solo lectura sí funciona,
+        // y la protección que le puso el usuario desaparecía sin avisar.
+        if (ErroresDeArchivo.EsSoloLectura(path)) return new Mp3GainResult(false, 0, 0, ErroresDeArchivo.SoloLectura);
         var tmp = path + ".beattag.tmp";
         try
         {
@@ -124,7 +127,7 @@ public static class Mp3Gain
             ConservarFechaYAtributos(path, creado, atributos);
             return new Mp3GainResult(true, steps, n, "", recortadas);
         }
-        catch (Exception e) { return new Mp3GainResult(false, 0, 0, e.Message); }
+        catch (Exception e) { return new Mp3GainResult(false, 0, 0, ErroresDeArchivo.Motivo(path, e)); }
         finally
         {
             // Si la sustitución falla (la canción está abierta en Rekordbox, Serato o VirtualDJ, es

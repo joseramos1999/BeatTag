@@ -189,7 +189,7 @@ internal static class TrasladoPorLotes
             mover(origen, destino);
             return "";
         }
-        catch (IOException e) when (EsArchivoAbierto(e)) { return Abierto; }
+        catch (IOException e) when (ErroresDeArchivo.EsArchivoAbierto(e)) { return Abierto; }
         catch (Exception e) { return e.Message; }
     }
 
@@ -208,12 +208,9 @@ internal static class TrasladoPorLotes
             catch (Exception e) { log?.Error($"{quien}: «{Path.GetFileName(m.Destino)}» se movió, pero no se pudo poner al día lo que lo sigue", e); }
             return "";
         }
-        catch (IOException e) when (EsArchivoAbierto(e)) { return Abierto; }
+        catch (IOException e) when (ErroresDeArchivo.EsArchivoAbierto(e)) { return Abierto; }
         catch (Exception e) { return e.Message; }
     }
-
-    /// <summary>El sistema no deja moverlo porque otro programa lo tiene abierto (en Windows; macOS sí lo deja).</summary>
-    internal static bool EsArchivoAbierto(IOException e) => (e.HResult & 0xFFFF) is 32 or 33;   // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
 
     /// <summary>Las carpetas que faltan hasta <paramref name="carpeta"/>, de la más alta a la más profunda.</summary>
     internal static List<string> CarpetasQueFaltan(string carpeta)
