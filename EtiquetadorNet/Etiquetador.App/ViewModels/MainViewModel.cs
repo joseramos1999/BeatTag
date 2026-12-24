@@ -376,6 +376,7 @@ public partial class MainViewModel : ViewModelBase
         }
         _ = Trends.EnsureCountriesAsync();   // la lista de paises, lista para cuando abras Tendencias
         _ = ArrancarIaLocalAsync();          // que Ollama este listo cuando haga falta
+        _ = Task.Run(() => Engine.AvisarVersionNuevaAsync());
     }
 
     /// <summary>
@@ -415,12 +416,20 @@ public partial class MainViewModel : ViewModelBase
 
     [ObservableProperty] private bool _hayAvisos;
 
+    /// <summary>Uno de los avisos es el de versión nueva: la banda enseña el botón de la descarga.</summary>
+    [ObservableProperty] private bool _hayVersionNueva;
+
     private void RefrescarAvisos()
     {
         var textos = Engine.Avisos.Textos;
         Avisos = string.Join("\n", textos);
         HayAvisos = textos.Count > 0;
+        HayVersionNueva = Engine.Avisos.Tiene(AppEngine.AvisoVersion);
     }
+
+    /// <summary>Abre en el navegador la página de la última versión. BeatTag no la descarga.</summary>
+    [RelayCommand]
+    private Task AbrirDescargaAsync() => Shell.OpenUrlAsync(Etiquetador.Core.VersionNueva.PaginaDescarga);
 
     /// <summary>El usuario los ha leído. Si el problema sigue, el aviso vuelve cuando se repita.</summary>
     [RelayCommand]

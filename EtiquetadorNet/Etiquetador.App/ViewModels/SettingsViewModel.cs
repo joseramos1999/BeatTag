@@ -40,7 +40,7 @@ public sealed record LogLine(DateTime Time, string Message, LogKind Kind)
     public FontWeight Peso => Kind is LogKind.Sum or LogKind.Head ? FontWeight.SemiBold : FontWeight.Normal;
 }
 
-/// <summary>Pestaña Ajustes: claves de API (cifradas DPAPI), caché, prueba de conexión y registro (log).</summary>
+/// <summary>Pestaña Ajustes: claves de API (cifradas), caché, prueba de conexión y registro (log).</summary>
 public partial class SettingsViewModel : ViewModelBase, IEstadoPagina
 {
     private const int MaxLogLines = 500;
@@ -975,6 +975,22 @@ public partial class SettingsViewModel : ViewModelBase, IEstadoPagina
         GuardarPoolBusqueda();
         await Shell.OpenUrlAsync(url);
         Status = "Abierta en el navegador la búsqueda de «Daft Punk One More Time». Si sale la página de resultados de tu pool, la dirección es correcta.";
+    }
+
+    /// <summary>Avisar al abrir si hay una versión nueva (activado por defecto). Se guarda al momento.</summary>
+    public bool AvisarVersionNueva
+    {
+        get => _engine.Config.AvisarVersionNueva;
+        set
+        {
+            if (_engine.Config.AvisarVersionNueva == value) return;
+            _engine.Config.AvisarVersionNueva = value;
+            if (!value) _engine.Avisos.Quitar(AppEngine.AvisoVersion);
+            Status = _engine.SaveConfig(out var error)
+                ? (value ? "Se avisará cuando haya una versión nueva." : "Ya no se comprobará si hay una versión nueva.")
+                : "⚠ NO se guardó (config anterior intacta): " + error;
+            OnPropertyChanged();
+        }
     }
 
     // --- Catálogo: ISRC (equipo catalogo_bandeja, C14) ---

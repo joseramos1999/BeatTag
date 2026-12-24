@@ -102,6 +102,9 @@ public sealed class AppConfig
     // --- Varios ---
     public bool Cache { get; set; } = true;
 
+    /// <summary>Preguntar a GitHub al abrir, como mucho una vez al día, si hay una versión nueva.</summary>
+    public bool AvisarVersionNueva { get; set; } = true;
+
     // --- Bandeja de entrada ---
 
     /// <summary>Carpeta donde se deja la música recién descargada, fuera de la biblioteca.</summary>

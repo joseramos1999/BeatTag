@@ -89,6 +89,24 @@ public sealed class AppEngine
     /// </summary>
     public AvisosApp Avisos { get; } = new();
 
+    /// <summary>Clave del aviso de versión nueva.</summary>
+    public const string AvisoVersion = "version";
+
+    /// <summary>
+    /// Al abrir: si se ha publicado una versión posterior a esta, lo dice en la banda de avisos, con la
+    /// dirección de descarga. Si no hay red o GitHub no contesta, no dice nada.
+    /// </summary>
+    public async Task AvisarVersionNuevaAsync(HttpClient? http = null)
+    {
+        if (!Config.AvisarVersionNueva) return;
+        // Con un cliente propio: el límite de una consulta al día depende de su caché, que el usuario
+        // puede tener desactivada para los catálogos, y que GitHub falle no es un fallo de un análisis.
+        using var api = new ApiClient(Paths, http) { PodaAutomatica = false, Log = Logger };
+        var version = await VersionNueva.BuscarAsync(api).ConfigureAwait(false);
+        if (version.Length > 0 && Config.AvisarVersionNueva)
+            Avisos.Poner(AvisoVersion, $"Hay una versión nueva de BeatTag, la {version} (esta es la {AppInfo.Version}). Se descarga en {VersionNueva.PaginaDescarga}");
+    }
+
     /// <summary>
     /// Alguna ficha ha cambiado. Las fichas se editan desde dos páginas (Ficha DJ y Bandeja) y se
     /// leen desde una tercera (Colecciones): sin este aviso, una colección seguiría enseñando lo de

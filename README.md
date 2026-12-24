@@ -5,7 +5,7 @@ varias fuentes, completa los tags (título, artista, álbum, año, género, BPM,
 nombre de archivo limpio y consistente, y te deja aplicarlo por lotes — con **deshacer** para cada
 cambio.
 
-Reescritura en **C# / .NET 10 + Avalonia** de la app original en PowerShell. Windows.
+Reescritura en **C# / .NET 10 + Avalonia** de la app original en PowerShell. Windows y macOS.
 
 > ⚠️ Toda operación que escribe en tus archivos es **reversible**: cada tirada genera un manifiesto
 > de deshacer que restaura tags y nombres exactamente como estaban.
@@ -47,6 +47,11 @@ Reescritura en **C# / .NET 10 + Avalonia** de la app original en PowerShell. Win
   mayúsculas. Selección múltiple con Ctrl+clic y Mayús+clic para marcar, aplicar o descartar por
   bloques.
 - **Editor**: edición manual de título y tags, con reproducción de un fragmento para comprobar.
+- **Comprobar audio**: identifica cada canción por cómo suena y marca las que no son lo que dice su
+  nombre, sin escribir nada en los archivos. Pregunta primero a **AcoustID** (gratis, con tu clave), al
+  que solo se envía una huella calculada en tu equipo. Lo que no reconozca puede ir a **AudD**, que
+  recibe un fragmento de audio de 12 segundos y es **de pago** (las primeras 300 consultas son
+  gratuitas): viene desactivado y con un máximo de consultas.
 - **Duplicados**: agrupa copias (por artista+título, solo título, o +duración) y **marca en verde la
   que conviene conservar**, según el criterio que elijas: carpeta prioritaria, mejor calidad o mayor
   duración. Puedes marcar las sobrantes de todos los grupos a la vez y enviarlas a la papelera de
@@ -172,16 +177,35 @@ tú.
 
 ## 📥 Descargar
 
-La versión compilada (`BeatTag.exe`, ejecutable único y autocontenido) se publica en la página de
-**[Releases](../../releases)**. Descárgala y ejecútala — no requiere instalar .NET.
+La versión compilada se publica en la página de **[Releases](../../releases)** y no requiere instalar
+.NET:
 
-Requisitos: **Windows 10/11 (x64)**.
+| Sistema | Archivo |
+|---|---|
+| Windows 10/11 (x64) | `BeatTag.exe`, un solo archivo |
+| macOS 12 o más reciente, con Apple Silicon (M1 o posterior) | `BeatTag-macos-arm64.tar.gz` |
+| macOS 12 o más reciente, con procesador Intel | `BeatTag-macos-intel.tar.gz` |
+
+En macOS, la primera vez hay que autorizarla, porque no está notarizada por Apple. Descomprime el
+archivo, intenta abrir `BeatTag.app` y después ve a **Ajustes del Sistema → Privacidad y seguridad →
+Abrir igualmente**. O, desde el Terminal:
+
+```bash
+xattr -dr com.apple.quarantine BeatTag.app
+open BeatTag.app
+```
+
+Al abrirse, BeatTag consulta en GitHub, como mucho una vez al día, si hay una versión nueva, y lo
+avisa con un enlace a la descarga. No envía ningún dato tuyo, no descarga ni instala nada, y se
+desactiva en **Ajustes → Mantenimiento**.
 
 ## 🔑 Claves de API (opcional)
 
-BeatTag funciona con Deezer e iTunes sin configuración. Para usar **Spotify, Discogs o AcoustID**,
-introduce tus claves en la pestaña **Ajustes**. Se guardan **cifradas** en tu equipo con DPAPI
-(Windows Data Protection, por usuario) — **nunca** salen del equipo ni se incluyen en el repo.
+BeatTag funciona con Deezer e iTunes sin configuración. Para usar **Spotify, Discogs, AcoustID o
+AudD** (este último, de pago), introduce tus claves en la pestaña **Ajustes**. Se guardan **cifradas**
+en tu equipo, ligadas a tu usuario (DPAPI en Windows, el Llavero en macOS), y cada una viaja
+**únicamente** al servicio al que pertenece. No se envían a ningún otro sitio, ni a BeatTag, que no
+tiene servidor.
 
 ## 📁 Dónde se guardan tus datos
 
@@ -374,6 +398,9 @@ dotnet test
 # Publicar el ejecutable unico (self-contained, win-x64)
 dotnet publish Etiquetador.App/Etiquetador.App.csproj -c Release -r win-x64 \
   --self-contained -p:PublishSingleFile=true -o publicado
+
+# En un Mac: montar los dos paquetes de macOS (Apple Silicon e Intel)
+../scripts/empaquetar-macos.sh
 ```
 
 ## 🧱 Estructura
@@ -382,7 +409,7 @@ dotnet publish Etiquetador.App/Etiquetador.App.csproj -c Release -r win-x64 \
 |---|---|
 | `Etiquetador.Core` | Lógica: proveedores, matching/scoring, pipeline, cachés, deshacer. Sin UI. |
 | `Etiquetador.App`  | Interfaz Avalonia (MVVM con CommunityToolkit.Mvvm). |
-| `Etiquetador.Tests`| Tests unitarios (xUnit) del Core. |
+| `Etiquetador.Tests`| Pruebas (xUnit) del Core y de la aplicación, sin abrir ventanas. |
 
 **Stack:** .NET 10 · Avalonia 12 · CommunityToolkit.Mvvm · TagLibSharp · NAudio · xUnit.
 
