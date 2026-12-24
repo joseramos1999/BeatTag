@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Etiquetador.Core.Providers;
 
 namespace Etiquetador.Core.Pipeline;
@@ -20,11 +21,18 @@ public sealed record UndoResult(string File, int Reverted, int Errors, int Missi
     public int Pendientes => Errors + Missing;
 
     /// <summary>
+    /// Registros que se han quedado sin mirar porque se canceló: siguen pendientes, pero no son ni
+    /// errores ni ausentes.
+    /// </summary>
+    public int SinProcesar { get; init; }
+
+    /// <summary>
     /// Esta pasada no ha deshecho NADA y siguen quedando pendientes: el manifiesto está atascado
     /// (un archivo enviado a la papelera, uno que falla siempre). Es cuando la interfaz debe ofrecer
-    /// <see cref="UndoEngine.DarPorPerdidos"/>; si no, las ejecuciones anteriores no se alcanzan.
+    /// <see cref="UndoEngine.DarPorPerdidos"/>; si no, las ejecuciones anteriores no se alcanzan. Una
+    /// pasada cancelada no dice nada de lo que no llegó a mirar.
     /// </summary>
-    public bool SinAvance => !None && Pendientes > 0 && Reverted == 0 && Manual == 0;
+    public bool SinAvance => !None && Pendientes > 0 && Reverted == 0 && Manual == 0 && SinProcesar == 0;
 
     /// <summary>
     /// Rutas de lo revertido cuyo nombre o etiquetas han vuelto atrás (la de antes y la de después,
@@ -164,13 +172,18 @@ public sealed class UndoEngine
             .ToList();
     }
 
-    public UndoResult UndoLastRun(string? manifest = null)
+    /// <param name="manifest">El manifiesto que se deshace; null, el pendiente más reciente.</param>
+    /// <param name="ct">
+    /// Se mira entre registro y registro. Lo que falte sigue pendiente y lo hecho se archiva, como al
+    /// deshacer solo una parte: repetir continúa donde se dejó.
+    /// </param>
+    public UndoResult UndoLastRun(string? manifest = null, CancellationToken ct = default)
     {
         string? mf;
         if (!string.IsNullOrEmpty(manifest)) mf = File.Exists(manifest) ? manifest : null;
         else mf = PrimeroConRegistros();
         if (mf == null) return new UndoResult("", 0, 0, 0, 0, false, true);
-        return Deshacer(mf, null);
+        return Deshacer(mf, null, ct);
     }
 
     /// <summary>
@@ -187,12 +200,12 @@ public sealed class UndoEngine
     /// Solo acepta manifiestos pendientes: un archivado ya está deshecho, y volver a procesarlo es
     /// justo el fallo T1 (el volumen se aplicaba otra vez).
     /// </summary>
-    public UndoResult DeshacerCambios(string manifiesto, IReadOnlyCollection<string>? huellas)
+    public UndoResult DeshacerCambios(string manifiesto, IReadOnlyCollection<string>? huellas, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(manifiesto) || !EsManifiestoPendiente(manifiesto) || !File.Exists(manifiesto)
             || huellas is { Count: 0 })
             return new UndoResult("", 0, 0, 0, 0, false, true);
-        return Deshacer(manifiesto, huellas == null ? null : new HashSet<string>(huellas, StringComparer.Ordinal));
+        return Deshacer(manifiesto, huellas == null ? null : new HashSet<string>(huellas, StringComparer.Ordinal), ct);
     }
 
     /// <summary>
@@ -202,6 +215,55 @@ public sealed class UndoEngine
     /// </summary>
     public static string HuellaLinea(string linea)
         => Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(linea)), 0, 8).ToLowerInvariant();
+
+    // --- El volumen ya devuelto por un deshacer que se cortó ---
+    //
+    // El manifiesto se reescribe al terminar, y el volumen se devuelve con la ganancia inversa, que es
+    // relativa y no deja marca en el archivo. MEDIDO: 60 MP3 bajados 4,5 dB y el proceso terminado a
+    // mitad de deshacer; al repetirlo, 27 quedaban 4,5 dB por ENCIMA del original, con «60 revertidos,
+    // 0 errores». Por eso cada volumen devuelto se anota al momento junto al manifiesto, en
+    // «run_X.hechas», con la huella de su línea. No es .jsonl a propósito: así nadie que liste la
+    // carpeta de deshacer lo toma por una ejecución.
+
+    internal static string RutaHechas(string mf) => Path.ChangeExtension(mf, ".hechas");
+
+    /// <summary>
+    /// Las huellas anotadas. Si el archivo existe y no se puede leer, lanza: sin él no se sabe qué
+    /// volumen está ya devuelto, y seguir podría cambiarlo otra vez.
+    /// </summary>
+    private static List<string> LeerHechas(string mf)
+        => File.Exists(RutaHechas(mf)) ? File.ReadAllLines(RutaHechas(mf)).ToList() : new List<string>();
+
+    /// <summary>Anota que el volumen de <paramref name="linea"/> ya está devuelto, volcado al disco.</summary>
+    private static void AnotarHecha(string mf, string linea)
+    {
+        using var fs = new FileStream(RutaHechas(mf), FileMode.Append, FileAccess.Write, FileShare.Read);
+        // El salto va delante: si un apagón dejó la última a medias, esta no se pega a ella.
+        fs.Write(Encoding.ASCII.GetBytes("\n" + HuellaLinea(linea)));
+        fs.Flush(flushToDisk: true);
+    }
+
+    private void BorrarHechas(string mf)
+    {
+        try { File.Delete(RutaHechas(mf)); }
+        catch (Exception e) { _log?.Log($"  deshacer: no se pudo borrar {Path.GetFileName(RutaHechas(mf))}: {e.Message}", LogKind.Err); }
+    }
+
+    /// <summary>
+    /// Las líneas de una posterior van a cambiar de ruta, y con ella de huella: las que ya tenían el
+    /// volumen devuelto lo siguen teniendo. "" si fue bien, o el motivo.
+    /// </summary>
+    private static string SeguirHechas(Posterior p)
+    {
+        try
+        {
+            var hechas = LeerHechas(p.Ruta);
+            foreach (var k in p.Claves.Keys)
+                if (hechas.Contains(HuellaLinea(p.Lineas![k]))) AnotarHecha(p.Ruta, p.Nuevas![k]);
+            return "";
+        }
+        catch (Exception e) { return e.Message; }
+    }
 
     // --- Lo que hizo el deshacer con cada archivo ---
 
@@ -449,7 +511,8 @@ public sealed class UndoEngine
         var errores = new List<string>();
         foreach (var p in posteriores.Where(p => p.Nuevas != null))
         {
-            var error = EscribirConReintentos(p.Ruta, p.Nuevas!);
+            var error = SeguirHechas(p);
+            if (error.Length == 0) error = EscribirConReintentos(p.Ruta, p.Nuevas!);
             if (error.Length == 0)
             {
                 p.Escrita = true;
@@ -572,7 +635,7 @@ public sealed class UndoEngine
         else File.Move(de, a);
     }
 
-    private UndoResult Deshacer(string mf, IReadOnlySet<string>? seleccion)
+    private UndoResult Deshacer(string mf, IReadOnlySet<string>? seleccion, CancellationToken ct)
     {
         // Cada línea con su texto original: lo que no se pueda revertir vuelve al manifiesto tal cual.
         var lineas = new List<(string Texto, JsonNode? Nodo)>();
@@ -586,6 +649,22 @@ public sealed class UndoEngine
         }
         var textos = lineas.Select(l => l.Texto).ToList();
         bool Elegida(int i) => seleccion == null || seleccion.Contains(HuellaLinea(lineas[i].Texto));
+
+        // De qué líneas devolvió ya el volumen una pasada anterior que se cortó.
+        var volumenDevuelto = new bool[lineas.Count];
+        var hechas = LeerHechas(mf);
+        if (hechas.Count > 0)
+            for (var i = lineas.Count - 1; i >= 0; i--) volumenDevuelto[i] = hechas.Remove(HuellaLinea(lineas[i].Texto));
+        var sinAnotar = false;
+        void Anotar(string linea)
+        {
+            try { AnotarHecha(mf, linea); }
+            catch (Exception e)
+            {
+                sinAnotar = true;
+                _log?.Log($"  deshacer: no se pudo anotar el volumen ya devuelto: {e.Message}", LogKind.Err);
+            }
+        }
 
         // Antes de tocar nada: las ejecuciones posteriores que tendrán que seguir a los archivos que
         // vuelvan a su nombre anterior, y lo que no se puede deshacer ahora porque su historial no se
@@ -619,10 +698,12 @@ public sealed class UndoEngine
         var tocadas = new List<string>();
         var legadoDeAplicar = ManifiestoAntiguoDeAplicar(lineas.Select(l => l.Nodo));
         var procesadas = new List<int>();
+        var sinProcesar = 0;
         for (var i = lineas.Count - 1; i >= 0; i--)
         {
             // Lo que no se ha elegido (E14) se queda pendiente tal cual, sin mirar el archivo.
             if (!Elegida(i)) { pendiente[i] = true; continue; }
+            if (ct.IsCancellationRequested) { pendiente[i] = true; sinProcesar++; continue; }
             if (aplazadas.Contains(i)) { pendiente[i] = true; resultado[i] = Outcome.Error; continue; }
             var node = lineas[i].Nodo;
             if (node == null) continue;
@@ -636,7 +717,8 @@ public sealed class UndoEngine
             try
             {
                 var isNew = node is JsonObject o && o.ContainsKey("OrigPath");
-                outcome = isNew ? ProcessNew(node.Deserialize<UndoRecord>(Json)!, efecto) : ProcessLegacy(node, efecto);
+                outcome = isNew ? ProcessNew(node.Deserialize<UndoRecord>(Json)!, efecto, volumenDevuelto[i], AlDevolverVolumen)
+                                : ProcessLegacy(node, efecto);
             }
             catch (Exception e)
             {
@@ -647,7 +729,14 @@ public sealed class UndoEngine
             if (outcome is Outcome.Missing or Outcome.Error) pendiente[i] = true;
             if (efecto.Movido) vueltas.Add(new Vuelta(i, efecto.Desde, efecto.Hasta));
             Avisar(efecto);
+
+            void AlDevolverVolumen()
+            {
+                volumenDevuelto[i] = true;
+                Anotar(lineas[i].Texto);
+            }
         }
+        if (sinProcesar > 0) _log?.Log($"  deshacer: cancelado; {sinProcesar} registro(s) de {Path.GetFileName(mf)} siguen pendientes.", LogKind.No);
 
         // Las ejecuciones posteriores siguen a los archivos que han vuelto a su nombre anterior.
         var quedan = new List<(string Desde, string Hasta)>();
@@ -683,8 +772,15 @@ public sealed class UndoEngine
             }
         }
 
-        var clean = err == 0 && missing == 0;
-        var avisoArchivar = Archivar(mf, textos, pendiente);
+        // Lo que sigue pendiente con el volumen ya devuelto (no se eligió, falló al cambiarle el nombre…)
+        // conserva su anotación, también si su línea ha cambiado de ruta.
+        var siguenDevueltas = Enumerable.Range(0, lineas.Count).Where(i => pendiente[i] && volumenDevuelto[i]).ToList();
+        foreach (var i in siguenDevueltas.Where(i => textos[i] != lineas[i].Texto)) Anotar(textos[i]);
+
+        var clean = err == 0 && missing == 0 && sinProcesar == 0;
+        var avisoArchivar = Archivar(mf, textos, pendiente, repetible: !sinAnotar);
+        // Si no se ha podido archivar, el manifiesto sigue entero: la anotación es lo que evita repetir.
+        if (avisoArchivar.Length == 0 && siguenDevueltas.Count == 0) BorrarHechas(mf);
         var aviso = string.Join(" ", new[] { avisoArchivar }.Concat(avisos).Where(t => t.Length > 0));
         var res = new UndoResult(Path.GetFileName(mf), rev, err, missing, manual, clean, false, aviso)
         {
@@ -692,6 +788,7 @@ public sealed class UndoEngine
             AplicadasRevertidas = aplicadasRevertidas,
             Tocadas = tocadas,
             Vueltas = quedan,
+            SinProcesar = sinProcesar,
         };
 
         // E2: un registro ausente para siempre (archivo enviado a la papelera) o con un error que no
@@ -725,7 +822,7 @@ public sealed class UndoEngine
     /// de un archivado que no pudo terminar (ver <see cref="Archivar"/>): no hay nada que deshacer en
     /// él y no puede tapar a los anteriores, así que se borra (o, si no se puede, se salta).
     /// </summary>
-    private string? PrimeroConRegistros()
+    public string? PrimeroConRegistros()
     {
         foreach (var mf in ManifiestosPendientes())
         {
@@ -733,7 +830,7 @@ public sealed class UndoEngine
             try { vacio = File.ReadLines(mf, Encoding.UTF8).All(l => l.Trim().Length == 0); }
             catch { return mf; }   // no se puede mirar: que lo intente UndoLastRun y lo cuente
             if (!vacio) return mf;
-            try { File.Delete(mf); } catch { }
+            try { File.Delete(mf); BorrarHechas(mf); } catch { }
         }
         return null;
     }
@@ -788,6 +885,7 @@ public sealed class UndoEngine
             try { File.Delete(mf); } catch { }
         }
         _log?.Log($"  deshacer: {lineas.Length} registro(s) de {Path.GetFileName(mf)} dados por perdidos; se guardan en {Path.GetFileName(destino)}.", LogKind.No);
+        BorrarHechas(mf);
         PodarPortadas();
         return new PendientesDescartados(Path.GetFileName(mf), lineas.Length);
     }
@@ -891,8 +989,24 @@ public sealed class UndoEngine
     ///
     /// Devuelve "" si fue bien, o un aviso para el usuario.
     /// </summary>
-    private string Archivar(string mf, List<string> lineas, bool[] pendiente)
+    /// <param name="mf">El manifiesto.</param>
+    /// <param name="lineas">Sus líneas, ya puestas al día.</param>
+    /// <param name="pendiente">Cuáles siguen pendientes.</param>
+    /// <param name="repetible">
+    /// Todo el volumen devuelto está anotado (<see cref="AnotarHecha"/>): si el manifiesto se queda entero,
+    /// deshacer otra vez lo termina sin repetir nada.
+    /// </param>
+    private string Archivar(string mf, List<string> lineas, bool[] pendiente, bool repetible)
     {
+        string SinArchivar(string motivo)
+        {
+            var aviso = $"No se ha podido actualizar el historial de {Path.GetFileName(mf)} ({motivo}): lo ya deshecho sigue figurando como pendiente. "
+                      + (repetible ? "Vuelve a deshacer esa ejecución dentro de unos segundos; lo que ya está como antes no se cambia otra vez."
+                                   : "NO la vuelvas a deshacer hasta revisarla: el volumen ya devuelto se cambiaría otra vez.");
+            _log?.Log("  deshacer: " + aviso, LogKind.Err);
+            return aviso;
+        }
+
         var quedan = lineas.Where((_, i) => pendiente[i]).ToList();
         var hechas = lineas.Where((_, i) => !pendiente[i]).ToList();
         var archivado = RutaArchivado(mf);
@@ -923,13 +1037,7 @@ public sealed class UndoEngine
             if (hechas.Count == 0) return "";   // no se pudo nada: el manifiesto se queda como estaba
 
             var error = ArchivoDatos.Escribir(mf, quedan.Count == 0 ? "" : string.Join("\n", quedan) + "\n");
-            if (error.Length > 0)
-            {
-                var aviso = $"No se pudo actualizar el manifiesto {Path.GetFileName(mf)} ({error}). " +
-                            "NO vuelvas a pulsar «Deshacer última» hasta revisarlo: repetiría también lo ya revertido.";
-                _log?.Log("  deshacer: " + aviso, LogKind.Err);
-                return aviso;
-            }
+            if (error.Length > 0) return SinArchivar(error);
             var errArch = ArchivoDatos.Escribir(archivado, string.Join("\n", hechas) + "\n");
             if (errArch.Length > 0)
                 _log?.Log($"  deshacer: no se pudo archivar lo revertido en {Path.GetFileName(archivado)}: {errArch}", LogKind.Err);
@@ -942,13 +1050,7 @@ public sealed class UndoEngine
             _log?.Log($"  deshacer: quedan {quedan.Count} registro(s) pendientes en {Path.GetFileName(mf)}; lo revertido se archiva aparte.", LogKind.No);
             return "";
         }
-        catch (Exception e)
-        {
-            var aviso = $"No se pudo archivar el manifiesto {Path.GetFileName(mf)} ({e.Message}). " +
-                        "NO vuelvas a pulsar «Deshacer última» hasta revisarlo: repetiría también lo ya revertido.";
-            _log?.Log("  deshacer: " + aviso, LogKind.Err);
-            return aviso;
-        }
+        catch (Exception e) { return SinArchivar(e.Message); }
     }
 
     /// <summary>
@@ -1056,7 +1158,11 @@ public sealed class UndoEngine
         => Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(datos)).ToLowerInvariant();
 
     // ---------- Formato nuevo ----------
-    private Outcome ProcessNew(UndoRecord r, Efecto ef)
+    /// <param name="r">El registro que se deshace.</param>
+    /// <param name="ef">Lo que se va haciendo con el archivo.</param>
+    /// <param name="volumenYaDevuelto">Una pasada anterior que se cortó ya le devolvió el volumen.</param>
+    /// <param name="alDevolverVolumen">Se llama en cuanto el volumen está devuelto, antes de seguir con nada más.</param>
+    private Outcome ProcessNew(UndoRecord r, Efecto ef, bool volumenYaDevuelto, Action alDevolverVolumen)
     {
         var path = File.Exists(r.FinalPath) ? r.FinalPath
             : (File.Exists(r.OrigPath) ? r.OrigPath : null);
@@ -1073,11 +1179,18 @@ public sealed class UndoEngine
         if (r.Fields is { Count: > 0 } && r.Fields.TryGetValue(VolumeField, out var vol))
         {
             var pasos = (int)vol.NewNum - (int)vol.OldNum;
-            if (pasos != 0)
+            if (volumenYaDevuelto)
+            {
+                // Cuenta como devuelto, pero sin pasos: la sonoridad ya los descontó aquella vez.
+                restoredAny = volumenDevuelto = true;
+                _log?.Log($"  deshacer: el volumen ya estaba devuelto [{Path.GetFileName(path)}]", LogKind.No);
+            }
+            else if (pasos != 0)
             {
                 var res = Analysis.Mp3Gain.Apply(path, -pasos);
                 if (res.Ok)
                 {
+                    alDevolverVolumen();
                     restoredAny = volumenDevuelto = ef.Volumen = true;
                     ef.PasosVolumen += res.Steps;
                     if (r.GananciaAnotada == true) ef.PasosAnotados += res.Steps;   // los de 1.10 no se anotaron
