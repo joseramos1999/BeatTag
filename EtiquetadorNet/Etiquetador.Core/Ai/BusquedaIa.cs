@@ -319,25 +319,32 @@ public static class BusquedaIa
     // Ante la duda, negado: una condición que falta se ve; una al revés se da por buena.
 
     /// <summary>«No comercial» o «no muy conocidos» no dicen nada de lo que viene detrás.</summary>
-    private const string Adjetivo = @"(?:(?:sean?|suenen?|es|son|(?:(?:me|se|nos) )?(?:haya[ns]?|he|has|ha|hemos|han)) )?(?:(?:muy|tan|demasiado) )?(?:comercial(?:es)?|(?!cantad|relajad|calmad|demasiad|relacionad)[a-z]{3,}[ai]d[oa]s?)\b";
+    private const string Adjetivo = @"(?:(?:sean?|suenen?|es|son|(?:(?:me|se|nos) )?(?:haya[ns]?|he|has|ha|hemos|han)) )?(?:(?:muy|tan|demasiado) )?(?:comercial(?:es)?|(?!cantad|relajad|calmad|demasiad|relacionad|parecid|balad)[a-z]{3,}[ai]d[oa]s?)\b";
+
+    private const string Quitar = "(?:evit|quit|descart|elimin|omit|ignor|ahorr|exclu)";
 
     /// <summary>
     /// Niega lo que viene detrás. No niegan «más o menos», «al menos», «nada más que» (sí «nada más
-    /// rápido que»), «no solo», «que no falte» ni «otra cosa que no sea».
+    /// rápido que»), «no solo», «que no falte», «no quites», «no dejes fuera» ni «otra cosa que no sea».
     /// </summary>
     private const string Niega =
-        @"(?:\b(?:sin(?! (?:duda|falta|problemas?|miedo|excepcion|embargo|parar|(?:re)?mezclar|dejar|olvidar(?:me|nos|se)?)\b)|ni|ningun[oa]?|cero|(?<!\d )0(?! a )|salvo|excepto|exceptuando|(?<!\bsin )excepcion" +
-        @"|(?<!\bno )(?:exclu(?:ir|yendo|ye|ya[ns]?)|(?:evit|quit|descart|elimin)(?:[ao]|ar|ando|ad|e[ns]?))|odio|detesto|prohibid[oa]s?|hart[oa]s?|(?<!\bde )fuera|en (?:vez|lugar)|(?<=\bque )nadie" +
-        @"|nada(?! (?:como|mejor|igual|que no|" + Adjetivo + @")\b| mas (?!de |rapid|lent|viej|antigu|nuev|modern|recient|dur|suave|tranquil|potent|intens|caner|relajad))" +
-        @"|(?<!\b(?:mas o|al|por lo|poco) )menos(?! (?:de|que) \d)" +
-        @"|(?<!\b(?:nada|otra cosa) que )(?:no|nunca|jamas|tampoco)(?! (?:(?:(?:quiero|sean?|es) )?(?:sol[oa]|solamente|unicamente|necesariamente)|se (?:algo|que)|" + Adjetivo +
-        @"|(?:[a-z]+ ){0,2}(?:otra cosa|mas que(?! \d)|nada (?:mas que|como|mejor|igual)|falt(?:ar|en?|a)|olvid(?:ar|e[ns]?|o)|cans(?:an?|en?|o)|import(?:an?|e)|(?:dej|par)(?:ar|e[ns]?|o) de|(?:evit|quit|descart|elimin|exclu)[a-z]+))\b)) )";
+        @"(?:\b(?:sin(?! (?:duda|falta|problemas?|miedo|excepcion|embargo|parar|fin|pausas?|descanso|tregua|prisas?|complejos|(?:re)?mezclar|dejar|olvidar(?:me|nos|se)?|" + Quitar + @"[a-z]*)\b)|ni(?! (?:mas ni )?menos que )|ningun[oa]?|cero|(?<!\d )0(?! a )|salvo|excepto|exceptuando|(?<!\bsin )excepcion" +
+        @"|(?<!\b(?:no|nunca|sin) (?:(?:me|te|se|nos|l[oa]s?|les?|quiero|queremos|hay que|hacen? falta) )*)" + Quitar + "(?:y?[aeo]|[ai]r|[iy]?endo|ando|[ai]d|y?[ae][ns])(?:me|nos|les?|l[oa]s?)?" +
+        @"|odio|detesto|prohibid[oa]s?|hart[oa]s?|(?<!\bde |\b(?:no|nunca|sin) (?:[a-z]+ ){0,2}dej[a-z]+ )fuera|en (?:vez|lugar)|(?<=\bque )nadie|nadie(?= quiere )" +
+        @"|nada(?! (?:como|mejor|igual|que no|menos que|" + Adjetivo + @")\b| mas (?!de |rapid|lent|viej|antigu|nuev|modern|recient|dur|suave|tranquil|potent|intens|caner|relajad))" +
+        @"|(?<!\b(?:mas o|al|por lo|poco(?= menos de #)) )menos(?! (?:de \d|que ))" +
+        @"|(?<!\b(?:nada|otra cosa) que )(?:no|nunca|jamas|tampoco)(?! (?:(?:(?:quiero|sean?|es) )?(?:sol[oa]|solamente|unicamente|necesariamente)|se (?:algo|que)|stop|" + Adjetivo +
+        @"|(?:[a-z]+ ){0,2}(?:otra cosa|mas que(?! \d)|nada (?:mas que|como|mejor|igual)|(?<!\bhacen? )falt(?:ar|en?|a)|olvid(?:ar|e[ns]?|o)|cans(?:an?|en?|o)|import(?:an?|e)|(?:dej|par)(?:ar|e[ns]?|o) de|dej[a-z]+ fuera|" + Quitar + @"[a-z]+))\b)) )";
 
     private const string Grado = @"(?:(?:muy|tan|mas(?! que)|demasiad[oa]s?|much[oa]s?|tant[oa]s?) )";
 
     private static string Alguna(params Regex[] reglas) => $"(?:{string.Join("|", reglas.Select(r => r.ToString()))})";
     private static readonly string Idioma = Alguna(Idiomas.Select(i => i.Re).ToArray());
     private static readonly string Cualidad = $"(?:{Idioma}|{Alguna(LetraLimpia, LetraExplicita, VozInstrumental, VozVocal, EnergiaBaja, EnergiaAlta)})";
+
+    // «House sin remixes desde 2010» no es «hasta 2009»: solo enlazan con lo que es suyo («sin remixes explícitos»).
+    private const string Ediciones = @"(?:version(?:es)?|remix(?:es)?|remezclas?|mashups?|edits?)\b";
+    private const string Suyo = @" (?:del? [a-z]|explicit(?:as?|os)\b|dirty\b|(?:vocal|instrumental)es\b)";
 
     /// <summary>
     /// Lo que puede ir entre la negación y lo negado: «no quiero nada de…», «que no sea…», «sin temas en…».
@@ -347,7 +354,8 @@ public static class BusquedaIa
     private static readonly string Enlace =
         @"(?:(?:el|la|los|las|lo|tan [a-z]+ como|un[oa]?s?(?: sol[oa])?|ningun[oa]?|nada|algo|tod[oa]s?|que|de|del|a|al|para|por|entre|me|te|se|nos|le|les" +
         @"|(?<pide>quiero|queremos|quier[ae]s?|quisiera|busc(?:o|amos)|necesit(?:o|amos)|pon(?:er|gas?|gan|gais|me)?|met(?:er|a[ns]?|ais)|pinch(?:ar|es|eis)|toqu?(?:ar|e[ns]?)|anad(?:ir|a[ns]?)|incluir|incluyas" +
-        @"|hay|haya|haber|musica|temas?|temazos|cancion(?:es)?|tracks?|artistas?|version(?:es)?|remix(?:es)?|remezclas?|mashups?|edits?|exitos|hits|clasicos|cosas|estilo|rollo)" +
+        @"|hay|haya|haber|musica|temas?|cancion(?:es)?|tracks?|artistas?|cosas|estilo|rollo|hacen? falta" +
+        $"|{Ediciones}(?={Suyo})|(?:exitos|hits|clasicos|temazos)(?={Suyo}| de #))" +
         @"|(?<dice>pinchen?|sean?|ser|es|son|est[ae]n?|suen[ae]n?|sonar|vay(?:a|an)|llev(?:ar|en?)|teng(?:a|an)|tener|contengan?|incluyan?|contar|gust(?:e|en|a|an)|interesan?|apetecen?|valen?|dig(?:a|an)" +
         @"|deb(?:a|e|en|eria|erian)|pued(?:a|e|en|an)|lleg(?:ar|ue[ns]?)|sub(?:ir|a[ns]?)|baj(?:ar|e[ns]?)|pas(?:ar|arse|en?)|caer en|abusar|(?:relacionad[oa]s?|ver) con|momento|caso|tempo|velocidad|ritmo|lenguaje|contenido)" +
         $"|letras?(?= (?:en|con|que|muy|tan|nada|{Cualidad}))) )*";
@@ -381,7 +389,8 @@ public static class BusquedaIa
 
     /// <summary>La negación detrás: «reggaeton no, techno sí», «techno no quiero».</summary>
     private const string NoDetras =
-        " (?:prohibid[oa]s?|fuera|ni (?:hablar|loc[oa]|[a-z]+rl[oa]s?|de (?:broma|cona|lejos))|(?:no|nunca|jamas|tampoco)(?: (?:(?:l[oa]s? )?(?:quiero|queremos)|pong(?:as?|an)|metas|gracias|por favor|hace falta|me (?:gust|interes|apetec)[ae]n?(?: nada)?))?)(?= ,|$| (?:y|pero) )";
+        " (?:prohibid[oa]s?|fuera|ni (?:hablar|loc[oa]|[a-z]+rl[oa]s?|de (?:broma|cona|lejos))|nada(?: de nada)?|nadie (?:l[oa]s? )?(?:quier|bail|aguant|soport)[ae]n?|sobran?|" + Quitar + @"(?:y?[ae]|[ai]d|y?[ae]n)(?:me|nos)?l[oa]s?" +
+        "|(?:no|nunca|jamas|tampoco)(?: (?:gracias|por favor|hacen? falta|(?:(?:l[oa]s?|me|nos|se|les?) )?(?:quiero|queremos|pong(?:as?|an)|metas|toca|procede|(?:gust|interes|peg|encaj|funcion|entr|mol|bail|soport|aguant)(?:an?|o)|(?:apetec|convenc|val|sirv)en?)(?: nada| nadie| (?:en|con)(?: (?!(?:y|pero) )[a-z]+){1,3})?))?)(?= ,|$| (?:y|pero) )";
 
     /// <summary>La frase con lo que niega tapado por «|», para que ninguna regla lo lea como pedido.</summary>
     private static string SinLoNegado(string frase, VocabularioBiblioteca voc)
@@ -396,15 +405,20 @@ public static class BusquedaIa
         const string suNumero = $"(?: (?:(?:de|del|a|con|en) )?(?:{Valor}|{Limite}))";   // «techno de más de 140 bpm»
         var nombre = $"(?<nombre>{Lista($"{Estilo}{conocido}(?: {conocido})*(?: {Grado}*{Cualidad})*{suNumero}*")})";
         // Con una palabra que no está en Enlace («no escuches techno»). Si la sigue una preposición, lo de detrás se
-        // pide: «sin cortes de los 90». Con «pide», hasta cinco: «no quiero canciones tristes de techno».
-        const string otra = @"(?!(?:para|al?|en|de|del|con|desde|hasta|que|y|e|o|u|ni|por|entre|como|sino|solo|si)\b)[a-z]+(?! (?:para|en|de|del|con|desde|hasta|que|y|e|o|u|ni|por|entre|como|sino|solo|si)\b) ";
+        // pide: «sin cortes para cerrar». Con «pide», hasta cinco: «no quiero canciones tristes de techno».
+        const string palabra = @"(?!(?:para|al?|en|de|del|con|desde|hasta|que|y|e|o|u|ni|por|entre|como|sino|solo|si)\b)[a-z]+";
+        const string otra = palabra + @"(?! (?:para|en|de|del|con|desde|hasta|que|y|e|o|u|ni|por|entre|como|sino|solo|si)\b) ";
+        // Lo que es de la palabra se va con ella: «sin baladas de Bad Bunny», «sin baladas en inglés». No en «que no
+        // aburra de…» ni en «poco conocidos de…», que hablan de la canción que se busca, ni en «sin salir de…».
+        var suyo = @"(?(ajeno)(?!)|(?:(?!salg|(?:ano|genero|titulo|caratula|bpm|letra|horas?|lejos)\b)" +
+                   $@"{palabra}(?<![aei]r(?:se|nos|me)?) ){{1,2}}(?:del? (?:el |la |los |las )?(?:{nombre}|(?<suelto>{Valor}))|en {Idioma}))";
         var otras = $"(?:{otra}){{1,2}}(?:{EnlaceYGrado}(?:{nombre}|{Cualidad}|(?(pide){Valor}|(?!)))|(?<suelto>{Valor}))" +
                     $@"|(?:{otra}{EnlaceYGrado})?(?:(?!(?:y|sino|solo|si|para|quiero|busco|pon|ponme|dame)\b)[a-z]+ ){{1,5}}" +
-                    $"(?(pide)(?:{nombre}|{Cualidad}|(?<suelto>{Valor}|{Idioma}))|(?(dice){nombre}|(?!)))";
+                    $"(?(pide)(?:{nombre}|{Cualidad}|(?<suelto>{Valor}|{Idioma}))|(?(dice){nombre}|(?!)))|{suyo}";
 
         return Regex.Replace(frase,
             $@"(?<artista>{conNegacion})|(?:{nombre}|{Negable})(?:{NoDetras}| no(?= (?:(?:el|la|los|en|de|con|para) )*(?:{conocido}|{Negable}) si\b))" +
-            $@"|(?:{Niega}|(?<!\b(?:un|poco a) )\bpoc[oa]s? (?!mas |menos |a poco )){EnlaceYGrado}(?:(?:{nombre}|{Negable})(?<numero>{suNumero}*)|{otras})",
+            $@"|(?>(?<ajeno>(?<=\bque )|(?=(?:menos|poc[oa]s?) (?!l[oa]s? )))?)(?:{Niega}|(?<!\b(?:un|poco a) )\bpoc[oa]s? (?!mas |menos |a poco )){EnlaceYGrado}(?:(?:{nombre}|{Negable})(?<numero>{suNumero}*)|{otras})",
             m =>
             {
                 if (m.Groups["artista"].Success) return m.Value;
@@ -412,10 +426,11 @@ public static class BusquedaIa
                 var numero = nombrado ? Regex.Match(m.Value, $"{suNumero}*$").Value : m.Groups["numero"].Value;
                 // «Latino sin reggaeton de los 90» pide los 90 de lo que va delante; «no quiero latino de los 90», no.
                 var antes = frase[..m.Index].Replace(" , pero ", " pero ");
-                var hayDelante = Regex.IsMatch(antes[(antes.LastIndexOf(',') + 1)..], conocido, IC);
-                var sin = hayDelante && Regex.IsMatch(m.Value, "^(?:sin|poc[oa]s?) ");
-                if (m.Groups["suelto"].Success) return sin ? m.Value : "|";
-                var deLoAnterior = sin || hayDelante && !pide && (numero.StartsWith(" a ", StringComparison.Ordinal) || Regex.IsMatch(m.Value, "^(?:no|ni|nada) "));
+                antes = antes[(antes.LastIndexOf(',') + 1)..].Trim();
+                var hayDelante = Regex.IsMatch(antes, conocido, IC);
+                var sin = Regex.IsMatch(m.Value, "^(?:sin|poc[oa]s?) ");
+                if (m.Groups["suelto"].Success) return sin && antes.Length > 0 ? m.Value : "|";
+                var deLoAnterior = hayDelante && (sin || !pide && (numero.StartsWith(" a ", StringComparison.Ordinal) || Regex.IsMatch(m.Value, "^(?:no|ni|nada) ")));
                 return deLoAnterior || !nombrado && !pide ? "|" + numero : "|";
             }, IC);
     }
@@ -448,8 +463,12 @@ public static class BusquedaIa
             var antes = pedido[..m.Index];
             antes = antes[(antes.LastIndexOfAny([',', '|']) + 1)..];
             var negado = LimiteNegado.Match(antes);
+            var despues = pedido[(m.Index + m.Length)..];
+            // «Que no baje el ritmo a más de 120» habla del ritmo, no del límite.
+            if (Regex.IsMatch(negado.Value, campo == "anio" ? @"\b(?:baj|sub)" : esMinimo ? @"\bbaj" : @"\bsub")) continue;
             // «No más de 128» es hasta 128.
-            if (negado.Success || Regex.IsMatch(pedido[(m.Index + m.Length)..], "^" + NoDetras, IC)) esMinimo = !esMinimo;
+            if (negado.Success || Regex.IsMatch(despues, "^" + NoDetras, IC)) esMinimo = !esMinimo;
+            else if (Regex.IsMatch(despues, $"^ no (?!{Adjetivo}|{Ediciones}|(?:muy|tan|demasiado) )", IC)) continue;   // «más de 130 bpm no bailan ni locos»
             else if (Regex.IsMatch(antes, Niega, IC) && !Regex.IsMatch(antes, @"\bsin [a-z]+(?<![aei]r) a $"))   // «house sin cortes a más de 120 bpm»
             {
                 // Una negación que no se sabe a qué va: no se pone, para no poner lo contrario.
