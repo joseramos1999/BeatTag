@@ -578,7 +578,7 @@ public sealed class AppEngine
     /// limpieza de packs, hacía caducar sus huellas y sus respuestas de «Comprobar audio» por la fecha,
     /// y la siguiente comprobación volvía a mandar al servicio de pago las que AcoustID no reconoce.
     /// </summary>
-    private void SeguirDeshecho(ArchivoDeshecho a) => SeguirDeshecho(a, SeguirArchivo, VolumenDeshecho, TrasladoDeshecho);
+    internal void SeguirDeshecho(ArchivoDeshecho a) => SeguirDeshecho(a, SeguirArchivo, VolumenDeshecho, TrasladoDeshecho);
 
     // --- Lo que sigue a un archivo que cambia de ruta (Organizar por género, B6) ---
 
@@ -1740,7 +1740,7 @@ public sealed class AppEngine
     /// devuelve ahora a la bandeja y se dice en la ventana. En segundo plano (mover entre dos discos
     /// puede tardar), y sin coste en el caso de siempre: la carpeta de lo apuntado está vacía.
     /// </summary>
-    private void RecuperarSustitucionesCortadas()
+    internal void RecuperarSustitucionesCortadas()
     {
         var diario = SustitucionBandeja.CarpetaDiario(Paths.DataDir);
         if (!SustitucionBandeja.HayQueRecuperar(diario)) return;
@@ -1839,7 +1839,7 @@ public sealed class AppEngine
     /// ellas, recorre una vez la lista de la biblioteca (sin tocar el disco) y solo mira en disco las
     /// pocas cuyo archivo ha dejado de estar (o ha vuelto a estar) en ella.
     /// </summary>
-    private void ConciliarSustituciones()
+    internal void ConciliarSustituciones()
     {
         if (!Library.IsScanned) return;
         try

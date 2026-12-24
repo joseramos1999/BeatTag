@@ -718,7 +718,7 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
             });
             // Con token: al cerrar la ventana se para entre un archivo y el siguiente, y lo ya enviado
             // se olvida y se guarda como siempre (hallazgo rendimiento-3).
-            var res = await EnvioPapelera.EnviarAsync(rutas, progreso: avance, ct: cts.Token);
+            var res = await EnvioPapelera.EnviarAsync(rutas, EnviarUno, avance, cts.Token);
 
             foreach (var ruta in res.Enviadas)
             {
@@ -772,6 +772,9 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
         ActualizarRecuento();
     }
 
+    /// <summary>Cómo se envía cada archivo: la papelera del sistema. Las pruebas ponen una de mentira.</summary>
+    internal Func<string, (bool Ok, string Error)> EnviarUno { get; init; } = Papelera.Enviar;
+
     // --- Sustituir la copia de la biblioteca (I14) ---
 
     /// <summary>
@@ -818,7 +821,7 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
                 if (manifiesto == null)
                     return new ResultadoSustitucion(vieja,
                         $"No se puede anotar el cambio para deshacer ({error}), así que no se ha tocado ningún archivo.", false);
-                var r = SustitucionBandeja.Ejecutar(nueva, vieja, Papelera.Enviar, manifiesto.Anotar,
+                var r = SustitucionBandeja.Ejecutar(nueva, vieja, EnviarUno, manifiesto.Anotar,
                                                     SustitucionBandeja.CarpetaDiario(paths.DataDir));
                 // Las etiquetas de DJ, en el MISMO historial: deshacer la sustitución las quita antes
                 // de devolver la descarga a la bandeja (se deshace del final al principio).
