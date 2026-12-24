@@ -62,6 +62,20 @@ public static class GridBehaviors
         // al volver a la ventana o al cerrarse su menú, y se quería enseñar entera: la página saltaba bajo el
         // puntero y el siguiente clic caía en otra canción. El ScrollViewer lee esto después, al subir el evento.
         contenido.GotFocus += (_, e) => hueco.BringIntoViewOnFocusChange = e.NavigationMethod is NavigationMethod.Tab or NavigationMethod.Directional;
+
+        // Dentro de una tabla el foco no cambia al pasar de fila, así que la página sigue a la celda o a la
+        // cabecera de carpeta en la que está. Solo con las teclas que cambian de fila: con Ctrl a secas, al ir
+        // eligiendo varias con el ratón, volvería el salto. La tabla se busca antes de que atienda la tecla:
+        // Intro quita del árbol la caja que se estaba editando, y desde ella ya no se llegaría.
+        DataGrid? tabla = null;
+        contenido.AddHandler(InputElement.KeyDownEvent, (_, e) => tabla = (e.Source as Visual)?.FindAncestorOfType<DataGrid>(includeSelf: true), RoutingStrategies.Tunnel);
+        contenido.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (tabla == null || e.Key is not (Key.Up or Key.Down or Key.PageUp or Key.PageDown or Key.Home or Key.End or Key.Enter)) return;
+            tabla.UpdateLayout();   // la fila recién sacada aún no tiene sitio
+            tabla.GetVisualDescendants().OfType<Control>()
+                 .FirstOrDefault(c => c is DataGridCell or DataGridRowGroupHeader && c.IsEffectivelyVisible && c.Classes.Contains(":current"))?.BringIntoView();
+        }, handledEventsToo: true);
     }
 
     /// <summary>

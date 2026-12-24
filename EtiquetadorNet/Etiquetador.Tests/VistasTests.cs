@@ -272,6 +272,36 @@ public class VistasTests : IDisposable
         Assert.Equal(seTraeALaVista ? 1 : 0, peticiones);
     }
 
+    // Tras pinchar una canción, las flechas llevaban la elegida por debajo del borde de la ventana. Con otra
+    // tecla la página no se mueve: Ctrl a secas es elegir varias con el ratón.
+    [Theory]
+    [InlineData(Key.Down, true)]
+    [InlineData(Key.PageUp, true)]
+    [InlineData(Key.Enter, true)]
+    [InlineData(Key.LeftCtrl, false)]
+    [InlineData(Key.A, false)]
+    public void La_pagina_sigue_a_la_fila_al_moverse_con_el_teclado(Key tecla, bool seTraeALaVista)
+    {
+        var tabla = new DataGrid();
+        var editando = new TextBox();
+        DataGridCell anterior = new(), actual = new();
+        foreach (Control c in new Control[] { editando, anterior, actual }) Hijos(tabla).Add(c);
+        ((IPseudoClasses)actual.Classes).Set(":current", true);
+        tabla.KeyDown += (_, _) => Hijos(tabla).Remove(editando);   // lo que hace Intro con la celda que se edita
+        var contenido = new Grid { Height = 600, Children = { tabla } };
+        var hueco = new ScrollViewer { Content = contenido };
+        Hijos(hueco).Add(contenido);
+        GridBehaviors.DesplazarSiNoCabe(hueco);
+        var traidas = new List<object?>();
+        hueco.AddHandler(Control.RequestBringIntoViewEvent, (_, e) => traidas.Add(e.TargetObject));
+        actual.Measure(new Size(500, 30));
+        actual.Arrange(new Rect(0, 0, 500, 30));
+
+        editando.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = tecla });
+
+        Assert.Equal(seTraeALaVista ? [actual] : [], traidas);
+    }
+
     // Un StackPanel horizontal ni pasa de línea ni deja que el texto lo haga: lo que no cabe se queda fuera
     // de la ventana, sin barra para llegar. Las barras largas van en un WrapPanel.
     [Fact]
