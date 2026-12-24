@@ -1,9 +1,11 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json.Nodes;
+using Etiquetador.App.Services;
 using Etiquetador.Core;
 using Etiquetador.Core.Copias;
 using Etiquetador.Core.Dj;
+using Etiquetador.Core.Pipeline;
 
 namespace Etiquetador.Tests;
 
@@ -706,6 +708,135 @@ public class CopiaSeguridadTests : IDisposable
         Assert.True(otra.Ok, otra.Texto);
         Assert.Null(CopiaSeguridad.Pendiente(mac));
         Assert.Contains("Tema.mp3", File.ReadAllText(mac.FichasDjPath));
+    }
+
+    // Un archivo que otro programa tiene abierto no deja la restauración a medias en silencio: se dice
+    // cuál y cómo completarla. Lo preparado se borra: reintentarlo solo en el siguiente arranque pisaría
+    // lo hecho mientras tanto.
+    [WindowsFact]
+    public void Si_un_archivo_no_se_puede_sustituir_se_dice_como_completarla()
+    {
+        var win = EquipoWindows();
+        var zip = Path.Combine(_dir, "copia.zip");
+        Assert.True(CopiaSeguridad.Crear(win, zip, "manual", Fecha).Ok);
+        var mac = EquipoMac();
+        var c = CopiaSeguridad.Leer(zip, mac, out _)!;
+        Assert.True(CopiaSeguridad.PrepararRestauracion(c, mac, new MapaRaices(Array.Empty<CambioRaiz>()), null, Fecha).Ok);
+
+        ResultadoRestauracion r;
+        using (new FileStream(mac.FichasDjPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            r = CopiaSeguridad.AplicarRestauracionPendiente(mac, Fecha)!;
+
+        Assert.False(r.Ok);
+        Assert.Equal(6, r.Restaurados);
+        Assert.Contains("No se pudo restaurar fichas-dj.json", r.Texto);
+        Assert.EndsWith(" Vuelve a restaurar la copia desde Ajustes para completarla.", r.Texto);
+        Assert.Contains("vieja.mp3", File.ReadAllText(mac.FichasDjPath));
+        Assert.Null(CopiaSeguridad.Pendiente(mac));
+    }
+
+    /// <summary>Un archivo de música en una carpeta de esta prueba.</summary>
+    private string Cancion(string carpeta, string nombre)
+    {
+        var ruta = Path.Combine(_dir, carpeta, nombre);
+        Directory.CreateDirectory(Path.GetDirectoryName(ruta)!);
+        File.WriteAllText(ruta, nombre);
+        return ruta;
+    }
+
+    // La copia del lunes, organizar el martes por género y restaurarla el miércoles: solo volvían a su
+    // sitio las fichas; lo decidido en Enriquecer apuntaba a las carpetas antiguas y se volvía a proponer.
+    [Fact]
+    public void Lo_guardado_sigue_a_las_canciones_movidas_despues_de_la_copia()
+    {
+        var p = Datos("aqui");
+        var vieja = Cancion("Musica", "Tema.mp3");
+        var nueva = Path.Combine(_dir, "Musica", "Pop", "Tema.mp3");
+        string Clave(string ruta) => ruta + ApplyMarks.SeparadorHuella + "huella";
+        var bandeja = Path.Combine(_dir, "Descargas", "Tema.mp3");
+
+        var marcas = new ApplyMarks(p.ApplyMarksPath);
+        marcas.Set(vieja, true);
+        marcas.Set(Clave(vieja), false);
+        Assert.Equal("", marcas.Save());
+        foreach (var lista in new[] { p.AppliedPath, p.IgnoredPath, p.AudioAceptadasPath })
+        {
+            var l = new IgnoreList(lista);
+            l.Add(vieja);
+            Assert.Equal("", l.Save());
+        }
+        foreach (var porRuta in new[] { p.FichasDjPath, p.VolumenAplicadoPath, p.IdentificacionCachePath })
+            Escribir(porRuta, new JsonObject { [vieja] = new JsonObject { ["Energia"] = 7 } }.ToJsonString());
+        Escribir(p.ConfigPath, new JsonObject { ["VolumenCancionesExcluidas"] = new JsonArray(vieja) }.ToJsonString());
+        var sustituidas = AlmacenSustituciones.RutaEn(p.DataDir);
+        Escribir(sustituidas, new JsonArray(new JsonObject { ["Bandeja"] = bandeja, ["Destino"] = vieja }).ToJsonString());
+
+        var zip = Path.Combine(_dir, "lunes.zip");
+        Assert.True(CopiaSeguridad.Crear(p, zip, "manual", Fecha).Ok);
+
+        // El historial ya tenía la sustitución (la descarga pasó a la biblioteca); después, organizar.
+        Directory.CreateDirectory(Path.GetDirectoryName(nueva)!);
+        File.Move(vieja, nueva);
+        using (var m = ManifiestoDeshacer.Abrir(p.NuevoManifiesto(), out _)!)
+        {
+            m.Anotar(new UndoRecord { OrigPath = bandeja, FinalPath = vieja, Renamed = true });
+            m.Anotar(new UndoRecord { OrigPath = vieja, FinalPath = nueva, Renamed = true });
+        }
+
+        var c = CopiaSeguridad.Leer(zip, p, out _)!;
+        var prep = CopiaSeguridad.PrepararRestauracion(c, p, new MapaRaices(Array.Empty<CambioRaiz>()), File.Exists, Fecha);
+        Assert.True(prep.Ok, prep.Error);
+        Assert.Empty(prep.Avisos);
+        Assert.Equal(9, prep.RutasReescritas);
+        Assert.True(CopiaSeguridad.AplicarRestauracionPendiente(p, Fecha)!.Ok);
+
+        marcas = new ApplyMarks(p.ApplyMarksPath);
+        Assert.True(marcas.Get(nueva));
+        Assert.False(marcas.Get(Clave(nueva)));
+        Assert.Null(marcas.Get(vieja));
+        foreach (var lista in new[] { p.AppliedPath, p.IgnoredPath, p.AudioAceptadasPath })
+            Assert.Equal(nueva, (string?)Assert.Single(Json(lista).AsArray()));
+        foreach (var porRuta in new[] { p.FichasDjPath, p.VolumenAplicadoPath, p.IdentificacionCachePath })
+            Assert.Equal(nueva, Assert.Single(Json(porRuta).AsObject()).Key);
+        Assert.Equal(nueva, (string?)Json(p.ConfigPath)["VolumenCancionesExcluidas"]![0]);
+
+        // De dónde vino la descarga no se toca: con las dos rutas iguales ya no se podría deshacer.
+        Assert.Equal(bandeja, (string?)Json(sustituidas)[0]!["Bandeja"]);
+        Assert.Equal(vieja, (string?)Json(sustituidas)[0]!["Destino"]);
+    }
+
+    // Seguir un renombrado no puede pisar nada: ni si en la ruta de la copia hay ahora otra canción, ni si
+    // la copia ya tenía una entrada propia en la ruta nueva.
+    [Fact]
+    public void Seguir_a_las_movidas_no_pisa_otra_cancion_ni_otra_entrada()
+    {
+        var p = Datos("aqui");
+        var ocupada = Cancion("Musica", "Ocupada.mp3");
+        var ocupadaMovida = Cancion("Pop", "Ocupada.mp3");
+        var huerfana = Path.Combine(_dir, "Musica", "Doble.mp3");
+        var buena = Cancion("Pop", "Doble.mp3");
+        Escribir(p.FichasDjPath, new JsonObject
+        {
+            [ocupada] = new JsonObject { ["Energia"] = 1 },
+            [huerfana] = new JsonObject { ["Energia"] = 2 },
+            [buena] = new JsonObject { ["Energia"] = 3 },
+        }.ToJsonString());
+        var zip = Path.Combine(_dir, "copia.zip");
+        Assert.True(CopiaSeguridad.Crear(p, zip, "manual", Fecha).Ok);
+        using (var m = ManifiestoDeshacer.Abrir(p.NuevoManifiesto(), out _)!)
+        {
+            m.Anotar(new UndoRecord { OrigPath = ocupada, FinalPath = ocupadaMovida, Renamed = true });
+            m.Anotar(new UndoRecord { OrigPath = huerfana, FinalPath = buena, Renamed = true });
+        }
+
+        var c = CopiaSeguridad.Leer(zip, p, out _)!;
+        var prep = CopiaSeguridad.PrepararRestauracion(c, p, new MapaRaices(Array.Empty<CambioRaiz>()), File.Exists, Fecha);
+        Assert.True(prep.Ok, prep.Error);
+        Assert.Equal(0, prep.RutasReescritas);
+        Assert.True(CopiaSeguridad.AplicarRestauracionPendiente(p, Fecha)!.Ok);
+
+        var fichas = Json(p.FichasDjPath);
+        Assert.Equal(new[] { 1, 2, 3 }, new[] { ocupada, huerfana, buena }.Select(r => (int)fichas[r]!["Energia"]!));
     }
 
     [Fact]

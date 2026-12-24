@@ -140,7 +140,8 @@ public sealed record ResultadoRestauracion(DateTime FechaCopia, int Restaurados,
                           : "")
                       + "Las claves de API de este equipo se conservan.";
             if (Fallidos.Count > 0)
-                texto += (Fallidos.Count == 1 ? " No se pudo restaurar " : " No se pudieron restaurar: ") + string.Join("; ", Fallidos) + ".";
+                texto += (Fallidos.Count == 1 ? " No se pudo restaurar " : " No se pudieron restaurar: ") + string.Join("; ", Fallidos) + "."
+                       + " Vuelve a restaurar la copia desde Ajustes para completarla.";
             return texto;
         }
     }
@@ -835,7 +836,9 @@ public static class CopiaSeguridad
     /// que se escribe lo último. Sustituye a otra preparada antes. No toca los archivos en uso.
     ///
     /// <paramref name="existe"/> sirve para elegir la forma de los acentos que tiene cada archivo en
-    /// este equipo (ver <see cref="MapaRaices.Traducir"/>); va fuera del hilo de la interfaz.
+    /// este equipo (ver <see cref="MapaRaices.Traducir"/>) y para seguir a las canciones que BeatTag ha
+    /// renombrado o movido después de la copia (ver <see cref="ConRenombrados"/>); va fuera del hilo de
+    /// la interfaz.
     /// </summary>
     public static ResultadoPreparacion PrepararRestauracion(ContenidoCopia c, AppPaths p, MapaRaices mapa,
                                                             Func<string, bool>? existe, DateTime ahora,
@@ -849,6 +852,13 @@ public static class CopiaSeguridad
         {
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
             Directory.CreateDirectory(dir);
+            var renombrados = new Dictionary<string, string>();
+            if (existe != null)
+                try { renombrados = RekordboxRelocator.ReadRenames(p.UndoDir); }
+                catch (Exception e)
+                {
+                    avisos.Add($"no se ha podido leer el historial de cambios ({e.Message}), así que lo guardado de las canciones renombradas o movidas después de la copia conserva su ubicación anterior");
+                }
             foreach (var (nombre, original) in c.Archivos.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
             {
                 var bytes = original;
@@ -861,9 +871,12 @@ public static class CopiaSeguridad
                     continue;
                 }
                 var cambia = false;
-                if (!mapa.Vacio)
+                // Las sustituciones de la Bandeja guardan a la vez de dónde vino la descarga y dónde quedó:
+                // seguir los renombrados llevaría las dos rutas al mismo sitio y ya no se podrían deshacer.
+                var sigue = renombrados.Count > 0 && !Igual(nombre, Path.GetFileName(Dj.AlmacenSustituciones.RutaEn(p.DataDir)));
+                if (!mapa.Vacio || sigue)
                 {
-                    var r = RutasJson.Reescribir(nodo, s => mapa.Traducir(s, existe));
+                    var r = RutasJson.Reescribir(nodo, sigue ? ConRenombrados(nodo, mapa, renombrados, existe!) : s => mapa.Traducir(s, existe));
                     nodo = r.Raiz;
                     reescritas += r.Cambiadas;
                     cambia = r.Cambiadas > 0;
@@ -902,6 +915,35 @@ public static class CopiaSeguridad
             try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); } catch { }
             return new ResultadoPreparacion(0, 0, avisos, "No se pudo preparar la restauración: " + e.Message);
         }
+    }
+
+    /// <summary>
+    /// La traducción de <paramref name="mapa"/> y, detrás, la de los renombrados anotados para deshacer:
+    /// lo guardado de una canción que BeatTag renombró o movió después de la copia pasa a la ruta que
+    /// tiene ahora. Sin esto, restaurar la copia del lunes tras organizar el martes por género dejaba
+    /// aplicadas, descartadas, casillas, avisos aceptados e identificaciones en rutas que ya no existen,
+    /// y Enriquecer lo volvía a proponer todo (las fichas ya se recolocan solas).
+    ///
+    /// Solo si en la ruta de la copia ya no hay nada (podría ocuparla ahora otra canción), y si ninguna
+    /// otra entrada del mismo archivo tiene ya la ruta nueva: la suya es la buena. El disco solo se mira
+    /// para las rutas que están en el historial.
+    /// </summary>
+    private static Func<string, string?> ConRenombrados(JsonNode nodo, MapaRaices mapa,
+        IReadOnlyDictionary<string, string> renombrados, Func<string, bool> existe)
+    {
+        // Qué texto de la copia ocupa cada ruta ya traducida.
+        var ocupadas = new Dictionary<string, string>(ComparadorRutas.Instancia);
+        foreach (var s in RutasJson.Rutas(nodo)) ocupadas.TryAdd(mapa.Traducir(s) ?? s, s);
+        return s =>
+        {
+            var t = mapa.Traducir(s, existe) ?? s;
+            // Las casillas «Aplicar» llevan la huella de la propuesta detrás de la ruta.
+            var corte = t.IndexOf(Pipeline.ApplyMarks.SeparadorHuella);
+            var ruta = corte < 0 ? t : t[..corte];
+            if (!renombrados.TryGetValue(ruta, out var ahora) || existe(ruta) || !existe(ahora)) return t;
+            var nueva = ahora + t[ruta.Length..];
+            return ocupadas.TryAdd(nueva, s) || ocupadas[nueva] == s ? nueva : t;
+        };
     }
 
     /// <summary>La restauración preparada que espera al próximo arranque, o null.</summary>
