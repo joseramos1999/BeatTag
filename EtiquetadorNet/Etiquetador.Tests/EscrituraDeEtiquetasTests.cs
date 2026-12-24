@@ -77,4 +77,25 @@ public class EscrituraDeEtiquetasTests : IDisposable
         }
         finally { Tagging.EspacioLibre = deVerdad; }
     }
+
+    // ---------------------------------------------------------------- la copia de la carátula anterior
+
+    // El disco se llenó, o la aplicación se cerró, al guardar la copia: el archivo a medias se queda, y
+    // la siguiente canción del álbum lo daba por bueno. Al deshacer recibía la imagen cortada.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(10)]
+    public void Una_copia_a_medias_se_vuelve_a_escribir(int bytes)
+    {
+        var datos = new byte[500];
+        datos[0] = 0xFF; datos[1] = 0xD8; datos[2] = 0xFF;
+        var imagen = new TagLib.Picture(new TagLib.ByteVector(datos)) { Type = TagLib.PictureType.FrontCover, MimeType = "image/jpeg" };
+        var carpeta = Path.Combine(_dir, "portadas");
+        var ruta = Tagging.GuardarCaratula(imagen, carpeta);
+        File.WriteAllBytes(ruta, datos[..bytes]);
+
+        Assert.Equal(ruta, Tagging.GuardarCaratula(imagen, carpeta));
+
+        Assert.Equal(datos, File.ReadAllBytes(ruta));
+    }
 }

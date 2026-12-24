@@ -261,7 +261,8 @@ public static class Tagging
                        + ExtensionImagen(datos, imagen.MimeType);
             Directory.CreateDirectory(carpeta);
             var ruta = Path.GetFullPath(Path.Combine(carpeta, nombre));
-            if (!File.Exists(ruta)) File.WriteAllBytes(ruta, datos);
+            // Con otro tamaño es una copia que se quedó a medias (disco lleno, cierre a mitad): se rehace.
+            if (new FileInfo(ruta) is not { Exists: true } copia || copia.Length != datos.Length) File.WriteAllBytes(ruta, datos);
             // Reutilizada: se le pone la fecha de hoy. La poda (UndoEngine.PodarPortadas) respeta las
             // copias recientes porque la línea del manifiesto que la cita se escribe DESPUÉS; con la
             // fecha vieja, una copia reutilizada podría borrarse justo en ese hueco.
