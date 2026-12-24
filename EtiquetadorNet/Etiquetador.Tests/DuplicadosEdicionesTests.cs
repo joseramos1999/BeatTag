@@ -175,6 +175,19 @@ public class DuplicadosEdicionesTests : IDisposable
         });
     }
 
+    [Fact]
+    public async Task El_motivo_de_la_que_se_conserva_no_pierde_las_horas()
+    {
+        var (store, config, huellas) = await BibliotecaAsync();
+        config.DupKeepCriterion = nameof(DupKeep.Duracion);
+        foreach (var (nombre, segundos) in new[] { ("a.mp3", 4500), ("b.mp3", 3600) })
+            store.Tracks.Add(new Track { FilePath = Path.Combine(_dir, nombre), Artist = "Fisher", Title = "Sesión", DurationSeconds = segundos });
+
+        var vm = new DuplicatesViewModel(store, config, () => { }, huellas, new AudioPreview());
+
+        Assert.Equal("Mayor duración (75:00)", vm.Rows.Single(r => r.EsMejor).Motivo);
+    }
+
     // «Excluir ediciones de DJ» deja fuera las ediciones para pinchar también como «Otra edición»:
     // la Hype Intro desaparece del grupo y quedan solo las copias. Las Extended no son edición de DJ.
     [Fact]
