@@ -29,8 +29,8 @@
                 <Button x:Name="SearchBtn" Content="🔎 Buscar coincidencias" Click="Search_Click" />
                 <Button x:Name="FpBtn" Content="🎧 Identificar por huella" Click="Fingerprint_Click"
                         ToolTip.Tip="Analiza el audio para identificar la canción sin depender del nombre del archivo (necesita clave de AcoustID)." />
-                <TextBlock x:Name="SearchStatus" Foreground="{DynamicResource TextoSecundario}" FontSize="12" VerticalAlignment="Center" />
             </StackPanel>
+            <TextBlock x:Name="SearchStatus" Foreground="{DynamicResource TextoSecundario}" FontSize="12" TextWrapping="Wrap" />
 
             <!-- Enlace directo: lo más exacto, no hay que adivinar nada -->
             <Border Background="#18808080" CornerRadius="4" Padding="8" Margin="0,6,0,0">
@@ -51,7 +51,7 @@
         <!-- Botonera abajo -->
         <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right"
                     Spacing="8" Margin="0,12,0,0">
-            <Button Content="Cancelar" Click="Cancel_Click" MinWidth="90" />
+            <Button Content="Cancelar" Click="Cancel_Click" MinWidth="90" IsCancel="True" />
             <Button x:Name="UseTypedBtn" Content="Usar lo escrito" Click="Ok_Click" MinWidth="110"
                     ToolTip.Tip="Busca con el artista y el título tal cual los has escrito, sin elegir de la lista." />
             <Button x:Name="UseSelectedBtn" Content="Usar la elegida" Click="UseSelected_Click" MinWidth="110"

@@ -30,6 +30,7 @@ public partial class SearchDialog : Window
     private readonly SearchServices? _svc;
     private SearchTerms? _result;
     private bool _busy;
+    private bool _repetir;   // se pidió otra búsqueda con una en marcha
 
     public SearchDialog() => InitializeComponent();
 
@@ -58,9 +59,13 @@ public partial class SearchDialog : Window
 
     // --- Búsqueda por texto ---
 
-    private async Task RunSearchAsync()
+    internal async Task RunSearchAsync()
     {
-        if (_svc == null || _busy) return;
+        if (_svc == null) return;
+        // Al abrir ya se busca sola con el nombre del archivo: si mientras tanto se corrige y se pulsa
+        // Intro, se busca también lo escrito y solo se enseña eso. Antes no se hacía nada y quedaba
+        // elegida la primera coincidencia de lo que había antes.
+        if (_busy) { _repetir = true; return; }
         _busy = true;
         SearchBtn.IsEnabled = false;
         SearchStatus.Text = "Buscando…";
@@ -68,7 +73,12 @@ public partial class SearchDialog : Window
         UseSelectedBtn.IsEnabled = false;
         try
         {
-            var items = await _svc.Find(ArtistBox.Text ?? "", TitleBox.Text ?? "");
+            IReadOnlyList<Candidate> items;
+            do
+            {
+                _repetir = false;
+                items = await _svc.Find(ArtistBox.Text ?? "", TitleBox.Text ?? "");
+            } while (_repetir);
             Results.ItemsSource = items;
             SearchStatus.Text = items.Count == 0
                 ? "Sin coincidencias. Prueba otra grafía."
