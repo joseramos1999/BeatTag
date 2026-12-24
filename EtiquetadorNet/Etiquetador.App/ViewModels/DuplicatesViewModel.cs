@@ -115,7 +115,9 @@ public partial class DupFolderOption : ObservableObject
 /// <summary>Pestaña Duplicados: agrupa canciones repetidas de la biblioteca compartida.</summary>
 public partial class DuplicatesViewModel : ScanViewModelBase
 {
-    public ObservableCollection<DupRow> Rows { get; } = new();
+    // Se rellena en bloque: con miles de copias, añadirlas una a una a la tabla agrupada paraba la ventana.
+    private readonly ListaEnBloque<DupRow> _filas = new();
+    public ObservableCollection<DupRow> Rows => _filas;
     public DataGridCollectionView RowsView { get; }
 
     /// <summary>Carpetas de la biblioteca, para marcarlas como prioritarias o excluidas.</summary>
@@ -147,6 +149,8 @@ public partial class DuplicatesViewModel : ScanViewModelBase
                          .Select(r => r.Group)
                          .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        // Si la búsqueda oculta la fila elegida, la tabla elegiría sola la primera (ver Pintar).
+        if (RowsView.CurrentItem is DupRow elegida && !grupos.Contains(elegida.Group)) RowsView.MoveCurrentToPosition(-1);
         RowsView.Filter = o => o is DupRow r && grupos.Contains(r.Group);
         RowsView.Refresh();
         FiltroInfo = Cuenta(grupos.Count, "grupo", "grupos");   // «1 grupo», no «1 grupos»
@@ -190,6 +194,7 @@ public partial class DuplicatesViewModel : ScanViewModelBase
     private readonly FingerprintScanner _huellas;
     private bool _cargando;
     private bool _agrupando;
+    private bool _repetir;   // la comparación en marcha ya no vale: hay que repetirla al terminar
 
     [ObservableProperty] private DupRow? _selectedRow;
     [ObservableProperty] private DupModeOption _selectedMode;
@@ -429,11 +434,12 @@ public partial class DuplicatesViewModel : ScanViewModelBase
         var (filas, conPrioridad) = ConstruirFilas(groups, porAudio, Puntuar, MotivoDe,
                                                    t => EsPrioritaria(t.Folder), conservar?.Marcadas,
                                                    conservar?.Recomendadas, porAudio ? _alineacion : null);
-        Rows.Clear();
-        foreach (var f in filas) Rows.Add(f);
+        // Sin fila elegida antes de rehacerla: la tabla ya no encuentra la anterior y elegía sola la primera,
+        // y «Enviar a la papelera» del menú actúa sobre la fila elegida sin preguntar.
+        RowsView.MoveCurrentToPosition(-1);
+        _filas.Reemplazar(filas);
         var copies = filas.Count;
 
-        RowsView.Refresh();
         RecontarMarcadas();
         // El filtro de búsqueda guarda los grupos que casaban, y la etiqueta de un grupo cambia con
         // su número de copias: se rehace para no esconder grupos que siguen coincidiendo.
@@ -590,9 +596,9 @@ public partial class DuplicatesViewModel : ScanViewModelBase
     ///
     /// Avisa por separado de las dos cosas que conviene no pasar por alto: que se va alguna copia
     /// recomendada (puede ser deliberado) y, sobre todo, que alguna canción se quedaría sin ninguna
-    /// copia en la biblioteca.
+    /// copia en la biblioteca. Y dice cuántas se marcaron antes de buscar y ahora no se ven.
     /// </summary>
-    internal static string CuerpoConfirmarPapelera(IReadOnlyList<DupRow> filas)
+    internal static string CuerpoConfirmarPapelera(IReadOnlyList<DupRow> filas, int ocultas = 0)
     {
         var marcadas = filas.Where(r => r.Marcada).ToList();
         var grupos = marcadas.Select(r => r.GrupoId).Distinct().Count();
@@ -609,6 +615,12 @@ public partial class DuplicatesViewModel : ScanViewModelBase
             texto += sinCopia == 1
                 ? " Hay 1 canción con TODAS sus copias marcadas: desaparecería de la biblioteca."
                 : $" Hay {sinCopia} canciones con TODAS sus copias marcadas: desaparecerían de la biblioteca.";
+
+        // Al final: «de ellas», en el aviso de las recomendadas, son todas las marcadas y no las ocultas.
+        if (ocultas > 0)
+            texto += ocultas == 1
+                ? " Atención: 1 de las copias marcadas está en un grupo que la búsqueda oculta ahora."
+                : $" Atención: {ocultas} de las copias marcadas están en grupos que la búsqueda oculta ahora.";
         return texto;
     }
 
@@ -646,6 +658,7 @@ public partial class DuplicatesViewModel : ScanViewModelBase
     private int QuitarDeLaTabla(IReadOnlyCollection<string> borradas)
     {
         if (borradas.Count == 0) return 0;
+        if (_agrupando) _repetir = true;   // la comparación en marcha aún las tiene y las volvería a pintar
         var marcas = MarcasActuales();
 
         // La biblioteca avisa a TODAS las pestañas; esta se salta su recálculo (RecomputeReactive)
@@ -780,7 +793,8 @@ public partial class DuplicatesViewModel : ScanViewModelBase
             Status = _fpCts.IsCancellationRequested
                 ? "Análisis interrumpido. Lo calculado queda guardado; puedes retomarlo cuando quieras."
                 : "Audio analizado.";
-            if (SelectedMode.Value == DuplicateMode.Fingerprint) Recompute();
+            // Cancelado, no se compara: saldría con el mismo token y taparía este mensaje con «Comparación cancelada.».
+            if (!_fpCts.IsCancellationRequested && SelectedMode.Value == DuplicateMode.Fingerprint) Recompute();
         }
         catch (Exception e) { Status = "No se pudo analizar el audio: " + e.Message; }
         finally { FpBusy = false; SoltarOcupada(); FpProgress = 0; _fpCts?.Dispose(); _fpCts = null; }
@@ -824,8 +838,11 @@ public partial class DuplicatesViewModel : ScanViewModelBase
     /// </summary>
     private async Task RecomputePorHuellaAsync(List<Track> lista)
     {
-        if (_agrupando) return;
+        // Han cambiado las opciones (una carpeta excluida…) con la comparación en marcha: se repite al
+        // terminar. Descartar la petición dejaba en la tabla copias de la carpeta recién excluida.
+        if (_agrupando) { _repetir = true; return; }
         _agrupando = true;
+        var pintada = false;
         IsBusy = true;
         Status = "Comparando el audio…";
         _fpCts ??= new CancellationTokenSource();
@@ -856,16 +873,28 @@ public partial class DuplicatesViewModel : ScanViewModelBase
                                                        AudioFingerprint.UmbralIgual, avance, ct), ct)
                 .ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.ForceYielding);
 
-            // El usuario puede haber cambiado de criterio mientras esto corría: no pisar la tabla.
-            if (SelectedMode.Value != DuplicateMode.Fingerprint) return;
+            // El usuario puede haber cambiado de criterio o de opciones mientras esto corría: no pisar la tabla.
+            if (_repetir || SelectedMode.Value != DuplicateMode.Fingerprint) return;
 
             _alineacion = res.Alineacion;
             Pintar(res.Grupos);
+            pintada = true;
             Status = TextoPorAudio(res.Grupos.Count, res.Grupos.Sum(g => g.Tracks.Count), res.GruposConVariasEdiciones);
         }
         catch (OperationCanceledException) { Status = "Comparación cancelada."; }
         catch (Exception e) { Status = "No se pudo comparar el audio: " + e.Message; }
-        finally { _agrupando = false; SoltarOcupada(); }
+        finally
+        {
+            _agrupando = false;
+            var otra = _repetir;
+            _repetir = false;
+            if (SelectedMode.Value == DuplicateMode.Fingerprint)   // con otro criterio, la tabla ya es la suya
+            {
+                if (otra && !ct.IsCancellationRequested) Recompute();
+                else if (!pintada) Desactualizada = Rows.Count > 0;   // cancelada o sin poder comparar: queda la de antes
+            }
+            SoltarOcupada();
+        }
     }
 
     /// <summary>
@@ -878,18 +907,27 @@ public partial class DuplicatesViewModel : ScanViewModelBase
 
     private void RecontarMarcadas() => Marcadas = Rows.Count(r => r.Marcada);
 
+    /// <summary>Copias marcadas que la búsqueda deja fuera de la vista: también irían a la papelera.</summary>
+    public int MarcadasOcultas => Rows.Count(r => r.Marcada) - RowsView.Cast<DupRow>().Count(r => r.Marcada);
+
     /// <summary>
     /// Marca todas las copias MENOS la mejor de cada grupo: deja la biblioteca a un clic de quedar
     /// limpia, conservando siempre un ejemplar de cada canción.
+    ///
+    /// Con una búsqueda, solo en los grupos a la vista: antes, buscar un artista, ver 2 archivos y
+    /// pulsar este botón marcaba para la papelera las copias de toda la biblioteca. Los grupos ocultos
+    /// se quedan como estaban, y si alguno tenía marcas se dice.
     /// </summary>
     [RelayCommand]
     private void MarkAllButBest()
     {
-        foreach (var r in Rows) r.Marcada = !r.EsMejor;
+        foreach (var r in RowsView.Cast<DupRow>()) r.Marcada = !r.EsMejor;
         RecontarMarcadas();
         // Por audio, también una de cada edición del mismo tema (A14): la Extended no sobra por tener el Original.
-        Status = $"{Cuenta(Marcadas, "copia marcada", "copias marcadas")}. Se conserva una de cada canción"
-                 + (EsPorHuella ? " y de cada edición." : ".");
+        Status = Cuenta(Marcadas, "copia marcada", "copias marcadas")
+                 + MarcadasOcultas switch { 0 => ".", 1 => " (1 en un grupo que la búsqueda oculta).", var n => $" ({n} en grupos que la búsqueda oculta)." }
+                 + (Busqueda.Trim().Length > 0 ? " Solo se han marcado los grupos a la vista." : "")
+                 + " Se conserva una de cada canción" + (EsPorHuella ? " y de cada edición." : ".");
     }
 
     [RelayCommand]

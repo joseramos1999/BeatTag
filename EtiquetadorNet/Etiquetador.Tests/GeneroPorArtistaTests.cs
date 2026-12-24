@@ -773,6 +773,40 @@ public class GeneroPorArtistaTests : IDisposable
         Assert.Equal(("Latin", "Sustituir genérico", "Artista"), (segunda[0].Ahora, segunda[0].Cambio, segunda[0].Regla));
     }
 
+    // Las casillas que el usuario no ha tocado siguen a la regla. Heredaban siempre la de antes: puesta la
+    // regla de un artista dudoso, el estado decía «6 propuestas marcadas» y «Aplicar» que no había ninguna;
+    // y quitada la regla, seguían marcadas y se escribían.
+    [Fact]
+    public void Al_volver_a_proponer_con_otra_regla_las_casillas_sin_tocar_siguen_a_la_regla()
+    {
+        var a = T("Feid", "A", "");
+        var porRuta = new Dictionary<string, Track> { [a.FilePath] = a };
+        List<GeneroReglaFila> Proponer(ReglaGenero regla, bool marcada, IEnumerable<GeneroReglaFila> antes)
+            => GeneroPorReglasViewModel.Filas(new[] { new PropuestaGeneroRegla(a.FilePath, "Reggaeton", regla, "x", marcada, "", CambioGenero.Rellenar) },
+                                              porRuta, antes);
+
+        var dudosa = Proponer(ReglaGenero.Artista, false, Array.Empty<GeneroReglaFila>());
+        var conRegla = Proponer(ReglaGenero.MapaArtista, true, dudosa);
+        Assert.True(conRegla.Single().Aplicar);
+        var sinRegla = Proponer(ReglaGenero.Artista, false, conRegla);
+        Assert.False(sinRegla.Single().Aplicar);
+
+        // Cambiada a mano, se respeta; también si entre medias la regla se quita y se vuelve a poner, y la
+        // casilla coincide por el camino con la propuesta.
+        foreach (var (regla, otra, propuesta) in new[] { (ReglaGenero.MapaArtista, ReglaGenero.Artista, true),
+                                                         (ReglaGenero.Artista, ReglaGenero.MapaArtista, false) })
+        {
+            var filas = Proponer(regla, propuesta, Array.Empty<GeneroReglaFila>());
+            filas.Single().Aplicar = !propuesta;
+            filas = Proponer(regla, propuesta, filas);
+            Assert.Equal(!propuesta, filas.Single().Aplicar);
+            filas = Proponer(otra, !propuesta, filas);
+            Assert.Equal(!propuesta, filas.Single().Aplicar);
+            filas = Proponer(regla, propuesta, filas);
+            Assert.Equal(!propuesta, filas.Single().Aplicar);
+        }
+    }
+
     // =================================================================================================
     // A11 · Deezer, solo para lo que las reglas no cubren y solo con subgéneros concretos
     // =================================================================================================

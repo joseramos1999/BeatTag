@@ -229,6 +229,8 @@ public sealed class OllamaClient
         {
             _probed = true;
             var ms = await ListModelsAsync(ct).ConfigureAwait(false);
+            // El sondeo devuelve null también si se cancela, y eso no es que Ollama no responda.
+            if (ct.IsCancellationRequested) { _probed = false; ct.ThrowIfCancellationRequested(); }
             if (ms is not { Count: > 0 })
             {
                 Bloquear(ms == null ? MotivoSinOllama() : MotivoSinModelos());

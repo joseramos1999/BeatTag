@@ -1,6 +1,9 @@
 using System.Net;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using Etiquetador.App.Services;
 using Etiquetador.App.ViewModels;
 using Etiquetador.Core;
 using Etiquetador.Core.Ai;
@@ -101,6 +104,91 @@ public class VaciarCacheTests : IDisposable
         await Assert.ThrowsAsync<IOException>(() =>
             TareaExclusiva.EjecutarAsync(() => ocupada, v => ocupada = v, () => throw new IOException("archivo en uso")));
         Assert.False(ocupada);
+    }
+
+    // ---------- «Limpiar carpeta de datos» ----------
+
+    /// <summary>Ajustes sin constructor, sobre una carpeta de datos con registros, un informe y la caché de red.</summary>
+    private SettingsViewModel AjustesConDatos()
+    {
+        CacheDeEjemplo(2, 300);
+        Directory.CreateDirectory(Path.Combine(_dir, "logs"));
+        File.WriteAllText(Path.Combine(_dir, "logs", "beattag_1.log"), "x");
+        Directory.CreateDirectory(Path.Combine(_dir, "informes"));
+        File.WriteAllText(Path.Combine(_dir, "informes", "a.csv"), "x");
+        var motor = MotorDePrueba.Crear(_dir, new Logger(), new LibraryStore(new AppConfig(), () => { }, new ScanCache(Path.Combine(_dir, "scan-cache.json"))));
+        var ajustes = (SettingsViewModel)RuntimeHelpers.GetUninitializedObject(typeof(SettingsViewModel));
+        typeof(SettingsViewModel).GetField("_engine", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(ajustes, motor);
+        return ajustes;
+    }
+
+    // Con ~69.000 respuestas guardadas la ventana se quedaba parada unos segundos antes de preguntar y
+    // más de diez al borrar. Y se volvía a mirar tras confirmar: se borraba también lo aparecido después.
+    [Fact]
+    public async Task Limpiar_mira_y_borra_sin_parar_la_ventana_y_solo_lo_que_se_confirmo()
+    {
+        var ajustes = AjustesConDatos();
+        var estados = new List<string>();
+        ajustes.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ajustes.Status)) estados.Add(ajustes.Status); };
+        var respuesta = new TaskCompletionSource<bool>();
+        var preguntas = new List<string>();
+        Task<bool> Confirmar(string resumen) { preguntas.Add(resumen); return respuesta.Task; }
+
+        await UnSoloHilo.Ejecutar(async () =>
+        {
+            var limpieza = ajustes.LimpiarCarpetaDatosAsync(Confirmar);
+            Assert.True(ajustes.IsBusy);
+            Assert.Empty(preguntas);   // mirar no ha ocupado este hilo: la pregunta llegará por su cola
+            await UnSoloHilo.HastaQue(() => preguntas.Count > 0, "llega la confirmación");
+            Assert.Contains($"Caché de red: {601:N0} archivos", preguntas[0]);
+
+            Assert.True(ajustes.IsBusy);   // también mientras se confirma: ni otra limpieza ni vaciar la caché
+            await ajustes.LimpiarCarpetaDatosAsync(Confirmar);
+            await ajustes.VaciarCacheAsync(_ => throw new InvalidOperationException("no debe llegar a preguntar"));
+            Assert.Single(preguntas);
+
+            File.WriteAllText(Path.Combine(_dir, "cache", "00", "nueva.json"), "{}");
+            respuesta.SetResult(true);
+            Assert.False(limpieza.IsCompleted);   // borrar tampoco ocupa este hilo
+            await limpieza;
+        });
+
+        Assert.False(ajustes.IsBusy);
+        Assert.Equal("nueva.json", Path.GetFileName(Assert.Single(Directory.GetFiles(Path.Combine(_dir, "cache"), "*", SearchOption.AllDirectories))));
+        Assert.False(Directory.Exists(Path.Combine(_dir, "cache", "01")));
+        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(_dir, "logs")));
+        Assert.Contains($"Limpiando la carpeta de datos… {500:N0} de {603:N0} archivos borrados.", estados);
+        Assert.StartsWith($"Carpeta de datos limpiada: {603:N0} archivos.", ajustes.Status);
+    }
+
+    [Fact]
+    public async Task Limpiar_sin_confirmar_no_borra_nada_y_sin_nada_que_borrar_no_pregunta()
+    {
+        var ajustes = AjustesConDatos();
+        await ajustes.LimpiarCarpetaDatosAsync(_ => Task.FromResult(false));
+        Assert.Equal(601, SettingsViewModel.ContarArchivos(Path.Combine(_dir, "cache")).Archivos);
+        Assert.False(ajustes.IsBusy);
+
+        await ajustes.LimpiarCarpetaDatosAsync(_ => Task.FromResult(true));
+        await ajustes.LimpiarCarpetaDatosAsync(_ => throw new InvalidOperationException("no hay nada que preguntar"));
+        Assert.Equal("No hay nada que limpiar.", ajustes.Status);
+    }
+
+    // La confirmación solo nombra lo que hay en el disco: unas propuestas que aún no se habían guardado
+    // desaparecían sin que nadie lo dijera.
+    [Fact]
+    public async Task Limpiar_no_se_lleva_los_analisis_que_la_confirmacion_no_nombra()
+    {
+        var ajustes = AjustesConDatos();
+        var analisis = ((AppEngine)typeof(SettingsViewModel).GetField("_engine", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(ajustes)!).Analysis;
+        analisis.Set(Path.Combine(_dir, "logs", "beattag_1.log"), "firma", new ProcessResult());   // cualquier archivo que exista
+
+        await ajustes.LimpiarCarpetaDatosAsync(resumen => { Assert.DoesNotContain("análisis", resumen); return Task.FromResult(true); });
+        Assert.Equal(1, analisis.Count);
+
+        Assert.Equal("", analisis.Save());
+        await ajustes.LimpiarCarpetaDatosAsync(resumen => { Assert.Contains("Caché de análisis", resumen); return Task.FromResult(true); });
+        Assert.Equal(0, analisis.Count);
     }
 
     /// <summary>Progress&lt;T&gt; que apunta en el momento (el normal lo manda al contexto de sincronización).</summary>

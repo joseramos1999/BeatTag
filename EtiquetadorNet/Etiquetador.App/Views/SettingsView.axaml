@@ -169,7 +169,7 @@
                             ToolTip.Tip="Abre la carpeta de registros con el archivo de esta sesión (traza detallada de cada canción)." />
                     <Button Content="📂 Carpeta de datos" Command="{Binding OpenDataFolderCommand}" Classes="gris"
                             ToolTip.Tip="Abre la carpeta de Documentos donde la aplicación guarda todo." />
-                    <Button Content="🧹 Limpiar carpeta de datos" Click="CleanData_Click"
+                    <Button Content="🧹 Limpiar carpeta de datos" Click="CleanData_Click" IsEnabled="{Binding !IsBusy}"
                             Background="#B45309" Foreground="White" FontWeight="SemiBold"
                             ToolTip.Tip="Borra registros, informes y cachés. No toca los ajustes, las listas de artista ni el historial para deshacer." />
                 </WrapPanel>

@@ -261,7 +261,7 @@ public class VolumenRevisionFinalTests : IDisposable
     // mediciones y el siguiente guardado las volvía a escribir, o no, según lo que se hiciera antes de
     // cerrar. La ganancia aplicada se conserva: no se regenera.
     [Fact]
-    public void Limpiar_borra_las_mediciones_tambien_en_memoria_y_conserva_la_ganancia_aplicada()
+    public async Task Limpiar_borra_las_mediciones_tambien_en_memoria_y_conserva_la_ganancia_aplicada()
     {
         var biblioteca = new LibraryStore(new AppConfig(), () => { }, new ScanCache(Path.Combine(Datos, "scan.json")));
         var motor = MotorDePrueba.Crear(Datos, new Logger(), biblioteca);
@@ -280,7 +280,7 @@ public class VolumenRevisionFinalTests : IDisposable
 
         var ajustes = (SettingsViewModel)RuntimeHelpers.GetUninitializedObject(typeof(SettingsViewModel));
         typeof(SettingsViewModel).GetField("_engine", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(ajustes, motor);
-        ajustes.LimpiarCarpetaDatos();
+        await ajustes.LimpiarCarpetaDatosAsync(_ => Task.FromResult(true));
 
         Assert.Null(motor.Loudness.Get(otra));
         Assert.Null(motor.Loudness.Get(ajustada));
@@ -467,7 +467,7 @@ public class VolumenRevisionFinalTests : IDisposable
     // «Limpiar carpeta de datos» borra las mediciones: la pestaña ya no las enseña como medidas y
     // marcadas (antes «Ajustar volumen» decodificaba una a una las marcadas, sin avisar).
     [Fact]
-    public void Limpiar_vacia_la_tabla_de_volumen()
+    public async Task Limpiar_vacia_la_tabla_de_volumen()
     {
         var biblioteca = new LibraryStore(new AppConfig(), () => { }, new ScanCache(Path.Combine(Datos, "scan.json")));
         var motor = MotorDePrueba.Crear(Datos, new Logger(), biblioteca);
@@ -483,7 +483,7 @@ public class VolumenRevisionFinalTests : IDisposable
 
         var ajustes = (SettingsViewModel)RuntimeHelpers.GetUninitializedObject(typeof(SettingsViewModel));
         typeof(SettingsViewModel).GetField("_engine", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(ajustes, motor);
-        ajustes.LimpiarCarpetaDatos();
+        await ajustes.LimpiarCarpetaDatosAsync(_ => Task.FromResult(true));
 
         Assert.Empty(vm.Rows);
         Assert.Empty(vm.ParaAjustar());

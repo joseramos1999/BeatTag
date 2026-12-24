@@ -113,6 +113,12 @@ public sealed partial class GeneroReglaFila : ObservableObject, IFilaConArchivo,
 
     [ObservableProperty] private bool _aplicar;
 
+    /// <summary>
+    /// La casilla viene de una pasada anterior en la que se cambió a mano. Hace falta recordarlo: con otra
+    /// regla puede coincidir con la propuesta, y en la pasada siguiente parecería que no se había tocado.
+    /// </summary>
+    internal bool ElegidaAMano { get; set; }
+
     /// <summary>Editable: si el género propuesto no es el que quieres, se corrige aquí.</summary>
     [ObservableProperty] private string _genero;
 
@@ -469,7 +475,8 @@ public sealed partial class GeneroPorReglasViewModel : ObservableObject
     /// <summary>
     /// Las filas de las propuestas: primero las marcadas, luego por regla y por ruta. Lo que ya habías
     /// marcado, desmarcado o corregido en una propuesta que sigue igual (la misma canción y el mismo
-    /// género) se conserva.
+    /// género) se conserva. Una casilla que no habías tocado sigue a la regla de ahora: la propuesta
+    /// puede salir ya marcada, o dejar de salirlo, porque entre medias pusiste o quitaste una regla.
     /// </summary>
     internal static List<GeneroReglaFila> Filas(IEnumerable<PropuestaGeneroRegla> propuestas, IReadOnlyDictionary<string, Track> porRuta,
                                                IEnumerable<GeneroReglaFila> antes)
@@ -484,7 +491,11 @@ public sealed partial class GeneroPorReglasViewModel : ObservableObject
             var fila = new GeneroReglaFila(p, t);
             if (previas.TryGetValue(p.Ruta + "|" + p.Genero, out var vieja))
             {
-                fila.Aplicar = vieja.Aplicar;
+                if (vieja.ElegidaAMano || vieja.Aplicar != vieja.Propuesta.Marcada)
+                {
+                    fila.Aplicar = vieja.Aplicar;
+                    fila.ElegidaAMano = true;
+                }
                 fila.Genero = vieja.Genero;
             }
             filas.Add(fila);
