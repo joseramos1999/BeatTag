@@ -622,7 +622,6 @@ public sealed class UndoEngine
         return error;
     }
 
-
     private UndoResult Deshacer(string mf, IReadOnlySet<string>? seleccion, CancellationToken ct)
     {
         // Cada línea con su texto original: lo que no se pueda revertir vuelve al manifiesto tal cual.
@@ -1169,7 +1168,8 @@ public sealed class UndoEngine
             var pasos = (int)vol.NewNum - (int)vol.OldNum;
             if (volumenYaDevuelto)
             {
-                // Cuenta como devuelto, pero sin pasos: la sonoridad ya los descontó aquella vez.
+                // Cuenta como devuelto, pero sin pasos: la sonoridad los descontó aquella vez o, si el
+                // corte se lo llevó, vuelve a medir el archivo porque su fecha ha cambiado.
                 restoredAny = volumenDevuelto = true;
                 _log?.Log($"  deshacer: el volumen ya estaba devuelto [{Path.GetFileName(path)}]", LogKind.No);
             }
