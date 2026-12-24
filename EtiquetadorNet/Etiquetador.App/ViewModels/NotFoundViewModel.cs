@@ -118,11 +118,10 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
     public void LoadFromCache()
     {
         if (IsBusy) return;
-        var tracks = _engine.Library.Tracks.ToList();
-        if (tracks.Count == 0) return;
+        if (_engine.Library.Tracks.Count == 0) return;
         var sig = _engine.BuildOptions().Signature();
         Rows.Clear();
-        foreach (var t in tracks)
+        foreach (var t in _engine.Library.PistasDisponibles())
         {
             if (_engine.Ignored.Contains(t.FilePath)) continue;
             var r = _engine.Analysis.Get(t.FilePath, sig, _engine.Library.Sello(t.FilePath));

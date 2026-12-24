@@ -161,6 +161,18 @@ public sealed class LibraryStore
     public (long M, long S)? Sello(string ruta) => _cache.Sello(ruta);
 
     /// <summary>
+    /// Las canciones cuya carpeta está ahora en el disco. La biblioteca conserva las de un disco sin conectar,
+    /// pero proponer cambios en ellas no sirve: al aplicarlos fallarían todos. Se mira una vez por carpeta, no
+    /// por archivo, porque es para rellenar una lista desde el hilo de la interfaz.
+    /// </summary>
+    public List<Track> PistasDisponibles()
+    {
+        var sinConectar = Tracks.Select(t => t.Folder).Distinct(StringComparer.OrdinalIgnoreCase).Where(f => !Directory.Exists(f))
+                                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return Tracks.Where(t => !sinConectar.Contains(t.Folder)).ToList();
+    }
+
+    /// <summary>
     /// Cómo ha ido un intento de añadir carpeta. El <see cref="Aviso"/> interesa incluso cuando sí
     /// se añade: puede haber absorbido otras, y eso hay que contarlo en vez de hacerlo callando.
     /// </summary>

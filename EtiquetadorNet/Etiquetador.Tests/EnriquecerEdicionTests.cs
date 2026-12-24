@@ -31,7 +31,7 @@ public class EnriquecerEdicionTests : IDisposable
             f.Tag.Genres = new[] { "Latin" }; f.Tag.Year = 2020; f.Tag.BeatsPerMinute = 100;
             f.Save();
         }
-        var biblioteca = new LibraryStore(new AppConfig { Folders = new() { Musica } }, () => { }, new ScanCache(Path.Combine(_dir, "scan.json")));
+        var biblioteca = new LibraryStore(new AppConfig { Folders = new() { Musica } }, () => { }, new ScanCache(Path.Combine(_dir, "scan.json")), Ordenada);
         await biblioteca.ScanAsync();
         var motor = MotorDePrueba.Crear(Path.Combine(_dir, "datos"), new Logger(), biblioteca);
         void Poner(string campo, object valor) => typeof(AppEngine).GetField(campo, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(motor, valor);
@@ -45,16 +45,25 @@ public class EnriquecerEdicionTests : IDisposable
         foreach (var n in nombres)
         {
             var nuevo = Path.GetFileNameWithoutExtension(n) + " nueva";
-            motor.Analysis.Set(Ruta(n), motor.BuildOptions().Signature(), new ProcessResult
-            {
-                FilePath = Ruta(n), Old = Path.GetFileName(n), New = nuevo + ".mp3", Title = nuevo, Artist = "Bad Bunny", Album = "Un Verano Sin Ti",
-                Genre = "Reggaeton", Year = "2022", Bpm = "107", BpmCatalogo = "107", Found = true, Source = "Deezer", Score = "12",
-            });
+            motor.Analysis.Set(Ruta(n), motor.BuildOptions().Signature(), Propuesta(n, nuevo, "Un Verano Sin Ti"));
         }
         var vm = new EnrichViewModel(motor);
         vm.LoadCached();
         Assert.Equal(nombres.Length, vm.Rows.Count);
         return (vm, motor);
+    }
+
+    private ProcessResult Propuesta(string archivo, string titulo, string album, int segundos = 1) => new()
+    {
+        FilePath = Ruta(archivo), Old = Path.GetFileName(archivo), New = titulo + ".mp3", Title = titulo, Artist = "Bad Bunny", Album = album,
+        Genre = "Reggaeton", Year = "2022", Bpm = "107", BpmCatalogo = "107", Found = true, Source = "Deezer", Score = "12", DurLocal = segundos,
+    };
+
+    // El sistema de archivos no promete ningún orden, y qué canción va primero importa en varias pruebas.
+    private static CarpetaRecorrida Ordenada(string carpeta)
+    {
+        var c = LibraryScanner.Recorrer(carpeta);
+        return c with { Archivos = c.Archivos.Order(StringComparer.Ordinal).ToList() };
     }
 
     private string Ruta(string nombre) => Path.Combine(Musica, nombre);
@@ -290,5 +299,86 @@ public class EnriquecerEdicionTests : IDisposable
 
         Assert.StartsWith("Análisis cancelado", vm.Status);
         Assert.Equal(new[] { "A MANO", "TAMBIÉN A MANO" }, vm.Rows.Select(r => r.Title));
+    });
+
+    // «Reanalizar todo» consulta también las corregidas a mano: cambia la propuesta, no lo escrito.
+    [Fact]
+    public Task Reanalizar_todo_consulta_de_nuevo_y_conserva_lo_escrito_a_mano() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var (vm, motor) = await MontarAsync("Bad Bunny - Monaco.mp3", "Bad Bunny - Neverita.mp3");
+        var catalogo = new CatalogoFalso().Responde(CatalogoFalso.BusquedaDeezer("monaco"), CatalogoFalso.DeezerBusqueda(1, "Bad Bunny", "Monaco", 1, album: "Disco nuevo"));
+        typeof(AppEngine).GetField("<Processor>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(motor, catalogo.Procesador(_dir));
+        foreach (var f in vm.Rows) f.Title = "A MANO " + f.Old;
+
+        await vm.ReanalyzeAllCommand.ExecuteAsync(null);
+
+        Assert.StartsWith("Analizadas 2 · propuestas 2", vm.Status);
+        var monaco = Fila(vm, "Bad Bunny - Monaco.mp3");
+        Assert.Equal(("A MANO Bad Bunny - Monaco.mp3", "Disco nuevo", "Bad Bunny - Monaco.mp3"), (monaco.Title, monaco.Album, monaco.New));
+        // Esta vez no se ha encontrado: lo escrito no se pierde por eso.
+        var neverita = Fila(vm, "Bad Bunny - Neverita.mp3");
+        Assert.Equal(("A MANO Bad Bunny - Neverita.mp3", "Un Verano Sin Ti"), (neverita.Title, neverita.Album));
+    });
+
+    // Otro programa ha cambiado el archivo: la propuesta de antes se marcaba para aplicarla al nuevo.
+    [Fact]
+    public Task Si_el_archivo_cambia_se_rehace_la_propuesta_y_solo_queda_lo_escrito_a_mano() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var (vm, motor) = await MontarAsync("a.mp3");
+        async Task CambiarArchivoAsync(ProcessResult propuesta)
+        {
+            using (var f = TagLib.File.Create(Ruta("a.mp3"))) { f.Tag.Comment = (f.Tag.Comment ?? "") + new string('x', 5000); f.Save(); }
+            await motor.Library.ScanAsync();
+            vm.LoadCached();
+            Assert.Empty(vm.Rows);   // hasta que se analice, no se propone nada
+            motor.Analysis.Set(Ruta("a.mp3"), motor.BuildOptions().Signature(), propuesta);
+            await vm.AnalyzeAsync();
+        }
+        Fila(vm, "a.mp3").Title = "A MANO";
+
+        await CambiarArchivoAsync(Propuesta("a.mp3", "otra", "Otro disco"));
+        Assert.Equal(("A MANO", "Otro disco", "otra.mp3"), (Fila(vm, "a.mp3").Title, Fila(vm, "a.mp3").Album, Fila(vm, "a.mp3").New));
+
+        // Con otra duración es otra grabación: lo escrito no era para ella.
+        await CambiarArchivoAsync(Propuesta("a.mp3", "distinta", "Otro disco", segundos: 200));
+        Assert.Equal("distinta", Fila(vm, "a.mp3").Title);
+
+        // El catálogo propone ahora justo lo que se escribió: sigue siendo lo escrito a mano, y se escribe.
+        Fila(vm, "a.mp3").Title = "A MANO";
+        await CambiarArchivoAsync(Propuesta("a.mp3", "A MANO", "Otro disco", segundos: 200));
+        await vm.AplicarMarcadasAsync(soloVisibles: false);
+        Assert.Equal("A MANO | bad bunny | un verano | Latin | 2020 | 100", Etiquetas("A MANO.mp3"));
+    });
+
+    // ---------------------------------------------------------------- lo guardado y el disco
+
+    // La biblioteca conserva las canciones de un disco sin enchufar. Se proponían sus cambios, ya marcados,
+    // y al aplicarlos fallaban todos.
+    [Fact]
+    public Task Con_el_disco_sin_conectar_no_se_propone_nada() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var (vm, motor) = await MontarAsync("a.mp3", "b.mp3");
+        motor.Analysis.Set(Ruta("b.mp3"), motor.BuildOptions().Signature(), new ProcessResult { FilePath = Ruta("b.mp3"), Old = "b.mp3" });
+        var sinEncontrar = new NotFoundViewModel(motor);
+        Fila(vm, "a.mp3").Title = "A MANO";
+        Directory.Move(Musica, Musica + "_fuera");
+
+        vm.LoadCached();
+        sinEncontrar.LoadFromCache();
+
+        Assert.Equal(2, motor.Library.Tracks.Count);
+        Assert.Empty(vm.Rows);
+        Assert.Empty(sinEncontrar.Rows);
+
+        Directory.Move(Musica + "_fuera", Musica);
+        vm.LoadCached();
+        sinEncontrar.LoadFromCache();
+        Assert.Equal("A MANO", Assert.Single(vm.Rows).Title);
+        Assert.Equal("b.mp3", Assert.Single(sinEncontrar.Rows).FileName);
+
+        // Archivo por archivo, en cambio, no se mira: con toda la biblioteca pararía la ventana.
+        File.Delete(Ruta("b.mp3"));
+        sinEncontrar.LoadFromCache();
+        Assert.Single(sinEncontrar.Rows);
     });
 }

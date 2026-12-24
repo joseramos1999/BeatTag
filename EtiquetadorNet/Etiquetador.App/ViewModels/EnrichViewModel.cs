@@ -64,6 +64,9 @@ public partial class PreviewRow : ObservableObject, IFilaBuscable
     /// <summary>Cuánto cambia el archivo si se aplica, de 0 a 10 (ver Tagging.ChangeIndex).</summary>
     public double Cambio { get; init; }
 
+    /// <summary>Fecha y tamaño del archivo al crear la fila: si ya son otros, puede ser otra canción.</summary>
+    public (long M, long S)? Sello { get; init; }
+
     public required ProcessResult Result { get; set; }
 
     /// <summary>
@@ -90,6 +93,7 @@ public partial class PreviewRow : ObservableObject, IFilaBuscable
     public void UpdateFrom(ProcessResult r)
     {
         Result = r;
+        _heredados = Array.Empty<string>();
         Huella = EnrichViewModel.HuellaPropuesta(r);
         New = r.New; Score = r.Score; Source = r.Source;
         Remixer = r.Remixer.Length > 0 ? $"{r.Remixer} ({r.RemixKind})" : r.RemixKind;
@@ -106,9 +110,27 @@ public partial class PreviewRow : ObservableObject, IFilaBuscable
             (nameof(New), New, Result.New),
             (nameof(Title), Title, Result.Title), (nameof(Artist), Artist, Result.Artist), (nameof(Album), Album, Result.Album),
             (nameof(Genre), Genre, Result.Genre), (nameof(Year), Year, Result.Year), (nameof(Bpm), Bpm, Result.Bpm),
-        }.Where(c => Limpio(c.Celda) != Limpio(c.Propuesto)).Select(c => c.Campo);
+        }.Where(c => Limpio(c.Celda) != Limpio(c.Propuesto)).Select(c => c.Campo).Union(_heredados);
 
     private static string Limpio(string? celda) => (celda ?? "").Trim();
+
+    private IReadOnlyList<string> _heredados = Array.Empty<string>();
+
+    /// <summary>
+    /// Pone encima de la propuesta lo que el usuario escribió en la fila anterior de esta canción, que se ha
+    /// vuelto a analizar. Cuenta como escrito a mano aunque la propuesta nueva diga ya lo mismo.
+    /// </summary>
+    public void Heredar(PreviewRow anterior)
+    {
+        _heredados = anterior.Escritos().ToList();
+        if (_heredados.Contains(nameof(New))) New = anterior.New;
+        if (_heredados.Contains(nameof(Title))) Title = anterior.Title;
+        if (_heredados.Contains(nameof(Artist))) Artist = anterior.Artist;
+        if (_heredados.Contains(nameof(Album))) Album = anterior.Album;
+        if (_heredados.Contains(nameof(Genre))) Genre = anterior.Genre;
+        if (_heredados.Contains(nameof(Year))) Year = anterior.Year;
+        if (_heredados.Contains(nameof(Bpm))) Bpm = anterior.Bpm;
+    }
 
     /// <summary>
     /// La propuesta con lo que dicen las celdas, para aplicarla, y anotado qué ha escrito el usuario: eso se
@@ -502,7 +524,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             // Biblioteca compartida (sin re-escanear), o solo la carpeta elegida (F1).
             var ambito = Ambito;
             var tracks = PistasDelAmbito(_engine.Library.Tracks, ambito);
-            var editadas = VaciarSalvoEditadas(tracks);
+            VaciarLista();
             var donde = ambito == null ? "" : $" de «{NombreAmbito(ambito)}»";
             if (ambito != null) AmbitoTexto = TextoAmbito(ambito, tracks.Count);
             _engine.Logger.Head($"{(force ? "REANÁLISIS COMPLETO" : "Análisis")} de {tracks.Count} canciones{(ambito == null ? "" : $" de {ambito.Carpeta} (solo esa carpeta)")}"
@@ -524,7 +546,6 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                 // canciones que el usuario ya dio por terminadas. Para recuperarlas está
                 // "Olvidar aplicadas", en Ajustes, que es una decisión explícita.
                 if (_engine.Applied.Contains(t.FilePath)) { alreadyApplied++; continue; }
-                if (editadas.Contains(t.FilePath)) continue;   // ya está en la lista, con lo escrito a mano
                 // Nombre y tags ya dicen lo mismo y no le falta nada de lo que se escribe: consultarla
                 // solo gastaría tiempo y peticiones. También al reanalizar, igual que las aplicadas.
                 if (SeSalta(t, campos)) { yaCorrectas++; continue; }
@@ -560,6 +581,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             // carpeta sin canciones -un disco desconectado- tampoco se poda. Con una subcarpeta (F1)
             // la raíz es la subcarpeta, no la carpeta de la lista: si no, se borraría el resto.
             var raices = RaicesAPodar(tracks, ambito);
+            ReponerEditadas();
             _engine.Analysis.Prune(seen, raices);
             _engine.Analysis.Save();
             PodarMarcas(_engine.Marks, HuellasVigentes(seenResults));
@@ -587,6 +609,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         }
         catch (OperationCanceledException)
         {
+            ReponerEditadas();
             _engine.Analysis.Save(); RowsView.Refresh();
             PodarMarcas(_engine.Marks, HuellasVigentes(seenResults));   // de lo que sí se llegó a ver
             _engine.Marks.Save();
@@ -609,14 +632,25 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
     /// <summary>
     /// Crea la fila de previsualización. Devuelve false si la propuesta no cambiaría NADA del
     /// archivo, en cuyo caso no se añade: en una biblioteca ya ordenada esas filas son la mayoría y
-    /// solo entorpecen la revisión de lo que sí hay que mirar.
+    /// solo entorpecen la revisión de lo que sí hay que mirar. Lo que el usuario hubiera escrito a mano en
+    /// esa canción (ver <see cref="_editadas"/>) se conserva, llegue o no al umbral.
     /// </summary>
     private bool AddRow(ProcessResult r, Track t)
     {
-        var indice = Tagging.ChangeIndex(r, t, _engine.Config.Overwrite, _engine.BuildFields());
-        if (indice < MinChangeIndex) return false;
+        _editadas.Remove(r.FilePath, out var anterior);
+        // Es la misma propuesta: vuelve la misma fila, con su casilla y su aviso.
+        if (anterior != null && ReferenceEquals(anterior.Result, r)) { Rows.Add(anterior); return true; }
+        // Si dura otra cosa, en esa ruta hay ahora otra grabación y lo escrito no era para ella (0: no se pudo leer).
+        if (anterior is { Result.DurLocal: > 0 and var antes } && r.DurLocal > 0 && Math.Abs(antes - r.DurLocal) > 1) anterior = null;
 
-        var row = new PreviewRow { Result = r, Old = r.Old, Folder = t.Folder, Duration = t.Duration, Quality = t.Quality, Cambio = indice, Why = r.Why };
+        var indice = Tagging.ChangeIndex(r, t, _engine.Config.Overwrite, _engine.BuildFields());
+        if (indice < MinChangeIndex && anterior == null) return false;
+
+        var row = new PreviewRow
+        {
+            Result = r, Old = r.Old, Folder = t.Folder, Duration = t.Duration, Quality = t.Quality, Cambio = indice, Why = r.Why,
+            Sello = _engine.Library.Sello(t.FilePath),
+        };
         row.UpdateFrom(r);
         var (apply, estado) = EstadoInicial(r);
         row.Apply = apply;
@@ -630,6 +664,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         // A partir de aquí, cualquier cambio de la casilla es cosa del usuario (la casilla de la
         // tabla escribe directamente en la propiedad, sin pasar por ningún comando).
         row.PropertyChanged += RowChanged;
+        if (anterior != null) row.Heredar(anterior);
         Rows.Add(row);
         return true;
     }
@@ -751,29 +786,33 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
     }
 
     /// <summary>
-    /// Filas con celdas escritas a mano que han quedado fuera de la lista al limitarla a una carpeta, por
-    /// ruta: vuelven cuando la lista vuelva a abarcarlas.
+    /// Filas con celdas escritas a mano y sin aplicar que no están ahora en la lista, por ruta. Ese texto solo
+    /// está en la fila: al cambiar el umbral o analizar otra vez se perdía sin avisar.
     /// </summary>
     private readonly Dictionary<string, PreviewRow> _editadas = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Vacía la lista para rehacerla con <paramref name="tracks"/> y vuelve a poner las filas que el
-    /// usuario ha escrito a mano y no ha aplicado: ese texto solo está en la fila, y al cambiar el umbral
-    /// o analizar otra vez se perdía sin avisar. Se quedan aunque no lleguen al umbral. Devuelve sus rutas.
-    /// </summary>
-    private HashSet<string> VaciarSalvoEditadas(IEnumerable<Track> tracks)
+    /// <summary>Vacía la lista para rehacerla. Lo escrito a mano se aparta, y vuelve con <see cref="AddRow"/> o <see cref="ReponerEditadas"/>.</summary>
+    private void VaciarLista()
     {
         foreach (var f in Rows.Where(f => f.Editada)) _editadas[f.Result.FilePath] = f;
         Rows.Clear();
-        var puestas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (_editadas.Count == 0) return puestas;
-        foreach (var t in tracks)
-            if (!_engine.Ignored.Contains(t.FilePath) && !_engine.Applied.Contains(t.FilePath) && _editadas.Remove(t.FilePath, out var fila))
+    }
+
+    /// <summary>
+    /// Devuelve a la lista, tal como estaban, las filas escritas a mano que se han quedado sin propuesta al
+    /// rehacerla: un análisis cancelado antes de llegar a ellas, o que esta vez no ha encontrado la canción.
+    /// Si el archivo ha cambiado siguen apartadas hasta que se analice: su propuesta podría ser de otra canción.
+    /// </summary>
+    private void ReponerEditadas()
+    {
+        if (_editadas.Count == 0) return;
+        foreach (var t in PistasDelAmbito(_engine.Library.Tracks, Ambito))
+            if (_editadas.TryGetValue(t.FilePath, out var fila) && !_engine.Ignored.Contains(t.FilePath) && !_engine.Applied.Contains(t.FilePath)
+                && SelloArchivo.De(t.FilePath) is { Existe: true } s && fila.Sello == (s.M, s.S))
             {
+                _editadas.Remove(t.FilePath);
                 Rows.Add(fila);
-                puestas.Add(t.FilePath);
             }
-        return puestas;
     }
 
     /// <summary>Al iniciar: rellena la previsualización SOLO con lo que ya hay en la caché (sin red).</summary>
@@ -783,17 +822,16 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         if (_engine.Library.Tracks.Count == 0) return;
         // Con un ámbito (F1), solo lo de esa carpeta; si la carpeta ya no cuenta, otra vez todas.
         if (Ambito != null && !AmbitoVigente(Folders, Ambito)) Ambito = null;
-        var tracks = PistasDelAmbito(_engine.Library.Tracks, Ambito);
+        var tracks = PistasDelAmbito(_engine.Library.PistasDisponibles(), Ambito);
         if (Ambito != null) AmbitoTexto = TextoAmbito(Ambito, tracks.Count);
         var sig = _engine.BuildOptions().Signature();
-        var editadas = VaciarSalvoEditadas(tracks);
+        VaciarLista();
         var campos = _engine.BuildFields();
         var vistas = new List<ProcessResult>();
         foreach (var t in tracks)
         {
             if (_engine.Ignored.Contains(t.FilePath)) continue;   // descartada por el usuario
             if (_engine.Applied.Contains(t.FilePath)) continue;   // ya aplicada
-            if (editadas.Contains(t.FilePath)) continue;          // ya está en la lista, con lo escrito a mano
             // Lo analizado antes de existir esta regla sigue en la caché: sin esto, reaparecería.
             if (SeSalta(t, campos)) continue;
             var c = _engine.Analysis.Get(t.FilePath, sig, _engine.Library.Sello(t.FilePath));
@@ -801,6 +839,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             vistas.Add(c);
             if (c.Found || c.CleanOnly) AddRow(c, t);
         }
+        ReponerEditadas();
         PodarMarcas(_engine.Marks, HuellasVigentes(vistas));
         RowsView.Refresh();
         if (Rows.Count > 0) Status = $"{Rows.Count} propuestas cargadas de la caché. Pulsa Analizar para completar el resto.";
