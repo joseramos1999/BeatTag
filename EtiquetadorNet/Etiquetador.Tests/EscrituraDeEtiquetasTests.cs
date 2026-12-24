@@ -78,6 +78,67 @@ public class EscrituraDeEtiquetasTests : IDisposable
         finally { Tagging.EspacioLibre = deVerdad; }
     }
 
+    // ---------------------------------------------------------------- lo que ya estaba no se reescribe
+
+    private static string? Fecha(TagLib.File f)
+        => f.GetTag(TagLib.TagTypes.Id3v2, false) is TagLib.Id3v2.Tag id3 ? id3.GetTextAsString("TDRC")
+         : ((TagLib.Ogg.XiphComment)f.GetTag(TagLib.TagTypes.Xiph)).GetFirstField("DATE");
+
+    // Con «Sobrescribir» y el mismo año, la fecha completa quedaba en «2019» y deshacer decía que la
+    // había devuelto. Lo mismo con el BPM que declara el nombre («127.85» pasaba a «128»).
+    [Theory]
+    [InlineData(".mp3")]
+    [InlineData(".ogg")]
+    public async Task El_mismo_anio_no_recorta_la_fecha_completa(string extension)
+    {
+        var p = extension == ".mp3" ? Mp3() : Xiph(extension);
+        Escribir(p, f =>
+        {
+            f.Tag.Title = "viejo";
+            if (f.GetTag(TagLib.TagTypes.Id3v2, false) is TagLib.Id3v2.Tag id3)
+            {
+                id3.Version = 4;
+                TagLib.Id3v2.TextInformationFrame.Get(id3, "TDRC", true).Text = new[] { "2019-05-23" };
+                TagLib.Id3v2.TextInformationFrame.Get(id3, "TBPM", true).Text = new[] { "127.85" };
+            }
+            else ((TagLib.Ogg.XiphComment)f.GetTag(TagLib.TagTypes.Xiph)).SetField("DATE", "2019-05-23");
+        });
+
+        var (res, man) = await AplicarAsync(new ProcessResult
+        {
+            FilePath = p, Old = Path.GetFileName(p), New = Path.GetFileName(p), Title = "Nuevo", Year = "2019", Bpm = extension == ".mp3" ? "128" : "",
+        }, over: true);
+
+        Assert.Equal(new[] { "Title" }, res.Fields!.Keys);
+        Assert.Equal(("Nuevo", "2019-05-23"), Leer(p, f => (f.Tag.Title, Fecha(f))));
+        if (extension == ".mp3") Assert.Equal("127.85", Leer(p, f => ((TagLib.Id3v2.Tag)f.GetTag(TagLib.TagTypes.Id3v2)).GetTextAsString("TBPM")));
+
+        Assert.Equal(1, Deshacer(man).Reverted);
+        Assert.Equal(("viejo", "2019-05-23"), Leer(p, f => (f.Tag.Title, Fecha(f))));
+    }
+
+    // Sin nada que cambiar no se reescribe el archivo: ni crece ni cambia de fecha.
+    [Fact]
+    public async Task Sin_nada_que_escribir_el_archivo_no_se_toca()
+    {
+        var p = Mp3();
+        var antes = File.ReadAllBytes(p);
+
+        var (res, _) = await AplicarAsync(new ProcessResult { FilePath = p, Old = "a.mp3", New = "b.mp3" }, over: true);
+
+        Assert.True(res is { TagOk: true, DidRename: true });
+        Assert.Equal(antes, File.ReadAllBytes(res.FinalPath));
+    }
+
+    [Fact]
+    public void Importar_dos_veces_lo_mismo_de_rekordbox_no_vuelve_a_escribir()
+    {
+        var p = Mp3();
+        Assert.Equal(new[] { "Bpm", "Key" }, TagEditor.ImportBpmKey(p, 128, "8A", overwrite: true).Keys);
+        Assert.Empty(TagEditor.ImportBpmKey(p, 128, "8A", overwrite: true));
+        Assert.Equal(new[] { "Key" }, TagEditor.ImportBpmKey(p, 128, "9A", overwrite: true).Keys);
+    }
+
     // ---------------------------------------------------------------- tonalidad, remixer e ISRC en OGG y Opus
 
     [Theory]

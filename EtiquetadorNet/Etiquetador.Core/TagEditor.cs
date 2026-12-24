@@ -70,14 +70,15 @@ public static class TagEditor
     {
         var log = new Dictionary<string, Pipeline.FieldChange>();
         var bpmActual = BpmEtiqueta.Leer(f.Tag);
-        if (bpm > 0 && (overwrite || bpmActual == 0))
+        // Lo que ya está igual no se reescribe: repetir una importación no toca los archivos.
+        if (bpm > 0 && bpm != bpmActual && (overwrite || bpmActual == 0))
         {
             log["Bpm"] = Pipeline.FieldChange.Num(bpmActual, bpm);
             f.Tag.BeatsPerMinute = bpm;
         }
         var tag = Pipeline.Tagging.SinAgrupar(f.Tag);
         var claveActual = tag.InitialKey ?? "";
-        if (!string.IsNullOrWhiteSpace(key) && (overwrite || string.IsNullOrWhiteSpace(claveActual)))
+        if (!string.IsNullOrWhiteSpace(key) && key != claveActual && (overwrite || string.IsNullOrWhiteSpace(claveActual)))
         {
             tag.InitialKey = key;
             // Hay formatos sin ese campo (WMA): solo se anota lo que de verdad ha quedado escrito.

@@ -34,9 +34,11 @@ public static class Tagging
             log["Album"] = FieldChange.Str(tag.Album ?? "", info.Album);
             tag.Album = info.Album;
         }
-        if (fields.Year && TextUtils.Rx(@"^\d{4}$").IsMatch(info.Year) && (overwrite || tag.Year == 0))
+        // El mismo año no se reescribe: TagLib dejaría una fecha completa («2019-05-23») en «2019», y
+        // deshacer solo puede devolver el año.
+        if (fields.Year && TextUtils.Rx(@"^\d{4}$").IsMatch(info.Year) && (overwrite || tag.Year == 0)
+            && uint.Parse(info.Year) is var ny && ny != tag.Year)
         {
-            var ny = uint.Parse(info.Year);
             log["Year"] = FieldChange.Num(tag.Year, ny);
             tag.Year = ny;
         }
@@ -70,7 +72,7 @@ public static class Tagging
             }
         }
         var bpmActual = BpmEtiqueta.Leer(tag);
-        if (fields.Bpm && BpmEtiqueta.DeTexto(info.Bpm) is var nb and > 0 && EscribeBpm(info, bpmActual, overwrite))
+        if (fields.Bpm && BpmEtiqueta.DeTexto(info.Bpm) is var nb and > 0 && nb != bpmActual && EscribeBpm(info, bpmActual, overwrite))
         {
             try
             {
@@ -85,6 +87,7 @@ public static class Tagging
             if (cambio != null) log["Cover"] = cambio;
         }
         EscribirIsrc(SinAgrupar(tag), info, fields, log);
+        if (log.Count == 0) return log;   // nada que escribir: el archivo se queda como está
 
         f.Save();
         f.Dispose();
