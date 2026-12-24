@@ -8,6 +8,20 @@ public class AnalysisTests
     private static Track T(string path, string artist, string title, int bitrate = 320, int dur = 200)
         => new() { FilePath = path, Artist = artist, Title = title, Bitrate = bitrate, DurationSeconds = dur };
 
+    // Con «m\:ss» los minutos eran los de dentro de la hora: una sesión de 75 minutos salía como «15:00».
+    [Theory]
+    [InlineData(0, "")]
+    [InlineData(200, "3:20")]
+    [InlineData(3599, "59:59")]
+    [InlineData(3600, "60:00")]
+    [InlineData(4500, "75:00")]
+    [InlineData(7384, "123:04")]
+    public void La_duracion_no_pierde_las_horas(int segundos, string texto)
+    {
+        Assert.Equal(texto, T(@"C:\a\1.mp3", "Artista", "Sesión", dur: segundos).Duration);
+        Assert.Equal(texto, new Etiquetador.App.ViewModels.FilaRekordbox("1.mp3", "Artista", "Sesión", segundos, null, false).Duracion);
+    }
+
     [Fact]
     public void Duplicados_modo_solo_titulo_ignora_artista()
     {

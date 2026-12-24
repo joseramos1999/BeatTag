@@ -70,9 +70,8 @@ public class Track
         return m;
     }
 
-    public string Duration => DurationSeconds > 0
-        ? TimeSpan.FromSeconds(DurationSeconds).ToString(@"m\:ss")
-        : "";
+    // Minutos totales, como en el resto de la aplicación: con «m\:ss» una sesión de 75 minutos salía como «15:00».
+    public string Duration => DurationSeconds > 0 ? $"{DurationSeconds / 60}:{DurationSeconds % 60:00}" : "";
 
     public string Quality => Bitrate > 0 ? $"{Bitrate} kbps" : "";
 

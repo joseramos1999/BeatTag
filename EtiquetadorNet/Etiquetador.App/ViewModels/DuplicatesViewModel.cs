@@ -313,7 +313,7 @@ public partial class DuplicatesViewModel : ScanViewModelBase
             ? "Carpeta prioritaria"
             : (t.Bitrate > 0 ? $"Mejor calidad ({t.Bitrate} kbps)" : "Mejor copia"),
         DupKeep.Calidad => t.Bitrate > 0 ? $"Mejor calidad ({t.Bitrate} kbps)" : "Mejor copia",
-        DupKeep.Duracion => $"Mayor duración ({TimeSpan.FromSeconds(t.DurationSeconds):m\\:ss})",
+        DupKeep.Duracion => t.DurationSeconds > 0 ? $"Mayor duración ({t.Duration})" : "Mejor copia",
         _ => "",
     };
 
