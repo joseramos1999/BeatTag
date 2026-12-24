@@ -108,15 +108,16 @@ public class EscrituraDeEtiquetasTests : IDisposable
         Assert.Equal(new[] { "Reggaeton" }, Leer(p, f => f.Tag.Genres));
     }
 
-    // Los artistas con «;» se escriben como están: basta con que lo anotado sea lo que se lee.
+    // Un M4A parte también el artista: basta con que lo anotado sea lo que se lee.
     [Fact]
-    public async Task Un_artista_con_punto_y_coma_se_deshace()
+    public async Task Un_artista_con_punto_y_coma_se_deshace_en_un_m4a()
     {
-        var p = Mp3();
+        var p = Path.Combine(_dir, "a.m4a");
+        File.WriteAllBytes(p, DeshacerRepetibleTests.M4aMinimo());
         Escribir(p, f => f.Tag.Performers = new[] { "Viejo" });
 
-        var (_, man) = await AplicarAsync(new ProcessResult { FilePath = p, Old = "a.mp3", New = "a.mp3", Artist = "Uno; Dos" }, over: true);
-        Assert.Equal("Uno; Dos", Leer(p, f => f.Tag.JoinedPerformers).Replace(";  ", "; "));
+        var (_, man) = await AplicarAsync(new ProcessResult { FilePath = p, Old = "a.m4a", New = "a.m4a", Artist = "Uno; Dos" }, over: true);
+        Assert.Equal(2, Leer(p, f => f.Tag.Performers.Length));
         Deshacer(man);
 
         Assert.Equal(new[] { "Viejo" }, Leer(p, f => f.Tag.Performers));

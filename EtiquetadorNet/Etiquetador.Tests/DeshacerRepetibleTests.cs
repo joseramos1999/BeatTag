@@ -462,7 +462,7 @@ public class DeshacerRepetibleTests
     }
 
     /// <summary>Lo justo para que TagLib lo abra y guarde etiquetas: ftyp, moov con su mvhd y mdat.</summary>
-    private static byte[] M4aMinimo()
+    internal static byte[] M4aMinimo()
     {
         static byte[] Caja(string tipo, byte[] datos)
         {

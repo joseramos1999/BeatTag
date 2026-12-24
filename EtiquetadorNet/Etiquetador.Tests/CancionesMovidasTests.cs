@@ -423,6 +423,27 @@ public class CancionesMovidasTests : IDisposable
         Assert.True(siguiente.Identificacion.TieneRespuesta(b));
     }
 
+    // Lo que mueve BeatTag no se vuelve a emparejar: si el archivo de respuestas estaba bloqueado al abrir, hay que
+    // leerlo antes de mover, o la respuesta, quizá pagada, se queda en la ruta de antes.
+    [Fact]
+    public async Task Lo_que_mueve_BeatTag_conserva_su_respuesta_aunque_no_se_pudiera_leer_al_abrir()
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        Cerrar(Motor(biblioteca, a));
+
+        AppEngine motor;
+        using (new FileStream(_paths.IdentificacionCachePath, FileMode.Open, FileAccess.Read, FileShare.None)) motor = Motor(Biblioteca());
+        var (b, antes) = (Destino("Pop", "Tema.mp3"), SelloArchivo.De(a));
+        File.Move(a, b);
+        motor.SeguirTraslado(a, b, antes);
+        Cerrar(motor);
+
+        var guardadas = Motor(Biblioteca()).Identificacion;
+        Assert.Equal((false, true), (guardadas.TieneRespuesta(a), guardadas.TieneRespuesta(b)));
+    }
+
     // Volver a emparejarlas en la sesión siguiente, porque un archivo de datos estuviera bloqueado, no puede cruzar lo
     // de la nueva y lo de la que ocupaba su sitio, ni quitarles la ganancia.
     [Theory]

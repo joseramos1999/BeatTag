@@ -201,17 +201,25 @@ public class RestosRevisionTanda3Tests : IDisposable
         Assert.True(Assert.Single(enDisco.Todas).VueltaALaBandeja);
     }
 
-    // Y un renombrado posterior (Enriquecer sobre la descarga ya sustituida) mueve el destino apuntado.
-    [Fact]
-    public void Un_renombrado_por_SeguirArchivo_mueve_el_destino_y_lo_guarda()
+    // Y un renombrado posterior (Enriquecer sobre la descarga ya sustituida), o llevarla a otra carpeta
+    // (Organizar por género), mueve el destino apuntado.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Un_renombrado_o_un_traslado_mueve_el_destino_y_lo_guarda(bool aOtraCarpeta)
     {
         var archivo = AlmacenSustituciones.RutaEn(Ruta("datos"));
         var almacen = new AlmacenSustituciones(archivo);
         var (registro, _, _) = Sustituir(almacen);
-        var motor = MotorMinimo(almacen, new Logger());
         var renombrada = Ruta("Musica", "Fisher - Losing It (Extended Mix).mp3");
 
-        motor.SeguirArchivo(registro.Destino, renombrada, default);
+        if (aOtraCarpeta)
+        {
+            var motor = MotorDePrueba.Crear(Ruta("datos"), new Logger(), new LibraryStore(new AppConfig(), () => { }, new ScanCache(Ruta("scan.json"))));
+            motor.SeguirTraslado(registro.Destino, renombrada, default);
+            almacen = motor.Sustituciones;
+        }
+        else MotorMinimo(almacen, new Logger()).SeguirArchivo(registro.Destino, renombrada, default);
 
         Assert.Equal(renombrada, Assert.Single(new AlmacenSustituciones(archivo).Todas).Destino);
         // Sin nada que seguir no se guarda: la regla devuelve null y no se toca el archivo.
