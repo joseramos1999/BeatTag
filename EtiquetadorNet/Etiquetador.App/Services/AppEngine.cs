@@ -646,6 +646,7 @@ public sealed class AppEngine
             _movidasSinLeer |= Fichas.SoloLectura || Marks.AvisoCarga.Length > 0
                             || new[] { Applied, Ignored, AudioAceptadas }.Any(l => l.AvisoCarga.Length > 0);
         if (e.Movidas.Count > 0) SeguirTraslados(e.Movidas);
+        SeguirPorEnlace(e.PorEnlace);
         // Detrás en la cola: la huella de una canción movida ya la ha seguido y no se pierde.
         EnColaDeHuellas(() =>
         {
@@ -677,6 +678,24 @@ public sealed class AppEngine
 
     // Hay canciones movidas cuya ficha, o lo decidido sobre ellas, no se pudo leer al abrir (ver TrasEscanear).
     private bool _movidasSinLeer;
+
+    /// <summary>
+    /// Canciones que estaban en la biblioteca dos veces, por su carpeta y por un enlace a ella, y ahora solo una.
+    /// Lo puesto a mano en la fila del enlace pasa a la que queda, sin quitar lo que ya tuviera. Las medidas no:
+    /// se repiten solas, y puede que las de esa ruta ya no valgan para el archivo.
+    /// </summary>
+    private void SeguirPorEnlace(IReadOnlyList<(string Origen, string Destino)> canciones)
+    {
+        if (canciones.Count == 0) return;
+        SeguirExclusionDeVolumen(canciones);
+        foreach (var (origen, destino) in canciones)
+        {
+            if (Fichas.Obtener(destino) == null) Fichas.Mover(origen, destino);
+            Applied.Mover(origen, destino);
+            Ignored.Mover(origen, destino);
+        }
+        Logger.Detail($"Biblioteca: {canciones.Count} canción(es) que también salían por un enlace de carpeta quedan una sola vez.");
+    }
 
     /// <summary>
     /// Organizar por género: mueve lo que dice el plan, con el historial para deshacer abierto de

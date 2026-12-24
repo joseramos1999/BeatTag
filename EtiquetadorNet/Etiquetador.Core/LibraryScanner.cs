@@ -15,7 +15,9 @@ namespace Etiquetador.Core;
 /// tratar sus canciones como borradas: ni podar su caché ni dar la carpeta por escaneada.
 /// </param>
 /// <param name="Motivo">Por qué no estaba disponible, en claro, para el registro ("" si lo estaba).</param>
-public sealed record CarpetaRecorrida(IReadOnlyList<string> Archivos, bool Disponible, string Motivo);
+/// <param name="Enlaces">Los enlaces a otra carpeta que se han seguido, con la ruta real a la que llevan.</param>
+public sealed record CarpetaRecorrida(IReadOnlyList<string> Archivos, bool Disponible, string Motivo,
+                                      IReadOnlyList<(string Enlace, string Destino)>? Enlaces = null);
 
 /// <summary>Escanea una carpeta (recursivo) y lee tags + propiedades de audio de cada archivo.</summary>
 public static class LibraryScanner
@@ -99,7 +101,10 @@ public static class LibraryScanner
             // Duplicados proponía enviar a la papelera la «copia», que era el único archivo; y uno a una carpeta
             // de más arriba daba vueltas hasta que la ruta no cabía. Se comparan las rutas reales porque la
             // propia raíz puede pasar por un enlace (/var en macOS), y solo se calculan si aparece alguno.
+            // Lo que aun así llega por dos sitios (dos enlaces cuyos destinos se contienen, o en dos carpetas de
+            // la lista) lo quita la biblioteca, que las ve todas (LibraryStore.UnaRutaPorArchivo).
             List<string>? reales = null;
+            var seguidos = new List<(string, string)>();
             bool YaEntra(string enlace)
             {
                 if (Rutas.DestinoDeEnlace(enlace) is not { } destino) return false;   // OneDrive también lleva ReparsePoint
@@ -108,6 +113,7 @@ public static class LibraryScanner
                 if (Rutas.EstaDentroDe(reales[0], destino)
                     || reales.Any(r => Rutas.MismaCarpeta(destino, r) || Rutas.EstaDentroDe(destino, r))) return true;
                 reales.Add(destino);   // otro enlace al mismo sitio, o uno de dentro que vuelve a él, ya no se sigue
+                seguidos.Add((enlace, destino));
                 return false;
             }
 
@@ -121,7 +127,7 @@ public static class LibraryScanner
                     && !((entrada.Attributes & FileAttributes.ReparsePoint) != 0 && YaEntra(entrada.ToFullPath())),
             };
             var archivos = enumerador.ToList();
-            return new CarpetaRecorrida(archivos, true, "");
+            return new CarpetaRecorrida(archivos, true, "", seguidos);
         }
         catch (Exception e)
         {

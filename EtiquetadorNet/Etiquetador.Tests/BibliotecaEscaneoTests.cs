@@ -250,6 +250,54 @@ public class BibliotecaEscaneoTests : IDisposable
         Assert.Equal(_b, store.Tracks.Single(t => t.FileName == "b1.mp3").Folder);
     }
 
+    // Dos rutas para el mismo archivo son dos copias para Duplicados, y enviar una a la papelera se lleva el
+    // único que hay. Ninguna de estas disposiciones se ve mirando los enlaces de una sola carpeta.
+    [Theory]
+    [InlineData("dos carpetas de la lista con un enlace al mismo sitio de fuera")]
+    [InlineData("un enlace a una carpeta que contiene otra de la lista")]
+    [InlineData("dos enlaces, uno a una carpeta que contiene la del otro")]
+    [InlineData("una carpeta de la lista que es un enlace a otra")]
+    public async Task Una_cancion_a_la_que_se_llega_por_dos_rutas_entra_una_sola_vez(string caso)
+    {
+        var fuera = Path.Combine(_raiz, "Disco");
+        var house = Directory.CreateDirectory(Path.Combine(fuera, "House")).FullName;
+        var y = Path.Combine(house, "y.mp3");
+        Mp3Fixture.WriteMinMp3(y);
+        var (carpetas, esperada) = (new[] { _a, _b }, "");
+        switch (caso)
+        {
+            case "dos carpetas de la lista con un enlace al mismo sitio de fuera":
+                LibraryScannerTests.EnlazarCarpeta(Path.Combine(_a, "Ext"), fuera);
+                LibraryScannerTests.EnlazarCarpeta(Path.Combine(_b, "Ext"), fuera);
+                esperada = Path.Combine(_a, "Ext", "House", "y.mp3");
+                break;
+            case "un enlace a una carpeta que contiene otra de la lista":
+                LibraryScannerTests.EnlazarCarpeta(Path.Combine(_a, "Todo"), fuera);
+                (carpetas, esperada) = (new[] { _a, house }, y);
+                break;
+            case "dos enlaces, uno a una carpeta que contiene la del otro":
+                LibraryScannerTests.EnlazarCarpeta(Path.Combine(_a, "A House"), house);
+                LibraryScannerTests.EnlazarCarpeta(Path.Combine(_a, "B Todo"), fuera);
+                break;
+            default:
+                var enlace = Path.Combine(_raiz, "D");
+                LibraryScannerTests.EnlazarCarpeta(enlace, fuera);
+                (carpetas, esperada) = (new[] { _a, enlace, fuera }, y);
+                break;
+        }
+        var store = Montar(null, carpetas);
+
+        await store.ScanAsync();
+
+        var unica = Assert.Single(store.Tracks, t => t.FileName == "y.mp3");
+        if (esperada.Length > 0) Assert.Equal(esperada, unica.FilePath);   // la que no pasa por un enlace, o la primera
+        Assert.Contains(store.Tracks, t => t.FileName == "a1.mp3");
+        // Y al abrir la próxima vez, sin escanear entero: que una carpeta no tenga nada a su nombre no quiere decir que falte.
+        var otra = Montar(null, carpetas);
+        Assert.True(await otra.CargarDesdeCacheAsync());
+        Assert.Equal(store.Tracks.Count, otra.Tracks.Count);
+    }
+
     // El disco se desconecta con la lista de archivos ya hecha y las canciones a medio leer: se
     // publicaban vacías, sin aviso, y la caché buena se quedaba también vacía.
     [Fact]

@@ -21,9 +21,14 @@ public sealed record CarpetaNoDisponible(string Raiz, string Motivo, int Conserv
 /// Canciones movidas por fuera de la aplicación (ver <see cref="ScanCache.SeguirMovidas"/>). Con sello, las que
 /// han cambiado de fecha al moverse: es el que tenían.
 /// </param>
+/// <param name="PorEnlace">
+/// Canciones que se conocían por la ruta de un enlace que ya no se recorre, y la ruta con la que está ese mismo
+/// archivo en la biblioteca.
+/// </param>
 /// <param name="Vistas">Los archivos que hay.</param>
 /// <param name="Recorridas">Las carpetas recorridas de verdad: de las demás no se sabe nada. Vacía si solo se han releído unos archivos.</param>
 public sealed record ArchivosEscaneados(IReadOnlyList<(string Origen, string Destino, SelloArchivo Antes)> Movidas,
+                                        IReadOnlyList<(string Origen, string Destino)> PorEnlace,
                                         IReadOnlySet<string> Vistas, IReadOnlyList<string> Recorridas);
 
 /// <summary>
@@ -74,6 +79,7 @@ public sealed class LibraryStore
     // Movidas que aún no se han publicado, por su ruta nueva: un escaneo se puede descartar o fallar con las
     // parejas ya hechas, y la caché ya no las tiene en la de antes.
     private readonly Dictionary<string, (string Origen, SelloArchivo Antes)> _movidas = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<(string Origen, string Destino)> _porEnlace = new();
 
     // Ya se han publicado, pero lo que las sigue aún no está en el disco.
     private volatile bool _seguidasSinGuardar;
@@ -190,7 +196,7 @@ public sealed class LibraryStore
     public void EtiquetasCambiadas(string ruta) => _cache.Read(ruta);
 
     /// <summary>Hay canciones movidas por fuera cuya ficha, o lo decidido sobre ellas, aún no está en el disco en su ruta nueva.</summary>
-    public bool MovidasSinGuardar => AlEscanear != null && (_seguidasSinGuardar || _movidas.Count > 0);
+    public bool MovidasSinGuardar => AlEscanear != null && (_seguidasSinGuardar || _movidas.Count > 0 || _porEnlace.Count > 0);
 
     /// <summary>
     /// Guarda la caché de escaneo si ha cambiado. "" o el motivo del fallo. Con <see cref="MovidasSinGuardar"/> no
@@ -563,6 +569,7 @@ public sealed class LibraryStore
         var noDisponibles = new List<(string, string)>();
         var recorridas = new List<string>();
         var porLeer = new List<(string Raiz, List<string> Rutas)>();
+        var enlaces = new List<(string Enlace, string Destino)>();
         var repes = 0;
 
         // Las raíces de fuera, primero. Con una carpeta dentro de otra, la de fuera es la
@@ -587,6 +594,13 @@ public sealed class LibraryStore
             var rutas = recorrido.Archivos.Where(seen.Add).ToList();
             repes += recorrido.Archivos.Count - rutas.Count;
             porLeer.Add((root, rutas));
+            enlaces.AddRange(recorrido.Enlaces ?? Array.Empty<(string, string)>());
+        }
+        var porReal = UnaRutaPorArchivo(porLeer, enlaces);
+        if (porReal.Count > 0)
+        {
+            repes += seen.Count - porReal.Count;
+            seen.IntersectWith(porReal.Values);
         }
 
         // Con todas recorridas, que es cuando se sabe qué ha desaparecido y qué ha aparecido.
@@ -623,6 +637,13 @@ public sealed class LibraryStore
             acc.AddRange(suyas);
         }
 
+        // Las que se conocían por la ruta de un enlace que ya no se recorre: el archivo sigue ahí, con otra ruta.
+        foreach (var ruta in _cache.NoVistas(seen, recorridas).Where(File.Exists))
+        {
+            var real = Path.Combine(Rutas.RutaReal(Path.GetDirectoryName(ruta)!), Path.GetFileName(ruta));
+            if (porReal.TryGetValue(real, out var actual) || seen.TryGetValue(real, out actual)) _porEnlace.Add((ruta, actual));
+        }
+
         // Solo dentro de las carpetas recorridas de verdad: lo de una que no estaba se conserva.
         _cache.Prune(seen, recorridas);
         var error = GuardarCache();
@@ -630,13 +651,44 @@ public sealed class LibraryStore
         return new Lectura(acc, repes, noDisponibles, seen, recorridas);
     }
 
+    /// <summary>
+    /// Cada archivo, con una sola ruta aunque se llegue a él por varias: dos enlaces a la misma carpeta de
+    /// fuera, uno a una carpeta que contiene otra de la lista, o una de la lista que es un enlace a otra. Con
+    /// dos rutas, Duplicados lo enseñaba como dos copias, y enviar una a la papelera se llevaba el único
+    /// archivo. Se queda la que no pasa por un enlace; si pasan todas, la primera.
+    ///
+    /// Quita las que sobran de <paramref name="porLeer"/> y devuelve con cuál se queda cada archivo, por su ruta
+    /// real. Vacío si no hay ningún enlace de por medio, que es lo normal: entonces no hay nada que comparar.
+    /// </summary>
+    private static Dictionary<string, string> UnaRutaPorArchivo(List<(string Raiz, List<string> Rutas)> porLeer,
+                                                                List<(string Enlace, string Destino)> enlaces)
+    {
+        var porReal = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var tramos = porLeer.Select(p => (Desde: p.Raiz, Real: Rutas.RutaReal(p.Raiz), EsEnlace: false))
+                            .Concat(enlaces.Select(e => (Desde: e.Enlace, Real: e.Destino, EsEnlace: true)))
+                            .OrderByDescending(t => t.Desde.Length).ToList();   // el más profundo primero
+        if (tramos.All(t => Rutas.MismaCarpeta(t.Desde, t.Real))) return porReal;
+
+        var todas = porLeer.SelectMany(p => p.Rutas).Select(ruta =>
+        {
+            var t = tramos.First(x => Rutas.EstaDentroDe(ruta, x.Desde));
+            var real = Path.Combine(t.Real, Path.GetRelativePath(t.Desde, ruta));
+            return (Ruta: ruta, Real: real, Orden: t.EsEnlace ? 2 : Rutas.MismaCarpeta(t.Desde, t.Real) ? 0 : 1);
+        });
+        foreach (var a in todas.OrderBy(a => a.Orden)) porReal.TryAdd(a.Real, a.Ruta);
+        var quedan = new HashSet<string>(porReal.Values, StringComparer.OrdinalIgnoreCase);
+        foreach (var (_, rutas) in porLeer) rutas.RemoveAll(r => !quedan.Contains(r));
+        return porReal;
+    }
+
     /// <summary>Deja en la lista lo leído y decide si la biblioteca queda lista. En el hilo de la interfaz.</summary>
     private void Publicar(IReadOnlyList<string> roots, Lectura leido, long ms)
     {
-        var escaneado = new ArchivosEscaneados(_movidas.Select(m => (m.Value.Origen, m.Key, m.Value.Antes)).ToList(),
+        var escaneado = new ArchivosEscaneados(_movidas.Select(m => (m.Value.Origen, m.Key, m.Value.Antes)).ToList(), _porEnlace.ToList(),
                                                leido.Vistas, leido.Recorridas);
-        if (escaneado.Movidas.Count > 0) _seguidasSinGuardar = true;
+        if (escaneado.Movidas.Count + escaneado.PorEnlace.Count > 0) _seguidasSinGuardar = true;
         _movidas.Clear();
+        _porEnlace.Clear();
         AlEscanear?.Invoke(escaneado);
 
         // Las canciones de una carpeta que no se pudo leer se quedan como estaban: si el disco se
@@ -666,7 +718,7 @@ public sealed class LibraryStore
         }
 
         if (leido.Repetidas > 0)
-            Log?.Detail($"    ({leido.Repetidas} archivo(s) bajo dos carpetas configuradas; se cuentan una sola vez)");
+            Log?.Detail($"    ({leido.Repetidas} archivo(s) con más de una ruta, por dos carpetas configuradas o por un enlace; se cuentan una sola vez)");
         if (conservadas.Count > 0)
             Log?.Detail($"    ({conservadas.Count} canción(es) de carpetas no disponibles se conservan de la vez anterior)");
         Log?.Sum($"{(leido.Parcial ? "Biblioteca puesta al día" : "Escaneo terminado")}: {Tracks.Count} canciones en {ms} ms"

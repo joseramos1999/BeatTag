@@ -322,6 +322,35 @@ public class CancionesMovidasTests : IDisposable
         Assert.True(siguiente.Applied.Contains(b));
     }
 
+    // «Favoritas» enlaza a «House», y cada canción salía dos veces. Ahora solo sale la de House: la ficha puesta
+    // en la otra fila tiene que pasar a ella, sin quitar la que ya tuviera.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Lo_puesto_en_la_fila_de_un_enlace_pasa_a_la_que_queda(bool conFicha)
+    {
+        var real = Cancion("House", "Tema.mp3");
+        LibraryScannerTests.EnlazarCarpeta(Path.Combine(_musica, "Favoritas"), Path.Combine(_musica, "House"));
+        var porEnlace = Path.Combine(_musica, "Favoritas", "Tema.mp3");
+        var s = SelloArchivo.De(real);
+        File.WriteAllText(_paths.ScanCachePath, JsonSerializer.Serialize(new[] { real, porEnlace }.ToDictionary(r => r,
+            _ => new ScanCache.Entry { M = s.M, S = s.S, Ti = "Tema", Du = 200, Sr = 44100, Bp = 95 })));
+        var biblioteca = Biblioteca();
+        var motor = Motor(biblioteca, porEnlace);
+        if (conFicha) motor.Fichas.Poner(real, new FichaDj { Energia = 3 });
+
+        await biblioteca.ScanAsync();
+        await motor.GuardadoDeMovidas;
+
+        Assert.Equal(real, Assert.Single(biblioteca.Tracks).FilePath);
+        Assert.True(motor.Applied.Contains(real));
+        Assert.True(motor.Ignored.Contains(real));
+        Assert.Contains(real, motor.Config.VolumenCancionesExcluidas);
+        Assert.Equal(conFicha ? 3 : 7, motor.Fichas.Obtener(real)?.Energia);
+        Assert.Equal(conFicha ? 7 : null, motor.Fichas.Obtener(porEnlace)?.Energia);
+        Assert.Equal(conFicha ? 3 : 7, new AlmacenFichas(_paths.FichasDjPath).Obtener(real)?.Energia);
+    }
+
     // Y si BeatTag se cierra entre medias, que es cuando se suele ordenar la música por fuera.
     [Fact]
     public async Task Al_cerrar_queda_guardado_lo_que_permite_reconocerlas()
