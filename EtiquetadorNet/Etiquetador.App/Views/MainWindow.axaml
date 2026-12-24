@@ -40,15 +40,15 @@
         <Border DockPanel.Dock="Bottom" IsVisible="{Binding Busy}"
                 Background="{DynamicResource AvisoFondo}" BorderBrush="{DynamicResource AvisoBorde}"
                 BorderThickness="0,1,0,0" Padding="10,6">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="⏳" VerticalAlignment="Center" />
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Text="⏳" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource AvisoTexto}" TextWrapping="Wrap"
                            IsVisible="{Binding !Cerrando}"
                            Text="{Binding BusyWhat, StringFormat='Proceso en curso en «{0}». El resto de la aplicación permanece bloqueado hasta que termine, para no alterar archivos que se están usando.'}" />
                 <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource AvisoTexto}" TextWrapping="Wrap"
                            IsVisible="{Binding Cerrando}"
                            Text="{Binding BusyWhat, StringFormat='Cerrando: se está deteniendo «{0}» y guardando lo que lleva hecho…'}" />
-            </StackPanel>
+            </DockPanel>
         </Border>
 
         <!--
@@ -59,11 +59,11 @@
         <Border DockPanel.Dock="Bottom" IsVisible="{Binding ComprobandoBiblioteca}"
                 Background="{DynamicResource InfoFondo}" BorderBrush="{DynamicResource InfoBorde}"
                 BorderThickness="0,1,0,0" Padding="10,4">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="🔄" VerticalAlignment="Center" />
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Text="🔄" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource InfoTexto}" TextWrapping="Wrap"
                            Text="Comprobando si hay cambios en tus carpetas. Puedes seguir trabajando mientras tanto." />
-            </StackPanel>
+            </DockPanel>
         </Border>
 
         <!--
@@ -74,11 +74,11 @@
         <Border DockPanel.Dock="Bottom" IsVisible="{Binding ShowSetupHint}"
                 Background="{DynamicResource InfoFondo}" BorderBrush="{DynamicResource InfoBorde}"
                 BorderThickness="0,1,0,0" Padding="10,6">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="👋" VerticalAlignment="Center" />
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Text="👋" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBlock Text="{Binding SetupHint}" VerticalAlignment="Center"
                            Foreground="{DynamicResource InfoTexto}" TextWrapping="Wrap" />
-            </StackPanel>
+            </DockPanel>
         </Border>
 
         <!--

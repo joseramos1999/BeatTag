@@ -12,6 +12,15 @@ public partial class ColeccionesView : UserControl
     public ColeccionesView()
     {
         InitializeComponent();
+        // En una ventana estrecha, la lista y las condiciones ceden sitio al resultado, que se quedaba en
+        // 90 píxeles. Solo al cruzar el límite: lo que se ajuste con los separadores se respeta.
+        SizeChanged += (_, e) =>
+        {
+            var estrecha = e.NewSize.Width < 700;
+            if (e.PreviousSize.Width > 0 && estrecha == e.PreviousSize.Width < 700) return;
+            Reparto.ColumnDefinitions[0].Width = new GridLength(estrecha ? 140 : 200);
+            Reparto.ColumnDefinitions[2].Width = new GridLength(estrecha ? 270 : 300);
+        };
         GridBehaviors.EnableWidthMemory(this, "Colecciones");
     }
 
