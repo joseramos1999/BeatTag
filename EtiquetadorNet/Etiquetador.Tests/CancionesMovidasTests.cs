@@ -294,6 +294,10 @@ public class CancionesMovidasTests : IDisposable
             Assert.Contains(ahora, motor.Config.VolumenCancionesExcluidas);
         }
         Assert.False(motor.Applied.Contains(antes[0]));
+        // Y al moverlas otra vez, también: lo leído de cada una tiene que haber quedado en su sitio.
+        for (var i = 0; i < cuantas; i++) File.Move(Destino(sitios[i + 1], "Tema.mp3"), Destino("Final " + i, "Tema.mp3"));
+        await biblioteca.ScanAsync();
+        for (var i = 0; i < cuantas; i++) Assert.Equal(i + 1, motor.Fichas.Obtener(Destino("Final " + i, "Tema.mp3"))?.Energia);
     }
 
     // Y si no se sabe adónde ha ido la que estaba (hay dos copias suyas), no se toca nada de ninguna de las dos.

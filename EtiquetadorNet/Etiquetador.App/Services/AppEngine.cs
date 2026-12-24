@@ -454,7 +454,7 @@ public sealed class AppEngine
     }
 
     /// <summary><see cref="SeguirArchivo"/> sin la exclusión de Volumen, que con muchos archivos va de una vez.</summary>
-    private void SeguirAudio(string origen, string destino, SelloArchivo antes)
+    private void SeguirAudio(string origen, string destino, SelloArchivo antes, bool porFuera = false)
     {
         var mueve = !string.Equals(origen, destino, StringComparison.Ordinal);
         if (mueve) SeguirSustituciones(origen, destino);
@@ -462,7 +462,7 @@ public sealed class AppEngine
         {
             if (mueve)
             {
-                Library.SeguirArchivo(origen, destino);
+                if (!porFuera) Library.SeguirArchivo(origen, destino);   // a esas ya las ha seguido el escaneo; otra vez se llevaría la entrada de la que ocupa su sitio
                 Identificacion.Mover(origen, destino);
                 Loudness.Mover(origen, destino);
                 AudioAceptadas.Mover(origen, destino);
@@ -588,7 +588,7 @@ public sealed class AppEngine
         Marks.Releer();
         foreach (var (origen, destino, antes) in movidas)
         {
-            SeguirAudio(origen, destino, antes);
+            SeguirAudio(origen, destino, antes, porFuera);
             if (string.Equals(origen, destino, StringComparison.Ordinal)) continue;
             try
             {
