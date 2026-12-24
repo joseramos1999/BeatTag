@@ -66,6 +66,50 @@ public class EnriquecerEdicionTests : IDisposable
         return string.Join(" | ", f.Tag.Title, f.Tag.JoinedPerformers, f.Tag.Album, f.Tag.JoinedGenres, f.Tag.Year, BpmEtiqueta.Leer(f.Tag));
     }
 
+    // ---------------------------------------------------------------- lo escrito a mano se escribe
+
+    // «Sobrescribir» desmarcado, como viene de fábrica: el archivo ya tenía todas las etiquetas, lo
+    // corregido en la tabla se quedaba sin escribir y la fila salía como aplicada.
+    [Fact]
+    public Task Lo_escrito_a_mano_se_escribe_aunque_la_cancion_ya_tuviera_esa_etiqueta() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var (vm, motor) = await MontarAsync("a.mp3", "b.mp3");
+        Assert.False(motor.Config.Overwrite);
+        var fila = Fila(vm, "a.mp3");
+        (fila.Title, fila.Artist, fila.Album, fila.Genre, fila.Year, fila.Bpm) = ("A MANO", "Yo", "Mi disco", "Dembow", "2021", "128");
+
+        await vm.AplicarMarcadasAsync(soloVisibles: false);
+
+        Assert.Equal("A MANO | Yo | Mi disco | Dembow | 2021 | 128", Etiquetas("a nueva.mp3"));
+        // Lo que propuso el análisis y nadie ha tocado sigue sin pisar lo que había.
+        Assert.Equal("titi | bad bunny | un verano | Latin | 2020 | 100", Etiquetas("b nueva.mp3"));
+        Assert.Empty(vm.Rows);
+
+        // Y se deshace como todo lo demás.
+        var res = new UndoEngine(motor.Paths).UndoLastRun();
+        Assert.Equal((2, 0), (res.Reverted, res.Manual));
+        Assert.Equal("titi | bad bunny | un verano | Latin | 2020 | 100", Etiquetas("a.mp3"));
+    });
+
+    // El primer intento no pasa de validar el nombre: al corregirlo y volver a aplicar, el título
+    // sigue contando como escrito a mano aunque la propuesta ya se quedara con él.
+    [Fact]
+    public Task Lo_escrito_a_mano_sigue_valiendo_en_el_segundo_intento() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var (vm, _) = await MontarAsync("a.mp3");
+        var fila = Fila(vm, "a.mp3");
+        fila.Title = "A MANO";
+        fila.New = "un/nombre imposible.mp3";
+        await vm.AplicarMarcadasAsync(soloVisibles: false);
+        Assert.StartsWith("⚠", fila.RowStatus);
+        Assert.Equal("titi | bad bunny | un verano | Latin | 2020 | 100", Etiquetas("a.mp3"));
+
+        fila.New = "bueno.mp3";
+        await vm.AplicarMarcadasAsync(soloVisibles: false);
+
+        Assert.Equal("A MANO | bad bunny | un verano | Latin | 2020 | 100", Etiquetas("bueno.mp3"));
+    });
+
     // ---------------------------------------------------------------- descartar o desmarcar mientras se aplica
 
     /// <summary>Aplica las marcadas y hace algo justo cuando termina la primera.</summary>

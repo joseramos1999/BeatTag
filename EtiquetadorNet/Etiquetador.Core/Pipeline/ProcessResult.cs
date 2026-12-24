@@ -42,6 +42,17 @@ public sealed class ProcessResult
     /// usuario cambia el BPM en la tabla, deja de coincidir y se escribe el suyo.
     /// </summary>
     public string BpmCatalogo { get; set; } = "";
+
+    /// <summary>
+    /// Los campos que el usuario ha escrito a mano en la tabla («Title», «Year»…), o null. Se escriben
+    /// aunque el archivo ya tenga esa etiqueta y «Sobrescribir» esté desactivado (ver Tagging). Se
+    /// guarda en la caché junto al valor: si aplicar falla, en otra sesión sigue siendo lo que escribió.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public HashSet<string>? Editados { get; set; }
+
+    public bool EsEditado(string campo) => Editados?.Contains(campo) == true;
+
     public bool Found { get; set; }
     public bool GenreOnly { get; set; }
     public string Source { get; set; } = "-";

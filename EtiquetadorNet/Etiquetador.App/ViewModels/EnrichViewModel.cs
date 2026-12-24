@@ -96,12 +96,26 @@ public partial class PreviewRow : ObservableObject, IFilaBuscable
         Title = r.Title; Artist = r.Artist; Album = r.Album; Genre = r.Genre; Year = r.Year; Bpm = r.Bpm;
     }
 
-    /// <summary>Copia los valores editados en la tabla al ProcessResult antes de aplicar.</summary>
+    private IEnumerable<string> CeldasCambiadas()
+        => new (string Campo, string? Celda, string? Propuesto)[]
+        {
+            (nameof(New), New, Result.New),
+            (nameof(Title), Title, Result.Title), (nameof(Artist), Artist, Result.Artist), (nameof(Album), Album, Result.Album),
+            (nameof(Genre), Genre, Result.Genre), (nameof(Year), Year, Result.Year), (nameof(Bpm), Bpm, Result.Bpm),
+        }.Where(c => (c.Celda ?? "") != (c.Propuesto ?? "")).Select(c => c.Campo);
+
+    /// <summary>
+    /// Copia los valores editados en la tabla al ProcessResult antes de aplicar, y anota cuáles son: lo
+    /// escrito a mano se escribe aunque la canción ya tenga esa etiqueta (ver Tagging.ApplyTags). Lo
+    /// anotado se acumula: tras un intento fallido la propuesta ya dice lo mismo que la celda.
+    /// </summary>
     public void SyncToResult()
     {
-        Result.New = New;
-        Result.Title = Title; Result.Artist = Artist; Result.Album = Album;
-        Result.Genre = Genre; Result.Year = Year; Result.Bpm = Bpm;
+        var cambiadas = CeldasCambiadas().ToList();
+        if (cambiadas.Count > 0) Result.Editados = new(cambiadas.Concat(Result.Editados ?? new()));
+        Result.New = New ?? "";
+        Result.Title = Title ?? ""; Result.Artist = Artist ?? ""; Result.Album = Album ?? "";
+        Result.Genre = Genre ?? ""; Result.Year = Year ?? ""; Result.Bpm = Bpm ?? "";
     }
 }
 

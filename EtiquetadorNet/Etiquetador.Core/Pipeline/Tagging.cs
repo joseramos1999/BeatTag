@@ -21,35 +21,38 @@ public static class Tagging
         using var f = AbrirParaEscribir(info.FilePath, coverPic?.Data?.Count ?? 0);
         var tag = f.Tag;
         var log = new Dictionary<string, FieldChange>();
+        // Lo que el usuario ha escrito a mano en la tabla se escribe siempre: «Sobrescribir» decide
+        // sobre lo que propone el catálogo.
+        bool Pisa(string campo) => overwrite || info.EsEditado(campo);
 
-        if (fields.Genre && info.Genre.Length > 0 && (overwrite || string.IsNullOrEmpty(tag.JoinedGenres)))
+        if (fields.Genre && info.Genre.Length > 0 && (Pisa(nameof(info.Genre)) || string.IsNullOrEmpty(tag.JoinedGenres)))
         {
             var old = tag.Genres.ToList();
             var neu = new[] { info.Genre };
             log["Genre"] = FieldChange.Arr(old, neu);
             tag.Genres = neu;
         }
-        if (fields.Album && info.Album.Length > 0 && (overwrite || string.IsNullOrEmpty(tag.Album)))
+        if (fields.Album && info.Album.Length > 0 && (Pisa(nameof(info.Album)) || string.IsNullOrEmpty(tag.Album)))
         {
             log["Album"] = FieldChange.Str(tag.Album ?? "", info.Album);
             tag.Album = info.Album;
         }
         // El mismo año no se reescribe: TagLib dejaría una fecha completa («2019-05-23») en «2019», y
         // deshacer solo puede devolver el año.
-        if (fields.Year && TextUtils.Rx(@"^\d{4}$").IsMatch(info.Year) && (overwrite || tag.Year == 0)
+        if (fields.Year && TextUtils.Rx(@"^\d{4}$").IsMatch(info.Year) && (Pisa(nameof(info.Year)) || tag.Year == 0)
             && uint.Parse(info.Year) is var ny && ny != tag.Year)
         {
             log["Year"] = FieldChange.Num(tag.Year, ny);
             tag.Year = ny;
         }
-        if (fields.Artist && info.Artist.Length > 0 && (overwrite || string.IsNullOrEmpty(tag.JoinedPerformers)))
+        if (fields.Artist && info.Artist.Length > 0 && (Pisa(nameof(info.Artist)) || string.IsNullOrEmpty(tag.JoinedPerformers)))
         {
             var old = tag.Performers.ToList();
             var neu = PartirInterpretes(info.Artist).ToList();
             log["Artist"] = FieldChange.Arr(old, neu);
             tag.Performers = neu.ToArray();
         }
-        if (fields.Title && info.Title.Length > 0 && (overwrite || string.IsNullOrEmpty(tag.Title)))
+        if (fields.Title && info.Title.Length > 0 && (Pisa(nameof(info.Title)) || string.IsNullOrEmpty(tag.Title)))
         {
             log["Title"] = FieldChange.Str(tag.Title ?? "", info.Title);
             tag.Title = info.Title;
@@ -438,12 +441,12 @@ public static class Tagging
     /// Si el BPM se llegaría a escribir. Un BPM que ya tiene el archivo no se sustituye por el del
     /// catálogo ni con «Sobrescribir» activado: el del archivo suele salir de analizar el audio
     /// (rekordbox, Serato), y el del catálogo es el de la pista que se encontró, que en una edición de
-    /// DJ ni siquiera es la misma. Sí se sustituye por el que declara el nombre o por el que el usuario
-    /// haya escrito a mano en la tabla (entonces ya no coincide con el del catálogo).
+    /// DJ ni siquiera es la misma. Con «Sobrescribir» sí se sustituye por el que declara el nombre, y
+    /// siempre por el que el usuario haya escrito a mano en la tabla.
     /// </summary>
     private static bool EscribeBpm(ProcessResult info, uint actual, bool overwrite)
     {
-        if (actual == 0) return true;
+        if (actual == 0 || info.EsEditado(nameof(info.Bpm))) return true;
         if (!overwrite) return false;
         return info.BpmCatalogo.Length == 0 || info.Bpm != info.BpmCatalogo;
     }
