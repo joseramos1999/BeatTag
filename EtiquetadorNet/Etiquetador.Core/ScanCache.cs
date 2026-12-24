@@ -172,6 +172,10 @@ public sealed class ScanCache
     /// Solo las inequívocas: una sola desaparecida y una sola aparecida iguales. Una copia no cuenta, porque el
     /// original sigue ahí; tampoco una que quizá siga en un disco desconectado (ver <see cref="Rutas.YaNoExisten"/>).
     ///
+    /// Si llega al sitio de otra con su mismo nombre, se mira también adónde ha ido esa: se archiva la versión
+    /// antigua y se pone la nueva en su lugar. Va antes en la lista, para que lo suyo ya no esté cuando llegue lo
+    /// de la nueva. Si no se puede saber cuál es, no se mueve ninguna de las dos.
+    ///
     /// POR QUÉ. Todo lo que se sabe de una canción va por su ruta, y antes solo la seguía si la movía BeatTag.
     /// Repartir la música con el Explorador la hacía nueva: había que repetir su huella y su medida de volumen,
     /// Enriquecer volvía a proponer lo ya aplicado o descartado, su ficha dejaba de verse, y sin la ganancia
@@ -197,16 +201,30 @@ public sealed class ScanCache
         // Ha aparecido la que no estaba guardada, y también la que ha ocupado el sitio de otra con su mismo
         // nombre («Mover y reemplazar» la versión buena sobre la antigua): en el disco ya no es la guardada.
         var aparecidas = conEseNombre.Select(v => (v.Ruta, v.Guardado, Sello: EnDisco(v.Ruta)))
-                                     .Where(v => v.Guardado != v.Sello)
-                                     .ToLookup(v => (Path.GetFileName(v.Ruta), v.Sello.S), v => (v.Ruta, v.Sello.M));
-        var candidatas = perdidas.Select(p => (Perdida: p, Destinos: aparecidas[(Path.GetFileName(p.Ruta), p.S)]
-                                                                     .Where(a => Math.Abs(a.M - p.M) <= RedondeoDeFecha).ToList()))
-                                 .Where(c => c.Destinos.Count > 0).ToDictionary(c => c.Perdida.Ruta);
-        var idas = Rutas.YaNoExisten(candidatas.Keys, raices).Select(r => candidatas[r]).ToList();
-        var pretendidas = idas.SelectMany(c => c.Destinos).ToLookup(d => d.Ruta);
-        foreach (var (p, destinos) in idas)
-            if (destinos.Count == 1 && pretendidas[destinos[0].Ruta].Count() == 1)
-                parejas.Add((p.Ruta, destinos[0].Ruta, destinos[0].M == p.M ? null : (p.M, p.S)));
+                                     .Where(v => v.Guardado != v.Sello).ToList();
+        var porNombre = aparecidas.ToLookup(v => (Path.GetFileName(v.Ruta), v.Sello.S), v => (v.Ruta, v.Sello.M));
+        (long M, long S, List<(string Ruta, long M)> Destinos) Buscar(string ruta, long m, long s)
+            => (m, s, porNombre[(Path.GetFileName(ruta), s)].Where(a => a.Ruta != ruta && Math.Abs(a.M - m) <= RedondeoDeFecha).ToList());
+
+        var candidatas = perdidas.ToDictionary(p => p.Ruta, p => Buscar(p.Ruta, p.M, p.S));
+        var idas = Rutas.YaNoExisten(perdidas.Select(p => p.Ruta).Where(r => candidatas[r].Destinos.Count > 0), raices);
+        var origenes = idas.ToDictionary(r => r, r => candidatas[r]);
+        foreach (var (ruta, guardado, _) in aparecidas)
+            if (guardado is { } g && Buscar(ruta, g.M, g.S) is { Destinos.Count: > 0 } desalojada) origenes[ruta] = desalojada;
+
+        var pretendidas = origenes.Values.SelectMany(o => o.Destinos).ToLookup(d => d.Ruta);
+        foreach (var ida in idas)
+        {
+            // Con la que ocupaba el sitio al que llega, y así hasta uno que estuviera libre: todas o ninguna.
+            var cadena = new List<(string Origen, string Destino, (long M, long S)? Antes)>();
+            for (var ruta = ida; origenes.TryGetValue(ruta, out var o); ruta = o.Destinos[0].Ruta)
+            {
+                var (destino, m) = o.Destinos[0];
+                if (o.Destinos.Count > 1 || pretendidas[destino].Count() > 1) { cadena.Clear(); break; }
+                cadena.Insert(0, (ruta, destino, m == o.M ? null : (o.M, o.S)));
+            }
+            parejas.AddRange(cadena);
+        }
 
         foreach (var (origen, destino, antes) in parejas)
         {
@@ -224,6 +242,9 @@ public sealed class ScanCache
     {
         lock (_cerrojo) return _map.Keys.Where(k => !vistas.Contains(k) && raices.Any(r => Rutas.EstaDentroDe(k, r))).ToList();
     }
+
+    /// <summary>Hay una entrada para esta ruta, valga o no todavía.</summary>
+    public bool Contiene(string ruta) { lock (_cerrojo) return _map.ContainsKey(ruta); }
 
     /// <summary>
     /// La entrada de un archivo que la aplicación acaba de mover (Organizar por género) pasa a su ruta

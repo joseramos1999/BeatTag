@@ -18,15 +18,15 @@ public sealed record CarpetaNoDisponible(string Raiz, string Motivo, int Conserv
 
 /// <summary>Lo que un escaneo sabe de los archivos, para lo que se guarda por ruta fuera de la biblioteca.</summary>
 /// <param name="Movidas">
-/// Canciones movidas por fuera de la aplicación (ver <see cref="ScanCache.SeguirMovidas"/>). Con sello, las que
-/// han cambiado de fecha al moverse: es el que tenían.
+/// Canciones movidas por fuera de la aplicación (ver <see cref="ScanCache.SeguirMovidas"/>), en el orden en que hay
+/// que seguirlas. Con sello, las que han cambiado de fecha al moverse: es el que tenían.
 /// </param>
 /// <param name="PorEnlace">
-/// Canciones que se conocían por la ruta de un enlace que ya no se recorre, y la ruta con la que está ese mismo
-/// archivo en la biblioteca.
+/// Canciones que se conocían también por la ruta de un enlace que ya no se recorre, y la ruta con la que está ese
+/// mismo archivo en la biblioteca.
 /// </param>
 /// <param name="Vistas">Los archivos que hay.</param>
-/// <param name="Recorridas">Las carpetas recorridas de verdad: de las demás no se sabe nada. Vacía si solo se han releído unos archivos.</param>
+/// <param name="Recorridas">Las carpetas recorridas de verdad: de las demás no se sabe nada. Vacía si solo se han releído unos archivos o el escaneo se descarta.</param>
 public sealed record ArchivosEscaneados(IReadOnlyList<(string Origen, string Destino, SelloArchivo Antes)> Movidas,
                                         IReadOnlyList<(string Origen, string Destino)> PorEnlace,
                                         IReadOnlySet<string> Vistas, IReadOnlyList<string> Recorridas);
@@ -69,20 +69,21 @@ public sealed class LibraryStore
     public event Action? Changed;
 
     /// <summary>
-    /// Un escaneo se va a publicar. Se llama en el hilo de la interfaz y ANTES de <see cref="Changed"/>: las
-    /// páginas recalculan con ese aviso, y para entonces la ficha y lo decidido sobre una canción movida
-    /// tienen que estar ya en su ruta nueva. Con canciones movidas, quien lo atiende avisa cuando está guardado
+    /// Un escaneo se va a publicar, o se descarta y se repite. Se llama en el hilo de la interfaz y ANTES de
+    /// <see cref="Changed"/>: las páginas recalculan con ese aviso, y para entonces la ficha y lo decidido sobre
+    /// una canción movida tienen que estar ya en su ruta nueva. Con canciones movidas, quien lo atiende avisa cuando está guardado
     /// todo lo que las sigue (<see cref="MovidasGuardadas"/>).
     /// </summary>
     public Action<ArchivosEscaneados>? AlEscanear { get; set; }
 
-    // Movidas que aún no se han publicado, por su ruta nueva: un escaneo se puede descartar o fallar con las
-    // parejas ya hechas, y la caché ya no las tiene en la de antes.
-    private readonly Dictionary<string, (string Origen, SelloArchivo Antes)> _movidas = new(StringComparer.OrdinalIgnoreCase);
+    // Las que aún no se han dicho a nadie. Aquí y no en lo leído: un escaneo puede fallar con las parejas ya
+    // hechas, y la caché ya no las tiene en la ruta de antes.
+    private readonly List<(string Origen, string Destino, SelloArchivo Antes)> _movidas = new();
     private readonly List<(string Origen, string Destino)> _porEnlace = new();
 
-    // Ya se han publicado, pero lo que las sigue aún no está en el disco.
-    private volatile bool _seguidasSinGuardar;
+    // Cuántas veces se han dicho, y hasta cuál está en el disco lo que las sigue. No basta con un sí o no: el
+    // guardado de un escaneo va en segundo plano y puede terminar cuando el siguiente ya ha encontrado otras.
+    private volatile int _avisosConMovidas, _guardadosHasta;
 
     /// <summary>Empieza o termina un escaneo. Sirve para enseñarlo sin bloquear la aplicación.</summary>
     public event Action? EscaneoCambiado;
@@ -196,7 +197,10 @@ public sealed class LibraryStore
     public void EtiquetasCambiadas(string ruta) => _cache.Read(ruta);
 
     /// <summary>Hay canciones movidas por fuera cuya ficha, o lo decidido sobre ellas, aún no está en el disco en su ruta nueva.</summary>
-    public bool MovidasSinGuardar => AlEscanear != null && (_seguidasSinGuardar || _movidas.Count > 0 || _porEnlace.Count > 0);
+    public bool MovidasSinGuardar => AlEscanear != null && (_avisosConMovidas != _guardadosHasta || _movidas.Count > 0 || _porEnlace.Count > 0);
+
+    /// <summary>El último aviso a <see cref="AlEscanear"/> con canciones movidas (ver <see cref="MovidasGuardadas"/>).</summary>
+    public int AvisosConMovidas => _avisosConMovidas;
 
     /// <summary>
     /// Guarda la caché de escaneo si ha cambiado. "" o el motivo del fallo. Con <see cref="MovidasSinGuardar"/> no
@@ -205,10 +209,13 @@ public sealed class LibraryStore
     /// </summary>
     public string GuardarCache() => MovidasSinGuardar ? "" : _cache.Save();
 
-    /// <summary>Lo que sigue a las canciones movidas ya está en el disco: la caché de escaneo se puede guardar.</summary>
-    public string MovidasGuardadas()
+    /// <summary>
+    /// Lo que sigue a las canciones movidas ya está en el disco hasta ese aviso (<see cref="AvisosConMovidas"/>): si
+    /// no ha habido otro después, la caché de escaneo se puede guardar.
+    /// </summary>
+    public string MovidasGuardadas(int hasta)
     {
-        _seguidasSinGuardar = false;
+        _guardadosHasta = hasta;
         return GuardarCache();
     }
 
@@ -509,6 +516,8 @@ public sealed class LibraryStore
                 if (generacion != _generacion)
                 {
                     Log?.Detail("Biblioteca: las carpetas cambiaron durante el escaneo; se descarta lo leído y se vuelve a escanear.");
+                    // Las movidas no: la caché ya las tiene en su ruta nueva y la otra vuelta no las encontraría.
+                    AvisarDeLosArchivos(leido.Vistas, Array.Empty<string>());
                     continue;
                 }
 
@@ -604,12 +613,19 @@ public sealed class LibraryStore
         }
 
         // Con todas recorridas, que es cuando se sabe qué ha desaparecido y qué ha aparecido.
-        foreach (var (origen, destino, antes) in _cache.SeguirMovidas(seen, porLeer.Select(p => p.Raiz).ToList()))
+        var raices = porLeer.Select(p => p.Raiz).ToList();
+        foreach (var (origen, destino, antes) in _cache.SeguirMovidas(seen, raices))
+            _movidas.Add((origen, destino, antes is { } a ? new SelloArchivo(a.M, a.S, true) : default));
+
+        // Las que se conocían por la ruta de un enlace que no se recorre: el archivo sigue ahí, con otra ruta.
+        foreach (var ruta in _cache.NoVistas(seen, raices).Where(File.Exists))
         {
-            var sello = antes is { } a ? new SelloArchivo(a.M, a.S, true) : default;
-            // Movida otra vez antes de publicar: lo que se sabe de ella sigue en el primer sitio y con su primera fecha.
-            _movidas[destino] = !_movidas.Remove(origen, out var primera) ? (origen, sello)
-                              : primera.Antes.Existe ? primera : (primera.Origen, sello);
+            var real = Path.Combine(Rutas.RutaReal(Path.GetDirectoryName(ruta)!), Path.GetFileName(ruta));
+            if (!porReal.TryGetValue(real, out var actual) && !seen.TryGetValue(real, out actual)) continue;
+            if (_cache.Contiene(actual)) { _porEnlace.Add((ruta, actual)); continue; }
+            // Y esa otra es nueva: se ha movido la carpeta y se ha dejado un enlace en su sitio.
+            _cache.Mover(ruta, actual);
+            _movidas.Add((ruta, actual, default));
         }
 
         foreach (var (root, rutas) in porLeer)
@@ -635,13 +651,6 @@ public sealed class LibraryStore
             }
             recorridas.Add(root);
             acc.AddRange(suyas);
-        }
-
-        // Las que se conocían por la ruta de un enlace que ya no se recorre: el archivo sigue ahí, con otra ruta.
-        foreach (var ruta in _cache.NoVistas(seen, recorridas).Where(File.Exists))
-        {
-            var real = Path.Combine(Rutas.RutaReal(Path.GetDirectoryName(ruta)!), Path.GetFileName(ruta));
-            if (porReal.TryGetValue(real, out var actual) || seen.TryGetValue(real, out actual)) _porEnlace.Add((ruta, actual));
         }
 
         // Solo dentro de las carpetas recorridas de verdad: lo de una que no estaba se conserva.
@@ -681,15 +690,20 @@ public sealed class LibraryStore
         return porReal;
     }
 
-    /// <summary>Deja en la lista lo leído y decide si la biblioteca queda lista. En el hilo de la interfaz.</summary>
-    private void Publicar(IReadOnlyList<string> roots, Lectura leido, long ms)
+    /// <summary>Dice a <see cref="AlEscanear"/> lo que se sabe de los archivos. En el hilo de la interfaz.</summary>
+    private void AvisarDeLosArchivos(IReadOnlySet<string> vistas, IReadOnlyList<string> recorridas)
     {
-        var escaneado = new ArchivosEscaneados(_movidas.Select(m => (m.Value.Origen, m.Key, m.Value.Antes)).ToList(), _porEnlace.ToList(),
-                                               leido.Vistas, leido.Recorridas);
-        if (escaneado.Movidas.Count + escaneado.PorEnlace.Count > 0) _seguidasSinGuardar = true;
+        var escaneado = new ArchivosEscaneados(_movidas.ToList(), _porEnlace.ToList(), vistas, recorridas);
+        if (escaneado.Movidas.Count + escaneado.PorEnlace.Count > 0) _avisosConMovidas++;
         _movidas.Clear();
         _porEnlace.Clear();
         AlEscanear?.Invoke(escaneado);
+    }
+
+    /// <summary>Deja en la lista lo leído y decide si la biblioteca queda lista. En el hilo de la interfaz.</summary>
+    private void Publicar(IReadOnlyList<string> roots, Lectura leido, long ms)
+    {
+        AvisarDeLosArchivos(leido.Vistas, leido.Recorridas);
 
         // Las canciones de una carpeta que no se pudo leer se quedan como estaban: si el disco se
         // desconectó a media sesión, desaparecer de todas las pestañas sería tratarlas como

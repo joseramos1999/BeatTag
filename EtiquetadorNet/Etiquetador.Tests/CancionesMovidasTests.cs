@@ -54,6 +54,11 @@ public class CancionesMovidasTests : IDisposable
             var s = SelloArchivo.De(r);
             return new { s.M, s.S, D = 200.0, F = new[] { 1, 2, 3 } };
         })));
+        File.WriteAllText(_paths.IdentificacionCachePath, JsonSerializer.Serialize(conocidas.ToDictionary(r => r, r =>
+        {
+            var s = SelloArchivo.De(r);
+            return new { s.M, s.S, A = "Artista", T = "Tema" };
+        })));
         var motor = MotorDePrueba.Crear(_paths.DataDir, new Logger(), biblioteca);
         typeof(AppEngine).GetField("<Fichas>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
                          .SetValue(motor, new AlmacenFichas(_paths.FichasDjPath));
@@ -80,6 +85,7 @@ public class CancionesMovidasTests : IDisposable
         Assert.Equal(esta, motor.Fichas.Obtener(ruta)?.Energia == 7);
         Assert.Equal(esta, motor.Config.VolumenCancionesExcluidas.Contains(ruta));
         Assert.Equal(esta, motor.Loudness.Get(ruta)?.GananciaAplicada == -3);
+        Assert.Equal(esta, motor.Identificacion.TieneRespuesta(ruta));
         Assert.Equal(esta, motor.Fingerprints.Get(ruta) is { Length: 3 });
     }
 
@@ -253,6 +259,90 @@ public class CancionesMovidasTests : IDisposable
 
         Comprobar(motor, b, true);
         Comprobar(motor, a, false);
+        // Puede que la reemplazada siga existiendo con otro nombre: su ficha no se pierde.
+        Assert.Equal(2, new AlmacenFichas(_paths.FichasDjPath).Obtener(a)?.Energia);
+    }
+
+    // Se archiva la versión antigua y se pone la nueva en su lugar; con tres, además se archiva otra. Emparejar
+    // solo la que deja un hueco escribía su ficha encima de la de una canción que sigue en la biblioteca.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task Al_poner_una_en_el_sitio_de_otra_que_se_ha_movido_cada_una_sigue_con_lo_suyo(int cuantas)
+    {
+        var sitios = new[] { "Descargas", "Pop", "Antiguas", "Baúl" };
+        var antes = Enumerable.Range(0, cuantas).Select(i => Cancion(sitios[i], "Tema.mp3", marcos: 25 + i)).ToArray();
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, antes);
+        for (var i = 0; i < cuantas; i++) motor.Fichas.Poner(antes[i], new FichaDj { Energia = i + 1 });
+        for (var i = cuantas - 1; i >= 0; i--) File.Move(antes[i], Destino(sitios[i + 1], "Tema.mp3"));
+
+        await biblioteca.ScanAsync();
+        await motor.GuardadoDeMovidas;
+
+        var guardadas = new AlmacenFichas(_paths.FichasDjPath);
+        Assert.Equal(cuantas, guardadas.Count);
+        for (var i = 0; i < cuantas; i++)
+        {
+            var ahora = Destino(sitios[i + 1], "Tema.mp3");
+            Assert.Equal(i + 1, guardadas.Obtener(ahora)?.Energia);
+            Assert.Equal(-3, motor.Loudness.Get(ahora)?.GananciaAplicada);
+            Assert.True(motor.Applied.Contains(ahora));
+            Assert.Contains(ahora, motor.Config.VolumenCancionesExcluidas);
+        }
+        Assert.False(motor.Applied.Contains(antes[0]));
+    }
+
+    // Y si no se sabe adónde ha ido la que estaba (hay dos copias suyas), no se toca nada de ninguna de las dos.
+    [Fact]
+    public async Task No_se_escribe_encima_de_una_que_sigue_ahi_sin_saber_donde()
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        var b = Cancion("Pop", "Tema.mp3", marcos: 40);
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, a);
+        motor.Fichas.Poner(b, new FichaDj { Energia = 2 });
+        File.Copy(b, Destino("Antiguas", "Tema.mp3"));
+        File.Copy(b, Destino("Copia", "Tema.mp3"));
+        File.Move(a, b, overwrite: true);
+
+        await biblioteca.ScanAsync();
+
+        Assert.Equal(7, motor.Fichas.Obtener(a)?.Energia);
+        Assert.Equal(2, motor.Fichas.Obtener(b)?.Energia);
+        Assert.True(motor.Applied.Contains(a));
+        Assert.False(motor.Applied.Contains(b));
+    }
+
+    // El guardado de un escaneo va en segundo plano y puede terminar cuando el siguiente ya ha encontrado otras
+    // movidas: dar por guardadas también estas dejaba sus fichas en la ruta de antes para siempre.
+    [Fact]
+    public async Task El_guardado_de_un_escaneo_no_da_por_guardadas_las_del_siguiente()
+    {
+        var (uno, dos) = (Cancion("Descargas", "Uno.mp3"), Cancion("Descargas", "Dos.mp3"));
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, uno, dos);
+        File.Move(uno, Destino("Pop", "Uno.mp3"));
+        await biblioteca.ScanAsync();
+        await motor.GuardadoDeMovidas;
+        var primero = biblioteca.AvisosConMovidas;
+        File.Move(dos, Destino("Pop", "Dos.mp3"));
+        biblioteca.AlEscanear = e =>
+        {
+            biblioteca.MovidasGuardadas(primero);   // lo último que hace el guardado del primero
+            motor.TrasEscanear(e);
+        };
+
+        await biblioteca.ScanAsync();
+        await motor.GuardadoDeMovidas;
+        Assert.Empty(Cerrar(motor));
+
+        var guardadas = new AlmacenFichas(_paths.FichasDjPath);
+        Assert.Equal(7, guardadas.Obtener(Destino("Pop", "Uno.mp3"))?.Energia);
+        Assert.Equal(7, guardadas.Obtener(Destino("Pop", "Dos.mp3"))?.Energia);
     }
 
     // OneDrive o un antivirus tienen cogido fichas-dj.json justo cuando se detecta la movida. Si se guardase la
@@ -293,9 +383,12 @@ public class CancionesMovidasTests : IDisposable
         Assert.True(siguiente.Applied.Contains(b));
     }
 
-    // Lo mismo si lo que estaba bloqueado al abrir la aplicación era el archivo que hay que leer.
-    [Fact]
-    public async Task Si_al_abrir_no_se_pudieron_leer_se_emparejan_la_proxima_vez()
+    // Lo mismo si lo que estaba bloqueado al abrir la aplicación era el archivo que hay que leer. Cada uno por
+    // separado: el de las fichas ya da error al guardar, y el de las aplicadas no tiene nada que guardar.
+    [Theory]
+    [InlineData("fichas-dj.json")]
+    [InlineData("aplicadas.json")]
+    public async Task Si_al_abrir_no_se_pudieron_leer_se_emparejan_la_proxima_vez(string bloqueado)
     {
         var a = Cancion("Descargas", "Tema.mp3");
         var biblioteca = Biblioteca();
@@ -308,8 +401,7 @@ public class CancionesMovidasTests : IDisposable
 
         AppEngine bloqueada;
         biblioteca = Biblioteca();
-        using (new FileStream(_paths.FichasDjPath, FileMode.Open, FileAccess.Read, FileShare.None))
-        using (new FileStream(_paths.AppliedPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        using (new FileStream(Path.Combine(_paths.DataDir, bloqueado), FileMode.Open, FileAccess.Read, FileShare.None))
             bloqueada = Motor(biblioteca);
         await biblioteca.ScanAsync();
         await bloqueada.GuardadoDeMovidas;
@@ -345,10 +437,59 @@ public class CancionesMovidasTests : IDisposable
         Assert.Equal(real, Assert.Single(biblioteca.Tracks).FilePath);
         Assert.True(motor.Applied.Contains(real));
         Assert.True(motor.Ignored.Contains(real));
+        Assert.True(motor.AudioAceptadas.Contains(real));
         Assert.Contains(real, motor.Config.VolumenCancionesExcluidas);
+        Assert.Equal(-3, motor.Loudness.Get(real)?.GananciaAplicada);
+        Assert.True(motor.Identificacion.TieneRespuesta(real));
+        Assert.NotNull(motor.Fingerprints.Get(real));
         Assert.Equal(conFicha ? 3 : 7, motor.Fichas.Obtener(real)?.Energia);
         Assert.Equal(conFicha ? 7 : null, motor.Fichas.Obtener(porEnlace)?.Energia);
         Assert.Equal(conFicha ? 3 : 7, new AlmacenFichas(_paths.FichasDjPath).Obtener(real)?.Energia);
+    }
+
+    // La carpeta se ha movido y se ha dejado un enlace en su sitio, para lo que la busque por la ruta de antes. El
+    // archivo se sigue viendo por ella, pero las canciones están en la nueva.
+    [Fact]
+    public async Task Al_mover_una_carpeta_y_dejar_un_enlace_en_su_sitio_conservan_todo()
+    {
+        var a = Cancion("House", "Tema.mp3");
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, a);
+        var b = Destino("Generos", "House");
+        Directory.Move(Path.Combine(_musica, "House"), b);
+        LibraryScannerTests.EnlazarCarpeta(Path.Combine(_musica, "House"), b);
+
+        await biblioteca.ScanAsync();
+        await motor.GuardadoDeMovidas;
+
+        b = Path.Combine(b, "Tema.mp3");
+        Assert.Equal(b, Assert.Single(biblioteca.Tracks).FilePath);
+        Comprobar(motor, b, true);
+        Comprobar(motor, a, false);
+    }
+
+    // Las dos filas de un archivo pueden saber cosas distintas de su volumen: una se ajustó y la otra se midió
+    // después. Se queda la medida que vale y la ganancia que se conozca, esté en la que esté.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Al_quedarse_con_una_ruta_no_se_pierde_la_ganancia(bool valeLaQueQueda)
+    {
+        var real = Cancion("House", "Tema.mp3");
+        var porEnlace = Path.Combine(_musica, "Favoritas", "Tema.mp3");
+        var s = SelloArchivo.De(real);
+        object Medida(bool vale) => vale ? new { s.M, s.S, Lufs = -12.0, Peak = -3.0 } : new { M = 1L, s.S, Lufs = -9.0, Peak = 0.0, G = -3.0 };
+        File.WriteAllText(_paths.LoudnessCachePath, JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            [real] = Medida(valeLaQueQueda), [porEnlace] = Medida(!valeLaQueQueda),
+        }));
+        var medidas = new LoudnessScanner(_paths.LoudnessCachePath);
+
+        medidas.Juntar(porEnlace, real);
+
+        Assert.Equal(-12, medidas.Get(real)?.Lufs);
+        Assert.Equal(-3, medidas.Get(real)?.GananciaAplicada);
     }
 
     // Y si BeatTag se cierra entre medias, que es cuando se suele ordenar la música por fuera.
@@ -535,30 +676,43 @@ public class CancionesMovidasTests : IDisposable
         => typeof(AppEngine).GetMethod(metodo, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(motor, null);
 
     // Las carpetas cambian a mitad de un escaneo y lo leído se descarta: la segunda vuelta ya encuentra la
-    // caché al día, así que las parejas de la primera no se pueden perder con ella.
+    // caché al día, así que las parejas de la primera no se pueden perder con ella. Y entre las dos se vuelve a
+    // mover, a discos que redondean la fecha: sus medidas tienen que seguirla en los dos pasos.
     [Fact]
     public async Task Un_escaneo_descartado_a_mitad_no_pierde_las_movidas()
     {
         var a = Cancion("Descargas", "Tema.mp3");
         var otra = Directory.CreateDirectory(Path.Combine(_dir, "Otra")).FullName;
         LibraryStore biblioteca = null!;
+        AppEngine motor = null!;
+        var (b, c) = (Destino("Pop", "Tema.mp3"), Destino("House", "Tema.mp3"));
+        void Mover(string de, string a)
+        {
+            File.Move(de, a);
+            File.SetLastWriteTimeUtc(a, File.GetLastWriteTimeUtc(a).AddSeconds(1));
+        }
         var cambiar = false;
         CarpetaRecorrida Recorrer(string r)
         {
             if (cambiar) { cambiar = false; biblioteca.AddFolder(otra); }
+            else if (File.Exists(b))   // la segunda vuelta
+            {
+                Privado(motor, "EsperarColaDeHuellas");   // su huella la sigue en segundo plano
+                Mover(b, c);
+            }
             return LibraryScanner.Recorrer(r);
         }
         biblioteca = Biblioteca(Recorrer);
         await biblioteca.ScanAsync();
-        var motor = Motor(biblioteca, a);
-        var b = Destino("Pop", "Tema.mp3");
-        File.Move(a, b);
+        motor = Motor(biblioteca, a);
+        Mover(a, b);
 
         cambiar = true;
         await biblioteca.ScanAsync();
         await motor.GuardadoDeMovidas;
 
-        Comprobar(motor, b, true);
+        Comprobar(motor, c, true);
+        Comprobar(motor, b, false);
         Comprobar(motor, a, false);
     }
 
