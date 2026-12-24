@@ -721,23 +721,33 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
             return;
         }
 
+        // Abierto antes de tocar nada: sin historial no hay vuelta atrás. El nombre lo da AppPaths; antes
+        // se componía aquí a mano, y dos ajustes en el mismo segundo acababan mezclados en un manifiesto.
+        using var historial = ManifiestoDeshacer.Abrir(_engine.Paths.NuevoManifiesto(), out var error);
+        await AjustarAsync(objetivo, historial, error);
+    }
+
+    /// <summary>
+    /// El bucle de <see cref="ApplyAsync"/>, aparte para poder probar qué pasa si el historial falla.
+    /// <paramref name="historial"/> null significa que no se pudo abrir (el motivo, en
+    /// <paramref name="errorHistorial"/>): entonces no se toca nada.
+    /// </summary>
+    internal async Task AjustarAsync(IReadOnlyList<LoudnessRow> objetivo, IHistorialDeshacer? historial, string errorHistorial)
+    {
+        if (historial == null) { Status = AppEngine.SinHistorial(errorHistorial, _engine.Logger); return; }
+
         IsBusy = true;
         _engine.ReleaseAudio();
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
         Progress = 0;
 
-        // El nombre del manifiesto lo da AppPaths: antes se componía aquí a mano, y dos ajustes en el
-        // mismo segundo acababan mezclados en un solo manifiesto.
-        var manifiesto = _engine.Paths.NuevoManifiesto();
         _engine.Logger.Head($"Volumen: ajustando {objetivo.Count} grabaciones (referencia {Target:0.0} LUFS)");
 
         int hechas = 0, parciales = 0, fallidas = 0, sinMargen = 0, enNivel = 0, sinLeer = 0, contrario = 0, i = 0;
-        var sinHistorial = false;
-        var motivoFallo = "";
+        string motivoFallo = "", detenido = "";
         try
         {
-            Directory.CreateDirectory(_engine.Paths.UndoDir);
             foreach (var fila in objetivo)
             {
                 if (ct.IsCancellationRequested) break;
@@ -792,23 +802,32 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
                     continue;
                 }
 
-                // El archivo ya ha cambiado, pase lo que pase después con el historial: la medida se
-                // pone al día ahora, sin volver a analizarlo (con el pico en el tope y sin pico real si
-                // estaba recortado, ver LoudnessScanner.TrasAjustar). Antes iba detrás del manifiesto,
-                // y si este fallaba la fila volvía con el nivel de antes, marcada: un segundo «Ajustar»
-                // le aplicaba los mismos pasos otra vez, y la ganancia no quedaba anotada.
+                // El ajuste se anuncia como reversible. Si no se puede anotar, la canción se devuelve a
+                // como estaba y se para: seguir tocando archivos que ya no se podrían devolver a su
+                // sitio no es decisión de la máquina. No se anota ANTES de ajustar, como se hace con las
+                // etiquetas, porque deshacer le quitaría la ganancia a un archivo que no llegó a cambiar.
+                var sinAnotar = await Task.Run(() => historial.Anotar(Registro(fila.FilePath, pasos)));
+                if (sinAnotar.Length > 0 && (await Task.Run(() => Mp3Gain.Apply(fila.FilePath, -pasos))).Ok)
+                {
+                    _engine.SeguirArchivo(fila.FilePath, fila.FilePath, sello);   // el audio de antes: su medida sigue valiendo
+                    detenido = AppEngine.Parada(fila.FilePath, sinAnotar, _engine.Logger);
+                    break;
+                }
+
+                // El archivo ha cambiado, esté anotado o no: la medida se pone al día sin volver a
+                // analizarlo (con el pico en el tope y sin pico real si estaba recortado, ver
+                // LoudnessScanner.TrasAjustar). Si no, la fila volvía con el nivel de antes, marcada: un
+                // segundo «Ajustar» le aplicaba los mismos pasos otra vez.
                 _engine.VolumenAjustado(fila.FilePath, sello);
                 _engine.Loudness.Ajustado(fila.FilePath, decision.Lufs, decision.PicoMuestra, decision.PicoReal, res.Db);
                 hechas++;
                 _marcasAMano.Remove(fila.FilePath);   // ya ajustada: su casilla vuelve a la regla de siempre
                 if (EsParcial(ganancia, pasos)) parciales++;
 
-                // El ajuste se anuncia como reversible. Si el historial no se puede escribir, esa
-                // promesa deja de ser cierta a partir de aquí, así que se para: seguir tocando
-                // archivos que ya no se podrían devolver a su sitio no es decisión de la máquina.
-                if (!EscribirManifiesto(manifiesto, fila.FilePath, pasos))
+                if (sinAnotar.Length > 0)
                 {
-                    sinHistorial = true;
+                    detenido = $"⚠ SE DETUVO: no se pudo anotar en el historial para deshacer ({sinAnotar}), y la última canción ajustada NO se puede revertir automáticamente. Revisa que la carpeta de datos tenga espacio libre y permiso de escritura.";
+                    _engine.Logger.Err($"Volumen: detenido en '{fila.FileName}', ajustada {res.Db:+0.0;-0.0} dB sin anotar para deshacer ({sinAnotar}) y sin poder devolverla a como estaba");
                     break;
                 }
                 _engine.Logger.Detail($"    {fila.FileName}: {res.Db:+0.0;-0.0} dB ({res.Frames} tramas)");
@@ -824,10 +843,8 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
                    + AjusteVolumenSeleccion.TextoSentidoContrario(contrario)
                    + AjusteVolumenSeleccion.TextoSinLeer(sinLeer)
                    + AjusteVolumenSeleccion.TextoFallidas(fallidas, motivoFallo)
-                   + (sinHistorial
-                        ? ". ⚠ SE DETUVO: no se pudo escribir el historial para deshacer, y la última canción ajustada NO se puede revertir automáticamente. Revisa que la carpeta de datos tenga permiso de escritura."
-                        : $". Se puede deshacer desde Enriquecer. {Resumen}");
-            if (sinHistorial) _engine.Logger.Err($"Volumen: detenido tras {hechas} por no poder escribir el manifiesto de deshacer");
+                   + (detenido.Length > 0 ? ". " + detenido
+                        : $".{(hechas > 0 ? " Se puede deshacer desde Enriquecer." : "")} {Resumen}");
             _engine.Logger.Sum($"Volumen: ajustadas {hechas}, parciales {parciales}, sin margen por el pico real {sinMargen}, "
                              + $"ya en nivel {enNivel}, ahora requieren el ajuste contrario {contrario}, sin poder leerlas {sinLeer}, fallidas {fallidas}");
         }
@@ -863,38 +880,23 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
     }
 
     /// <summary>
-    /// Anota el cambio con el mismo formato que usa Enriquecer, para poder revertirlo. Devuelve
-    /// false si no se pudo anotar: sin esa línea el ajuste ya NO se puede deshacer, y quien llama
-    /// tiene que enterarse en vez de seguir modificando archivos con una promesa que no se cumple.
+    /// El cambio, con el mismo formato que usa Enriquecer, para poder revertirlo.
     /// </summary>
-    private bool EscribirManifiesto(string archivo, string ruta, int pasos)
+    private static UndoRecord Registro(string ruta, int pasos) => new()
     {
-        try
+        OrigPath = ruta,
+        FinalPath = ruta,
+        Renamed = false,
+        // Se guardan como diferencia (Nuevo − Anterior) para que deshacer aplique el inverso.
+        Fields = new Dictionary<string, FieldChange>
         {
-            // Se guardan como diferencia (Nuevo − Anterior) para que deshacer aplique el inverso.
-            var cambio = pasos >= 0
-                ? FieldChange.Num(0, (uint)pasos)
-                : FieldChange.Num((uint)(-pasos), 0);
-
-            var rec = new UndoRecord
-            {
-                OrigPath = ruta,
-                FinalPath = ruta,
-                Renamed = false,
-                Fields = new Dictionary<string, FieldChange> { [UndoEngine.VolumeField] = cambio },
-                Origen = nameof(TipoEjecucion.Volumen),
-                // El ajuste ya está anotado en la ganancia aplicada (Loudness.Ajustado, antes de esto):
-                // al deshacerlo hay que descontarlo de ella. Los de 1.10 no llevan la marca.
-                GananciaAnotada = true,
-            };
-
-            File.AppendAllText(archivo,
-                System.Text.Json.JsonSerializer.Serialize(rec) + Environment.NewLine,
-                System.Text.Encoding.UTF8);
-            return true;
-        }
-        catch (Exception e) { _engine.Logger.Error("Volumen: no se pudo anotar el manifiesto", e); return false; }
-    }
+            [UndoEngine.VolumeField] = pasos >= 0 ? FieldChange.Num(0, (uint)pasos) : FieldChange.Num((uint)(-pasos), 0),
+        },
+        Origen = nameof(TipoEjecucion.Volumen),
+        // El ajuste queda anotado en la ganancia aplicada (Loudness.Ajustado): al deshacerlo hay que
+        // descontarlo de ella. Los de 1.10 no llevan la marca.
+        GananciaAnotada = true,
+    };
 
     /// <summary>
     /// Rehace la tabla con las medidas guardadas: tras el ajuste, o tras medir el pico real. En el
