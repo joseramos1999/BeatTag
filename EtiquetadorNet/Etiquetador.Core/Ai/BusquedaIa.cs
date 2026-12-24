@@ -204,22 +204,112 @@ public static class BusquedaIa
     private static readonly Regex EnergiaBaja = new(@"\b(suaves?|tranquil[ao]s?|relajad[ao]s?|chill|calmad[ao]s?)\b", IC);
     private static readonly Regex EnergiaAlta = new(@"\b(mucha energia|dur[ao]s?|potentes?|caner[ao]s?|intens[ao]s?|energetic[ao]s?|a tope)\b", IC);
 
+    // --- Los números: BPM y años ---
+    //
+    // «Por encima de 130 bpm» daba 128-132, y «antes de los 90», 1990-1999. Se apartan antes de mirar qué
+    // niega la frase, para que el «menos» de «menos de 90» no se lea como el de «todo menos». En su sitio
+    // queda una marca: «#n0» es un valor o un rango cerrado; «~n0», un límite.
+
+    private const string Valor = @"#n\d+", Limite = @"~n\d+";
+
+    /// <summary>Detrás de un número, dice que cuenta otra cosa: «los 50 mejores», «los 30 minutos».</summary>
+    private const string Cosas = "mejores|peores|primer[oa]s|ultim[oa]s|temas?|temazos|canciones|tracks?|exitos|hits|principales|minutos|anos|invitados|personas";
+
+    /// <summary>Qué puede seguir a un BPM escrito sin «bpm» porque el otro ya lo lleva: «más de 120 bpm y menos de 130».</summary>
+    private const string SinUnidad = @"(?= ,|$| (?:y|e|o|ni|para|con|sin|en|que|de los|min(?:imo)?|max(?:imo)?|menos|mas|hasta)\b)";
+
     // Rangos cerrados, con guion o con «a», «al», «y», «hasta» o «to» (ver Normalizar).
-    private static readonly Regex BpmRango = new(@"\b(\d{2,3})(?: bpm)?(?:-| (?:al|a|y|hasta|to) )(?:los )?(\d{2,3}) bpm\b|\bentre (\d{2,3}) y (\d{2,3})(?: bpm)?\b", IC);
-    private static readonly Regex BpmSuelto = new(@"\b(?:a )?(\d{2,3}) bpm\b", IC);
+    private const string BpmRango =
+        @"\b(?:(?:desde|entre) )?(?:(?<a>\d{2,3})(?: bpm)?(?:-| (?:al|a|y|hasta|to) )(?:los )?(?<b>\d{2,3}) bpm\b" +
+        @"|los (?<a>\d{2,3})(?: bpm)? (?:a|y|hasta) los (?<b>\d{2,3}) bpm\b|(?<a>\d{2,3}) bpm (?:a|al|hasta) (?:los )?(?<b>\d{2,3})\b" + SinUnidad + ")" +
+        @"|\bentre (?<a>\d{2,3})(?: bpm)? y (?<b>\d{2,3})\b(?! (?:" + Cosas + @")\b)";
+    private const string BpmSuelto = @"\b(?<a>\d{2,3}) bpm\b";
+
+    private const string Refuerzo = "(?: (?:mucho|demasiado|nada|nunca|jamas))?";   // «que no pase nunca de 128 bpm»
+    private const string LimiteBpm =
+        @"\b(?:(?<desde>(?:sin|no|nunca) baj(?:ar|e[ns]?)" + Refuerzo + @" (?:a|hasta)|(?:por )?(?:encima|arriba) de|(?<!\bpoco )mas (?:rapid[oa]s? |alla )?(?:de|que)|desde|al menos|por lo menos|como (?:minimo|poco)|min(?:imo)?(?: de)?|a partir de" +
+        @"|(?:superior|mayor)(?:es)?(?: o igual(?:es)?)? (?:a|de|que)|(?:pas(?:ar(?:se|nos)?|e[ns]?|emos)|sub(?:ir|a[ns]?)|vayan?)" + Refuerzo + " de|(?:super|sobrepas|rebas)(?:ar|e[ns]?)" + Refuerzo + "|exced(?:er|an?)(?: de)?)" +
+        @"|(?<hasta>(?:sin|no|nunca) (?:(?:lleg(?:ar|ue[ns]?)|sub(?:ir|a[ns]?))" + Refuerzo + " (?:a|hasta)|alcan(?:zar|cen?)" + Refuerzo + @")|(?:por )?(?:de|a)bajo de|(?<!\b(?:mas o|poco) )menos de|mas lent[oa]s? (?:de|que)|hasta|como (?:maximo|mucho)|a lo sumo" +
+        @"|max(?:imo)?(?: de)?|(?<!\ba )(?:tope|limite)(?: (?:de|en))?|(?:inferior|menor)(?:es)?(?: o igual(?:es)?)? (?:a|de|que)|baj(?:ar|e[ns]?)" + Refuerzo + " de))" +
+        @" (?:(?:(?:los|unos|a) )*(?<a>\d{2,3})(?<u> bpm)\b(?! (?:(?:a|al|hasta) \d|o (?:mas|menos)\b(?! (?:de|que) )|en adelante|(?:para|hacia) a(?:rriba|bajo)))|(?<a>\d{2,3})" + SinUnidad + ")" +
+        @"|\b(?<a>\d{2,3})(?<u> bpm)? (?:(?<desde>o (?:mas|superior)(?! (?:de|que) )|en adelante|(?:para|hacia) arriba|(?:(?:de|como) )?min(?:imo)?(?! (?:de )?\d))" +
+        @"|(?<hasta>o (?:menos|inferior)(?! (?:de|que) )|(?:para|hacia) abajo|(?:(?:de|como) )?max(?:imo)?(?! (?:de )?\d)|como mucho|a lo sumo|de tope))(?(u)|(?:(?<u> bpm)|" + SinUnidad + @"))\b";
 
     /// <summary>Un año («2010») o una década entera («los 90», «los 2000», «años 80»). Ver <see cref="LeerEpoca"/>.</summary>
     private const string Epoca = @"(?<epoca>(?:los |anos )+(?:\d0|(?:19|20)\d0)s?|(?:19|20)\d\ds?)\b";
-    private static readonly Regex AniosRango = new($@"\b{Epoca}(?:-| (?:al|a|y|hasta) )(?:el )?{Epoca}", IC);
-
-    /// <summary>Detrás de un número, dice que no es una década: «los 50 mejores», «los 90 bpm», «los 30 minutos».</summary>
-    private const string NoEsEpoca =
-        @"(?! (?:bpm|mejores|peores|primer[oa]s|ultim[oa]s|temas?|temazos|canciones|tracks?|exitos|hits|principales|minutos|anos|invitados|personas)\b)";
+    private const string NoEsEpoca = "(?! (?:bpm|" + Cosas + @")\b)";
+    private const string AniosRango = @"\b(?:(?:desde|entre) )?" + Epoca + "(?:-| (?:(?<y>y)|al|a|hasta) )(?:el )?" + Epoca + NoEsEpoca;
 
     // Una o varias: «de los 80», «años 90», «1980s», «los 80 y los 90».
-    private static readonly Regex Decada = new(
-        @"\b(?:de )?(?:los )?(?:anos )?(?<d>\d{2}|(?:19|20)\d0)s?\b" + NoEsEpoca +
-        @"(?:(?:-|(?: ,)?(?: (?:y|o|a|hasta))? )(?:los )?(?:anos )?(?<d>\d0|(?:19|20)\d0)s?\b" + NoEsEpoca + ")*", IC);
+    private const string Decada =
+        @"\b(?:los )?(?:anos )?(?<d>\d{2}|(?:19|20)\d0)s?\b" + NoEsEpoca +
+        @"(?:(?:-| (?:, (?!los |anos ))?(?:(?:y|o|a|hasta) )?)(?:los )?(?:anos )?(?<d>\d0|(?:19|20)\d0)s?\b" + NoEsEpoca + ")*";
+
+    private const string MasNuevo = "mas (?:nuev[oa]s?|modern[oa]s?|recientes?|actual(?:es)?)", MasViejo = "mas (?:antigu|viej)[oa]s?";
+    private const string LimiteAnio =
+        @"\b(?:(?<desde>a partir de|desde)|(?<despues>despues de|posterior(?:es)? a|mas alla de|pas(?:ar|en?) de|" + MasNuevo + " (?:de|que))" +
+        "|(?<hasta>(?:(?:sin|no|nunca) lleg(?:ar|ue[ns]?) )?hasta)|(?<antes>antes de|baj(?:ar|en?) de|(?:anterior(?:es)?|previ[oa]s?) a|" + MasViejo + " (?:de|que)))l? (?:el )?(?:ano )?(?:(?:(?:principios|mediados|finales)|la decada) de )*" +
+        Epoca + NoEsEpoca +
+        @"|\b" + Epoca + " (?:(?<desde>en adelante|para aca|(?:para|hacia) (?:arriba|adelante)|hasta (?:hoy|ahora|la actualidad)|[oy] (?:despues|posterior(?:es)?|" + MasNuevo + "))" +
+        "|(?<hasta>(?:para|hacia) atras|[oy] (?:antes|anterior(?:es)?|" + MasViejo + @")))\b";
+
+    private static readonly Regex Numeros = new(string.Join("|", BpmRango, LimiteBpm, BpmSuelto, AniosRango, LimiteAnio, Decada), IC);
+
+    /// <summary>
+    /// Unos BPM o unos años de la frase. En un límite (<paramref name="EsMinimo"/> no es null), Min y Max
+    /// son lo que valdría como mínimo y como máximo: una negación le da la vuelta.
+    /// </summary>
+    private sealed record Numero(string Campo, int Min, int Max, string Texto, bool? EsMinimo, bool Suelto = false);
+
+    private static string ApartarNumeros(string frase, List<Numero> numeros)
+        => Numeros.Replace(frase, m =>
+        {
+            if (LeerNumero(m, frase) is not { } n) return m.Value;
+            numeros.Add(n);
+            return $"{(n.EsMinimo is null ? "#" : "~")}n{numeros.Count - 1}";
+        });
+
+    private static string Restaurar(string frase, List<Numero> numeros)
+        => Regex.Replace(frase, @"[#~]n(\d+)", m => numeros[int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)].Texto);
+
+    private static Numero? LeerNumero(Match m, string frase)
+    {
+        bool Hay(string grupo) => m.Groups[grupo].Success;
+        bool? esMinimo = Hay("desde") || Hay("despues") ? true : Hay("hasta") || Hay("antes") ? false : null;
+        if (Hay("a"))
+        {
+            if (esMinimo != null && !Hay("u") && !frase.Contains("bpm", StringComparison.Ordinal)) return null;
+            var a = int.Parse(m.Groups["a"].Value, CultureInfo.InvariantCulture);
+            var b = Hay("b") ? int.Parse(m.Groups["b"].Value, CultureInfo.InvariantCulture) : a;
+            if (!BpmValido(a) || !BpmValido(b)) return null;
+            return esMinimo is null && !Hay("b")
+                ? new("bpm", a - 2, a + 2, m.Value, null, Suelto: true)   // «a 128 bpm» admite el margen de un pitch pequeño
+                : new("bpm", Math.Min(a, b), Math.Max(a, b), m.Value, esMinimo);
+        }
+        if (Hay("d"))
+        {
+            // Solo cuenta como década si la frase lo dice como década: «de los 80», «años 90», «1980s».
+            if (!Regex.IsMatch(m.Value, @"\blos\b|\banos\b|\ds\b", IC)) return null;
+            // «Los 50 más pinchados» o «los 50 clásicos del house» son cincuenta; «temas de los 90 más conocidos», la década.
+            if (!frase[..m.Index].EndsWith("de ", StringComparison.Ordinal) && Regex.IsMatch(frase[(m.Index + m.Length)..], "^ (?:mas|[a-z]+s del?) ")) return null;
+            var decadas = m.Groups["d"].Captures.Select(c => RangoDecada(c.Value)).OfType<string>().Select(Rango).ToList();
+            return decadas.Count == 0 ? null : new("anio", decadas.Min(r => r.Item1), decadas.Max(r => r.Item2), m.Value, null);
+        }
+        var epocas = m.Groups["epoca"].Captures.Select(c => LeerEpoca(c.Value)).OfType<(int Inicio, int Fin)>().ToList();
+        if (epocas.Count != m.Groups["epoca"].Captures.Count) return null;
+        var (primera, ultima) = (epocas[0], epocas[^1]);
+        // «Los 90 y 2000» son dos décadas; «de los 90 a 2000» acaba en ese año.
+        if (Hay("y") && !m.Value.StartsWith("entre", StringComparison.Ordinal) && primera.Fin > primera.Inicio && RangoDecada($"{ultima.Inicio}") is { } d) ultima = Rango(d);
+        if (esMinimo is null)
+        {
+            if (primera.Inicio > ultima.Inicio) (primera, ultima) = (ultima, primera);
+            return new("anio", primera.Inicio, ultima.Fin, m.Value, null);
+        }
+        // «Desde» y «antes de» cortan donde empieza la década; «hasta» y «después de», donde acaba.
+        return Hay("desde") || Hay("antes")
+            ? new("anio", primera.Inicio, primera.Inicio - 1, m.Value, esMinimo)
+            : new("anio", primera.Fin + 1, primera.Fin, m.Value, esMinimo);
+    }
 
     // --- Lo que la frase niega ---
     //
@@ -228,33 +318,51 @@ public static class BusquedaIa
     // también es una condición («no explícito» es letra limpia, «sin vocales» es instrumental).
     // Ante la duda, negado: una condición que falta se ve; una al revés se da por buena.
 
+    /// <summary>«No comercial» o «no muy conocidos» no dicen nada de lo que viene detrás.</summary>
+    private const string Adjetivo = @"(?:(?:sean?|suenen?|es|son|(?:(?:me|se|nos) )?(?:haya[ns]?|he|has|ha|hemos|han)) )?(?:(?:muy|tan|demasiado) )?(?:comercial(?:es)?|(?!cantad|relajad|calmad|demasiad|relacionad)[a-z]{3,}[ai]d[oa]s?)\b";
+
     /// <summary>
     /// Niega lo que viene detrás. No niegan «más o menos», «al menos», «nada más que» (sí «nada más
-    /// rápido que») ni «otra cosa que no sea».
+    /// rápido que»), «no solo», «que no falte» ni «otra cosa que no sea».
     /// </summary>
     private const string Niega =
-        @"(?:\b(?:sin|ni|ningun[oa]?|tampoco|nunca|cero|0(?! a )|salvo|excepto|exceptuando|excepcion|excluir|excluye(?:ndo)?|(?:evita|quita|descarta|elimina)(?:r|ndo)?|en (?:vez|lugar))" +
-        @"|\bnada(?! mas (?!de |rapid|lent|viej|antigu|nuev|modern|recient))|(?<!\b(?:mas o|al|por lo|poco) )\bmenos|(?<!\b(?:nada|otra cosa) que )\bno) ";
-
-    /// <summary>Lo que puede ir entre la negación y lo negado: «no quiero nada de…», «que no sea…», «sin temas en…».</summary>
-    private const string Enlace =
-        @"(?:(?:el|la|los|las|un[oa]?s?(?: sol[oa])?|ningun[oa]?|nada|que|de|del|a|al|para|me|nos|le|les|sean?|ser|es|son|est[ae]n?|hay|haya|quiero|queremos|quieras?" +
-        @"|pon(?:er|gas?)?|met(?:er|as?)|llev(?:ar|en?)|teng(?:a|an)|tener|incluy(?:as?|an)|incluir|contar|vay(?:a|an)|suenen?|sonar|gust(?:e|en|a|an)|llegar" +
-        @"|musica|temas?|temazos|canciones|tracks?|letras?(?= (?:en|con|que|muy|tan|nada|explicit|limpi))|lenguaje|contenido|artistas?|genero|estilo|rollo|version(?:es)?|cosas) )*";
+        @"(?:\b(?:sin(?! (?:duda|falta|problemas?|miedo|excepcion|embargo|parar|(?:re)?mezclar|dejar|olvidar(?:me|nos|se)?)\b)|ni|ningun[oa]?|cero|(?<!\d )0(?! a )|salvo|excepto|exceptuando|(?<!\bsin )excepcion" +
+        @"|(?<!\bno )(?:exclu(?:ir|yendo|ye|ya[ns]?)|(?:evit|quit|descart|elimin)(?:[ao]|ar|ando|ad|e[ns]?))|odio|detesto|prohibid[oa]s?|hart[oa]s?|(?<!\bde )fuera|en (?:vez|lugar)|(?<=\bque )nadie" +
+        @"|nada(?! (?:como|mejor|igual|que no|" + Adjetivo + @")\b| mas (?!de |rapid|lent|viej|antigu|nuev|modern|recient|dur|suave|tranquil|potent|intens|caner|relajad))" +
+        @"|(?<!\b(?:mas o|al|por lo|poco) )menos(?! (?:de|que) \d)" +
+        @"|(?<!\b(?:nada|otra cosa) que )(?:no|nunca|jamas|tampoco)(?! (?:(?:(?:quiero|sean?|es) )?(?:sol[oa]|solamente|unicamente|necesariamente)|se (?:algo|que)|" + Adjetivo +
+        @"|(?:[a-z]+ ){0,2}(?:otra cosa|mas que(?! \d)|nada (?:mas que|como|mejor|igual)|falt(?:ar|en?|a)|olvid(?:ar|e[ns]?|o)|cans(?:an?|en?|o)|import(?:an?|e)|(?:dej|par)(?:ar|e[ns]?|o) de|(?:evit|quit|descart|elimin|exclu)[a-z]+))\b)) )";
 
     private const string Grado = @"(?:(?:muy|tan|mas(?! que)|demasiad[oa]s?|much[oa]s?|tant[oa]s?) )";
+
+    private static string Alguna(params Regex[] reglas) => $"(?:{string.Join("|", reglas.Select(r => r.ToString()))})";
+    private static readonly string Idioma = Alguna(Idiomas.Select(i => i.Re).ToArray());
+    private static readonly string Cualidad = $"(?:{Idioma}|{Alguna(LetraLimpia, LetraExplicita, VozInstrumental, VozVocal, EnergiaBaja, EnergiaAlta)})";
+
+    /// <summary>
+    /// Lo que puede ir entre la negación y lo negado: «no quiero nada de…», «que no sea…», «sin temas en…».
+    /// Los de «pide» alcanzan a todo lo que se diga detrás («no quiero canciones tristes de los 90»); los de
+    /// «dice» hablan de la canción que se busca («que no lleve cortes, de los 90»).
+    /// </summary>
+    private static readonly string Enlace =
+        @"(?:(?:el|la|los|las|lo|tan [a-z]+ como|un[oa]?s?(?: sol[oa])?|ningun[oa]?|nada|algo|tod[oa]s?|que|de|del|a|al|para|por|entre|me|te|se|nos|le|les" +
+        @"|(?<pide>quiero|queremos|quier[ae]s?|quisiera|busc(?:o|amos)|necesit(?:o|amos)|pon(?:er|gas?|gan|gais|me)?|met(?:er|a[ns]?|ais)|pinch(?:ar|es|eis)|toqu?(?:ar|e[ns]?)|anad(?:ir|a[ns]?)|incluir|incluyas" +
+        @"|hay|haya|haber|musica|temas?|temazos|cancion(?:es)?|tracks?|artistas?|version(?:es)?|remix(?:es)?|remezclas?|mashups?|edits?|exitos|hits|clasicos|cosas|estilo|rollo)" +
+        @"|(?<dice>pinchen?|sean?|ser|es|son|est[ae]n?|suen[ae]n?|sonar|vay(?:a|an)|llev(?:ar|en?)|teng(?:a|an)|tener|contengan?|incluyan?|contar|gust(?:e|en|a|an)|interesan?|apetecen?|valen?|dig(?:a|an)" +
+        @"|deb(?:a|e|en|eria|erian)|pued(?:a|e|en|an)|lleg(?:ar|ue[ns]?)|sub(?:ir|a[ns]?)|baj(?:ar|e[ns]?)|pas(?:ar|arse|en?)|caer en|abusar|(?:relacionad[oa]s?|ver) con|momento|caso|tempo|velocidad|ritmo|lenguaje|contenido)" +
+        $"|letras?(?= (?:en|con|que|muy|tan|nada|{Cualidad}))) )*";
+    private static readonly string EnlaceYGrado = $"(?:{Enlace}{Grado})*{Enlace}";
 
     /// <summary>«Sin afro house» no puede acabar en House porque la biblioteca no tenga Afro House.</summary>
     private const string Estilo = @"(?:\b(?:afro|deep|hard|tech|latin|melodic|minimal|progressive|old school|acid|electro|euro|dark|funky|organic|tropical|future|tribal|jackin|bass|uk|g) )?";
 
-    private static string Alguna(params Regex[] reglas) => $"(?:{string.Join("|", reglas.Select(r => r.ToString()))})";
-    private static readonly string Idioma = Alguna(Idiomas.Select(i => i.Re).ToArray());
+    private const string Palabrotas = @"(?:con )?(?:explicit[ao]s?|dirty|palabrotas|groserias|tacos|insultos|palabras (?:feas|malsonantes))\b";
+    private static readonly Regex SinPalabrotas = new(Niega + Enlace + Palabrotas, IC);
 
-    private static readonly Regex SinPalabrotas = new(
-        Niega + Enlace + @"(?:con )?(?:explicit[ao]s?|dirty|palabrotas|groserias|tacos|insultos|palabras (?:feas|malsonantes))\b", IC);
+    // «Sin voz en inglés» o «sin voces femeninas» no es instrumental, ni «sin letra vulgar».
     private static readonly Regex SinVoz = new(
-        Niega + Enlace + @"(?:con )?(?:voz|voces|vocal(?:es)?|cantad[ao]s?|cantar|letra)\b" +
-        $"(?! (?:explicit|con |{Idioma}))", IC);   // «sin voz en inglés» no es instrumental
+        Niega + Enlace + $@"(?:con )?(?:(?:voz|vocal|cantad[ao]s?|cantar)\b(?! (?:{Idioma}|(?:en|de|con) (?![#~])|muy |tan |femenin|masculin|infantil|robotic|agud|grave|ronc|rasgad|human))" +
+        @"|(?:voces|vocales|letras?)(?=$| [,/]| (?:(?:de|con) )?[#~]| (?:y|e|o|u|ni|para|que|a)\b))", IC);
     private static readonly Regex NoInstrumental = new(Niega + Enlace + @"instrumental(?:es)?\b", IC);
 
     /// <summary>Uno o varios seguidos: «reggaeton, trap ni dembow». Una coma sola no basta: «sin reggaeton, house».</summary>
@@ -262,146 +370,144 @@ public static class BusquedaIa
     {
         const string articulo = "(?:(?:el|la|los|las|de|del|en|para|muy|tan) )*";
         // Atómico: sin esto, una lista larga de décadas prueba todas las formas de partirla y no acaba.
-        return $"(?>{termino}(?:(?: , {articulo}{termino})*(?: ,)? (?:y|e|o|u|ni) {articulo}{termino})*)";
+        return $"(?>{termino}(?:(?: , {articulo}{termino})*(?: ,)? (?:y|e|o|u|ni|/) {articulo}{termino})*)";
     }
 
-    private static readonly string Cualidad = $"(?:{Idioma}|{Alguna(LetraLimpia, LetraExplicita, VozInstrumental, VozVocal, EnergiaBaja, EnergiaAlta)})";
-
-    private static readonly string Negable = string.Join("|", new[]
+    private static readonly string Negable = "(?:" + string.Join("|", new[]
     {
-        Alguna(EnergiaBaja, EnergiaAlta), Alguna(Momentos.Select(m => m.Re).ToArray()), Idioma, Alguna(LetraLimpia, LetraExplicita),
-        $@"(?:{Alguna(VozInstrumental, VozVocal)}|vo(?:z|ces)\b)(?: {Idioma})?", Alguna(BpmRango, BpmSuelto), Alguna(AniosRango, Decada),
-    }.Select(Lista));
+        Alguna(EnergiaBaja, EnergiaAlta), Alguna(Momentos.Select(m => m.Re).ToArray()), Idioma, Alguna(LetraLimpia, LetraExplicita), Palabrotas,
+        $@"(?:{Alguna(VozInstrumental, VozVocal)}|vo(?:z|ces)\b)(?: {Idioma})?", Valor, @"(?:19|20)\d\d\b",
+    }.Select(Lista)) + ")";
+
+    /// <summary>La negación detrás: «reggaeton no, techno sí», «techno no quiero».</summary>
+    private const string NoDetras =
+        " (?:prohibid[oa]s?|fuera|ni (?:hablar|loc[oa]|[a-z]+rl[oa]s?|de (?:broma|cona|lejos))|(?:no|nunca|jamas|tampoco)(?: (?:(?:l[oa]s? )?(?:quiero|queremos)|pong(?:as?|an)|metas|gracias|por favor|hace falta|me (?:gust|interes|apetec)[ae]n?(?: nada)?))?)(?= ,|$| (?:y|pero) )";
 
     /// <summary>La frase con lo que niega tapado por «|», para que ninguna regla lo lea como pedido.</summary>
-    private static string SinLoNegado(string texto, VocabularioBiblioteca voc)
+    private static string SinLoNegado(string frase, VocabularioBiblioteca voc)
     {
         static string DeLaLista(IEnumerable<string> claves)
-            => claves.Any() ? $@"\b(?:{string.Join("|", claves)})\b" : "(?!)";
+            // «Drum & Bass», «Dr. Dre»: Normalizar deja una marca donde estaba el signo.
+            => claves.Any() ? $@"\b(?:{string.Join("|", claves).Replace(" ", "(?: [,/])? ")})\b" : "(?!)";
 
-        var claves = voc.ClavesEn(texto);
+        var claves = voc.ClavesEn(VocabularioBiblioteca.Clave(frase));
+        var conocido = DeLaLista(claves);
         var conNegacion = DeLaLista(claves.Where(k => Regex.IsMatch(k, Niega, IC)));   // «Sin Bandera» es un artista
-        var nombre = $"{Estilo}{DeLaLista(claves)}(?: {Grado}*{Cualidad})*";
-        return Regex.Replace(texto,
-            $@"(?<artista>{conNegacion})|(?:{Lista(nombre)}|{Negable}) no(?= ,|$)|(?:{Niega}|(?<!\bun )\bpoc[oa]s? (?!mas |menos ))(?:{Enlace}{Grado})*{Enlace}(?:{Lista(nombre)}|{Negable})",
-            m => m.Groups["artista"].Success ? m.Value : "|", IC);
+        const string suNumero = $"(?: (?:(?:de|del|a|con|en) )?(?:{Valor}|{Limite}))";   // «techno de más de 140 bpm»
+        var nombre = $"(?<nombre>{Lista($"{Estilo}{conocido}(?: {conocido})*(?: {Grado}*{Cualidad})*{suNumero}*")})";
+        // Con una palabra que no está en Enlace («no escuches techno»). Si la sigue una preposición, lo de detrás se
+        // pide: «sin cortes de los 90». Con «pide», hasta cinco: «no quiero canciones tristes de techno».
+        const string otra = @"(?!(?:para|al?|en|de|del|con|desde|hasta|que|y|e|o|u|ni|por|entre|como|sino|solo|si)\b)[a-z]+(?! (?:para|en|de|del|con|desde|hasta|que|y|e|o|u|ni|por|entre|como|sino|solo|si)\b) ";
+        var otras = $"(?:{otra}){{1,2}}(?:{EnlaceYGrado}(?:{nombre}|{Cualidad}|(?(pide){Valor}|(?!)))|(?<suelto>{Valor}))" +
+                    $@"|(?:{otra}{EnlaceYGrado})?(?:(?!(?:y|sino|solo|si|para|quiero|busco|pon|ponme|dame)\b)[a-z]+ ){{1,5}}" +
+                    $"(?(pide)(?:{nombre}|{Cualidad}|(?<suelto>{Valor}|{Idioma}))|(?(dice){nombre}|(?!)))";
+
+        return Regex.Replace(frase,
+            $@"(?<artista>{conNegacion})|(?:{nombre}|{Negable})(?:{NoDetras}| no(?= (?:(?:el|la|los|en|de|con|para) )*(?:{conocido}|{Negable}) si\b))" +
+            $@"|(?:{Niega}|(?<!\b(?:un|poco a) )\bpoc[oa]s? (?!mas |menos |a poco )){EnlaceYGrado}(?:(?:{nombre}|{Negable})(?<numero>{suNumero}*)|{otras})",
+            m =>
+            {
+                if (m.Groups["artista"].Success) return m.Value;
+                bool nombrado = m.Groups["nombre"].Success, pide = m.Groups["pide"].Success;
+                var numero = nombrado ? Regex.Match(m.Value, $"{suNumero}*$").Value : m.Groups["numero"].Value;
+                // «Latino sin reggaeton de los 90» pide los 90 de lo que va delante; «no quiero latino de los 90», no.
+                var antes = frase[..m.Index].Replace(" , pero ", " pero ");
+                var hayDelante = Regex.IsMatch(antes[(antes.LastIndexOf(',') + 1)..], conocido, IC);
+                var sin = hayDelante && Regex.IsMatch(m.Value, "^(?:sin|poc[oa]s?) ");
+                if (m.Groups["suelto"].Success) return sin ? m.Value : "|";
+                var deLoAnterior = sin || hayDelante && !pide && (numero.StartsWith(" a ", StringComparison.Ordinal) || Regex.IsMatch(m.Value, "^(?:no|ni|nada) "));
+                return deLoAnterior || !nombrado && !pide ? "|" + numero : "|";
+            }, IC);
     }
 
-    private static readonly Regex RangoNegado = new(
-        $@"{Niega}{Enlace}(?:desde )?(?:{BpmRango}|{AniosRango})", IC);
-
-    // --- Límites sueltos ---
-    //
-    // «Por encima de 130 bpm» daba 128-132, y «antes de los 90», 1990-1999. Una negación delante les da
-    // la vuelta: «no más de 120» es hasta 120.
-
-    private static readonly Regex LimiteBpm = new(
-        $@"(?<no>{Niega}{Enlace})?\b(?:" +
-        @"(?<desde>(?:por )?(?:encima|arriba) de|(?<!\bpoco )mas (?:rapid[oa]s? )?(?:de|que)|desde|al menos|por lo menos|como (?:minimo|poco)|min(?:imo)?(?: de)?|a partir de" +
-        @"|(?:superior|mayor)(?:es)? (?:a|de|que)|pas(?:ar|en?) de|sub(?:ir|an?) de|super(?:ar|en?))" +
-        @"|(?<hasta>(?:sin|no) lleg(?:ar|uen?) a|(?:por )?(?:de|a)bajo de|(?<!\b(?:mas o|poco) )menos de|mas lent[oa]s? (?:de|que)|hasta|como (?:maximo|mucho)|max(?:imo)?(?: de)?" +
-        @"|(?:inferior|menor)(?:es)? (?:a|de|que)|baj(?:ar|en?) de)" +
-        // En «de más de 120 y menos de 130 bpm», el primero no lleva la unidad.
-        @") (?:(?:los|unos|a) )*(?<n>\d{2,3})(?: bpm\b|(?=(?: ,)? (?:y|e|o|pero) \D{1,30}\d{2,3} bpm\b))" +
-        @"|\b(?<n>\d{2,3})(?<bpm> bpm)? (?:(?<desde>o (?:mas|superior)|en adelante|(?:para|hacia) arriba|(?:como )?min(?:imo)?)" +
-        @"|(?<hasta>o (?:menos|inferior)|(?:para|hacia) abajo|(?:como )?max(?:imo)?|como mucho))(?(bpm)| bpm)\b", IC);
-
-    private static readonly Regex LimiteAnio = new(
-        $@"(?<no>{Niega}{Enlace})?\b(?:(?<desde>a partir de|desde)|(?<despues>despues de|posterior(?:es)? a|mas (?:nuev[oa]s?|modern[oa]s?|recientes?) (?:de|que))" +
-        @"|(?<hasta>hasta)|(?<antes>antes de|anterior(?:es)? a|mas (?:antigu|viej)[oa]s? (?:de|que)))l? (?:el )?(?:ano )?(?:(?:(?:principios|mediados|finales)|la decada) de )*" +
-        Epoca + NoEsEpoca +
-        $@"|\b{Epoca} (?:(?<desde>en adelante|para aca|(?:para|hacia) arriba|hasta (?:hoy|ahora|la actualidad)|[oy] posterior(?:es)?)|(?<hasta>(?:para|hacia) atras|[oy] anterior(?:es)?))\b", IC);
+    private static readonly Regex LimiteNegado = new($@"{Niega}{EnlaceYGrado}(?:{Limite} o {EnlaceYGrado})*(?<!\bmucho de |\bse [a-z]+ mucho (?:a )?)$", IC);
 
     /// <summary>
-    /// El rango que dejan los límites, juntos; un cero es «sin límite». null si no forman uno: «menos de
-    /// 100 o más de 130» no es de 100 a 130.
+    /// Lo que piden juntos los BPM o los años de la frase; un cero es «sin límite». null si no dejan un
+    /// solo rango: «menos de 100 o más de 130» no es de 100 a 130.
     /// </summary>
-    /// <param name="paso">Lo que se aparta un límite que no se incluye: un año en «antes de 2010»; nada en los BPM.</param>
-    private static string? RangoAbierto(MatchCollection limites, int paso, Func<Match, (int Inicio, int Fin)?> leer)
+    private static (string Valor, string Cita)? RangoPedido(string campo, string pedido, List<Numero> numeros)
     {
-        int min = 0, max = int.MaxValue;
-        foreach (Match m in limites)
+        var marcas = Regex.Matches(pedido, @"[#~]n(\d+)").Select(m => (m, n: numeros[int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)]))
+                          .Where(x => x.n.Campo == campo).ToLookup(x => x.n.EsMinimo != null);
+        var (min, max) = (0, int.MaxValue);
+        var citas = new List<string>();
+
+        // Las décadas se suman («los 80, los 90 y los 2000»); de los BPM manda el primer rango o, si no hay, el primer valor.
+        var valores = marcas[false].Select(x => x.n).ToList();
+        if (campo == "bpm") valores = valores.OrderBy(v => v.Suelto).Take(1).ToList();
+        if (valores.Count > 0)
         {
-            if (leer(m) is not { } v) continue;
-            // «Desde» y «antes de» cortan donde empieza la década; «hasta» y «después de», donde acaba.
-            var alInicio = m.Groups["desde"].Success || m.Groups["antes"].Success;
-            var esMinimo = (m.Groups["desde"].Success || m.Groups["despues"].Success) != m.Groups["no"].Success;
-            if (esMinimo) min = Math.Max(min, alInicio ? v.Inicio : v.Fin + paso);
-            else max = Math.Min(max, alInicio ? v.Inicio - paso : v.Fin);
+            (min, max) = (valores.Min(v => v.Min), valores.Max(v => v.Max));
+            citas.AddRange(valores.Select(v => v.Texto.Trim()));
         }
-        if (min > max || (min == 0 && max == int.MaxValue)) return null;
-        return $"{min}-{(max == int.MaxValue ? 0 : max)}";
+
+        foreach (var (m, n) in marcas[true])
+        {
+            var esMinimo = n.EsMinimo == true;
+            var antes = pedido[..m.Index];
+            antes = antes[(antes.LastIndexOfAny([',', '|']) + 1)..];
+            var negado = LimiteNegado.Match(antes);
+            // «No más de 128» es hasta 128.
+            if (negado.Success || Regex.IsMatch(pedido[(m.Index + m.Length)..], "^" + NoDetras, IC)) esMinimo = !esMinimo;
+            else if (Regex.IsMatch(antes, Niega, IC) && !Regex.IsMatch(antes, @"\bsin [a-z]+(?<![aei]r) a $"))   // «house sin cortes a más de 120 bpm»
+            {
+                // Una negación que no se sabe a qué va: no se pone, para no poner lo contrario.
+                var otro = antes.LastIndexOf('~') + 1;
+                if (otro == 0 || Regex.IsMatch(antes[otro..], Niega, IC)) continue;
+                // Tras otro límite no se sabe si sigue («no baje de 120 y hasta 128», «no más de 128 y menos de 120»): pone el extremo que falta.
+                if (min > 0 != max < int.MaxValue) esMinimo = min == 0;
+            }
+            if (esMinimo) min = Math.Max(min, n.Min); else max = Math.Min(max, n.Max);
+            citas.Add((Restaurar(negado.Value, numeros) + n.Texto).Trim());
+        }
+        return citas.Count == 0 || min > max ? null : ($"{min}-{(max == int.MaxValue ? 0 : max)}", string.Join(", ", citas));
     }
 
     /// <summary>
-    /// La frase como la leen las reglas: sin acentos ni signos, salvo las comas (« , ») y el guion entre
-    /// números, que Clave() quita: «120-124 bpm» se leía como «124 bpm» suelto. Los rangos cerrados que
-    /// niega se tapan aquí, para que «que no sea de 2010 hasta 2015» no se lea «hasta 2015».
+    /// La frase como la leen las reglas: sin acentos ni signos, salvo el guion entre números («120-124 bpm»
+    /// se leía como «124 bpm» suelto), las comas (« , »), que también valen por el punto y los demás signos
+    /// que separan partes, y la barra (« / »), que une: «sin house/techno».
     /// </summary>
     private static string Normalizar(string peticion)
     {
         var t = TextUtils.RemoveDiacritics(peticion).ToLowerInvariant();
         t = Regex.Replace(t, @"(?<=\d)\s*[-–—/]\s*(?=\d)", "-");
-        t = Regex.Replace(t, @"(?<=\d)\s*bpms?\b", " bpm");
-        t = t.Replace(">", " mas de ").Replace("<", " menos de ");
+        t = Regex.Replace(t, @"(?<=\d)\s*(?:de\s+)?bpms?\b", " bpm");
+        t = Regex.Replace(t, @"(?<!\d\s?)\bbpm:?\s+(?:(?:de|a|entre)\s+)?(\d{2,3}(?:(?:-|\s+[ay]\s+)\d{2,3})?)\b(?! bpm)", "$1 bpm");
+        t = Regex.Replace(Regex.Replace(t, "[>≥]", " mas de "), "[<≤]", " menos de ");
         t = Regex.Replace(t, @"(?<=\d|bpm)\s*\+(?!\s*\d)", " o mas ");
         t = Regex.Replace(t, @"\+\s*(?:de\s+)?(?=\d)", " mas de ");
-        t = Regex.Replace(t, @"[,;]", " , ");
-        t = Regex.Replace(t, @"[^a-z0-9,-]|(?<!\d)-|-(?!\d)", " ");
-        return RangoNegado.Replace(Regex.Replace(t, @"\s+", " ").Trim(), "|");
+        t = Regex.Replace(t, @"\s[-–—/]\s|[,;?!()\[\]\r\n]|:(?!\d)|(?<!\b(?:max|min|aprox))\.(?=\s|$)|\b(?=(?:pero|sino|aunque)\b)", " , ");
+        t = Regex.Replace(t, "[/&+]", " / ");
+        t = Regex.Replace(t, @"[^a-z0-9,/-]|(?<!\d)-|-(?!\d)", " ");
+        return Regex.Replace(Regex.Replace(t, @"(?:\s*,)+", " ,"), @"\s+", " ").Trim();
+    }
+
+    /// <summary>La frase con los números apartados, y la misma con lo que niega tapado.</summary>
+    private static (string Frase, string Pedido, List<Numero> Numeros) Leer(string peticion, VocabularioBiblioteca voc)
+    {
+        var numeros = new List<Numero>();
+        var frase = ApartarNumeros(Normalizar(peticion), numeros);
+        return (frase, SinLoNegado(frase, voc), numeros);
     }
 
     /// <summary>Lo que se puede leer en la frase sin interpretar nada.</summary>
     public static List<FiltroPropuesto> DesdeFrase(string peticion, VocabularioBiblioteca voc)
     {
         var res = new List<FiltroPropuesto>();
-        var completo = Normalizar(peticion);
-        if (completo.Length == 0) return res;
-        var texto = SinLoNegado(completo, voc);
+        var (frase, pedido, numeros) = Leer(peticion, voc);
+        var texto = Restaurar(pedido, numeros);
 
         void Anadir(string campo, string valor, string cita) => res.Add(new FiltroPropuesto(campo, valor, cita.Trim(), OrigenFiltro.Frase));
-        static string Citas(MatchCollection ms) => string.Join(", ", ms.Select(m => m.Value.Trim()));
 
         var generos = voc.GenerosEn(texto);
         if (generos.Count > 0) Anadir("genero", string.Join(", ", generos), string.Join(", ", generos).ToLowerInvariant());
 
         foreach (var a in voc.ArtistasEn(texto).Take(1)) Anadir("artista", a, a);
 
-        if (BpmRango.Match(texto) is { Success: true } br)
-        {
-            var a = int.Parse(br.Groups[1].Success ? br.Groups[1].Value : br.Groups[3].Value, CultureInfo.InvariantCulture);
-            var b = int.Parse(br.Groups[2].Success ? br.Groups[2].Value : br.Groups[4].Value, CultureInfo.InvariantCulture);
-            if (BpmValido(a) && BpmValido(b)) Anadir("bpm", $"{Math.Min(a, b)}-{Math.Max(a, b)}", br.Value);
-        }
-        else if (LimiteBpm.Matches(completo) is { Count: > 0 } lb)
-        {
-            if (RangoAbierto(lb, 0, m => int.Parse(m.Groups["n"].Value, CultureInfo.InvariantCulture) is var n && BpmValido(n) ? (n, n) : null) is { } rango)
-                Anadir("bpm", rango, Citas(lb));
-        }
-        else if (BpmSuelto.Match(texto) is { Success: true } bs && int.TryParse(bs.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var bpm) && BpmValido(bpm))
-            Anadir("bpm", $"{bpm - 2}-{bpm + 2}", bs.Value);   // «a 128 bpm» admite el margen de un pitch pequeño
-
-        if (AniosRango.Match(texto) is { Success: true } ar)
-        {
-            var epocas = ar.Groups["epoca"].Captures.Select(c => LeerEpoca(c.Value)).OfType<(int Inicio, int Fin)>().ToList();
-            if (epocas.Count == 2) Anadir("anio", $"{epocas.Min(e => e.Inicio)}-{epocas.Max(e => e.Fin)}", ar.Value);
-        }
-        else if (LimiteAnio.Matches(completo) is { Count: > 0 } la)
-        {
-            if (RangoAbierto(la, 1, m => LeerEpoca(m.Groups["epoca"].Value)) is { } rango) Anadir("anio", rango, Citas(la));
-        }
-        else
-            foreach (Match d in Decada.Matches(texto))
-            {
-                // Solo cuenta como década si la frase lo dice como década: «de los 80», «años 90», «1980s».
-                if (!Regex.IsMatch(d.Value, @"\blos\b|\banos\b|\ds\b", IC)) continue;
-                // «Los 50 más pinchados» son cincuenta; «temas de los 90 más conocidos», la década.
-                if (!d.Value.StartsWith("de ", StringComparison.Ordinal) && texto[(d.Index + d.Length)..].StartsWith(" mas ", StringComparison.Ordinal)) continue;
-                var decadas = d.Groups["d"].Captures.Select(c => RangoDecada(c.Value)).OfType<string>().Select(Rango).ToList();
-                if (decadas.Count == 0) continue;
-                Anadir("anio", $"{decadas.Min(r => r.Item1)}-{decadas.Max(r => r.Item2)}", d.Value);
-                break;
-            }
+        foreach (var campo in new[] { "bpm", "anio" })
+            if (RangoPedido(campo, pedido, numeros) is { } r) Anadir(campo, r.Valor, r.Cita);
 
         foreach (var (re, valor) in Momentos)
             if (re.Match(texto) is { Success: true } m) Anadir("momento", valor, m.Value);
@@ -415,8 +521,8 @@ public static class BusquedaIa
             foreach (var (re, donde, valor) in reglas)
                 if (re.Match(donde) is { Success: true } m) { Anadir(campo, valor, m.Value); return; }
         }
-        Par("letra", (SinPalabrotas, completo, "limpia"), (LetraLimpia, texto, "limpia"), (LetraExplicita, texto, "explicita"));
-        Par("voz", (SinVoz, completo, "instrumental"), (VozInstrumental, texto, "instrumental"), (NoInstrumental, completo, "vocal"), (VozVocal, texto, "vocal"));
+        Par("letra", (SinPalabrotas, frase, "limpia"), (LetraLimpia, texto, "limpia"), (LetraExplicita, texto, "explicita"));
+        Par("voz", (SinVoz, frase, "instrumental"), (VozInstrumental, texto, "instrumental"), (NoInstrumental, frase, "vocal"), (VozVocal, texto, "vocal"));
         Par("energia", (EnergiaBaja, texto, "baja"), (EnergiaAlta, texto, "alta"));
 
         return res;
@@ -473,7 +579,8 @@ public static class BusquedaIa
         var res = new List<FiltroPropuesto>();
         if (J.A(J.P(json, "filtros")) is not { } lista) return res;
         var textoFrase = VocabularioBiblioteca.Clave(peticion);
-        var loQuePide = VocabularioBiblioteca.Clave(SinLoNegado(Normalizar(peticion), voc));
+        var (_, pedido, numeros) = Leer(peticion, voc);
+        var loQuePide = VocabularioBiblioteca.Clave(Restaurar(pedido, numeros));
         int? bpmMin = null, bpmMax = null, anioMin = null, anioMax = null;
         string citaBpm = "", citaAnio = "";
 
