@@ -110,15 +110,15 @@
 
                 <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" >
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="Spotify Client ID" VerticalAlignment="Center" Margin="0,2" />
-                    <TextBox   Grid.Row="0" Grid.Column="1" Text="{Binding SpotifyId}" Margin="0,2" />
+                    <TextBox   Grid.Row="0" Grid.Column="1" Text="{Binding SpotifyId}" AutomationProperties.Name="Spotify Client ID" Margin="0,2" />
                     <TextBlock Grid.Row="1" Grid.Column="0" Text="Spotify Client Secret" VerticalAlignment="Center" Margin="0,2" />
-                    <TextBox   Grid.Row="1" Grid.Column="1" Text="{Binding SpotifySecret}" PasswordChar="•" Margin="0,2" />
+                    <TextBox   Grid.Row="1" Grid.Column="1" Text="{Binding SpotifySecret}" AutomationProperties.Name="Spotify Client Secret" PasswordChar="•" Margin="0,2" />
                     <TextBlock Grid.Row="2" Grid.Column="0" Text="Token de Discogs" VerticalAlignment="Center" Margin="0,2" />
-                    <TextBox   Grid.Row="2" Grid.Column="1" Text="{Binding DiscogsToken}" PasswordChar="•" Margin="0,2" />
+                    <TextBox   Grid.Row="2" Grid.Column="1" Text="{Binding DiscogsToken}" AutomationProperties.Name="Token de Discogs" PasswordChar="•" Margin="0,2" />
                     <TextBlock Grid.Row="3" Grid.Column="0" Text="Clave de AcoustID" VerticalAlignment="Center" Margin="0,2" />
-                    <TextBox   Grid.Row="3" Grid.Column="1" Text="{Binding AcoustIdKey}" PasswordChar="•" Margin="0,2" />
+                    <TextBox   Grid.Row="3" Grid.Column="1" Text="{Binding AcoustIdKey}" AutomationProperties.Name="Clave de AcoustID" PasswordChar="•" Margin="0,2" />
                     <TextBlock Grid.Row="4" Grid.Column="0" Text="Clave de AudD" VerticalAlignment="Center" Margin="0,2" />
-                    <TextBox   Grid.Row="4" Grid.Column="1" Text="{Binding AuddToken}" PasswordChar="•" Margin="0,2"
+                    <TextBox   Grid.Row="4" Grid.Column="1" Text="{Binding AuddToken}" AutomationProperties.Name="Clave de AudD" PasswordChar="•" Margin="0,2"
                                ToolTip.Tip="Para la pestaña Comprobar audio. Se obtiene en dashboard.audd.io; las primeras 300 consultas son gratuitas." />
                 </Grid>
 
