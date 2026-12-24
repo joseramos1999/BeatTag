@@ -237,6 +237,7 @@ public sealed class FileProcessor
         string variant = "", secSrc = "";
         // Propuesta de la IA local que ningun catalogo confirmo: no se escribe, se sugiere.
         string sugA = "", sugT = "", sugV = "";
+        var sinIa = false;
 
         // Los descriptores también se leen de lo tecleado: buscar "Tema (Live)" pide la versión en directo.
         var descSrc = manual ? $"{rawForOtros} {o.SearchTitle}" : rawForOtros;
@@ -347,6 +348,7 @@ public sealed class FileProcessor
             {
                 Step("IA local", 0.7);
                 var ai = await _ai.ParseAsync(@base, tagArtist, tagTitle, o.AiModel, ct).ConfigureAwait(false);
+                sinIa = _ai.SinRespuesta;
                 if (ai != null && ai.Title.Length > 0 && ai.Confidence >= 0.5 && !ai.IsMashup)
                 {
                     var aiA = ai.Artist; var aiT = ai.Title;
@@ -744,6 +746,7 @@ public sealed class FileProcessor
             AiArtist = sugA,
             AiTitle = sugT,
             AiVersion = sugV,
+            SinIa = sinIa,
             DurLocal = localDur,
             DurMatch = winner != null ? winner.Dur.ToString() : "",
             Isrc = isrc,

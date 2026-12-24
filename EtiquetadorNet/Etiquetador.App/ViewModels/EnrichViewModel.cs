@@ -506,7 +506,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
 
                 StepProgress = 0; StepInfo = "";   // la barra secundaria arranca de cero en cada canción
 
-                var cached = force ? null : _engine.Analysis.Get(t.FilePath, sig);
+                var cached = force ? null : _engine.DeLaCache(t.FilePath, opts, sig);
                 ProcessResult r;
                 if (cached != null) { r = cached; fromCache++; StepProgress = 100; StepInfo = "de caché"; }
                 else

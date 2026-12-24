@@ -1272,12 +1272,22 @@ public sealed class AppEngine
     /// <summary>Guardado best-effort para auto-guardados (opciones, carpetas): registra el fallo pero no lanza.</summary>
     public void SaveConfig() => SaveConfig(out _);
 
+    /// <summary>
+    /// El resultado guardado de un archivo, o null si hay que analizarlo. Un «no encontrada» que la IA
+    /// local no llegó a mirar deja de valer en cuanto la IA vuelve a estar disponible.
+    /// </summary>
+    public ProcessResult? DeLaCache(string filePath, ProcessOptions opts, string sig)
+    {
+        var r = Analysis.Get(filePath, sig);
+        return r is { Found: false, SinIa: true } && opts.Ai && !Ai.AiBlocked ? null : r;
+    }
+
     /// <summary>Procesa un archivo usando la caché de análisis (si <paramref name="force"/>, la ignora y recalcula).</summary>
     public async Task<ProcessResult> AnalyzeCachedAsync(string filePath, ProcessOptions opts, string sig, bool force, CancellationToken ct = default)
     {
         if (!force)
         {
-            var cached = Analysis.Get(filePath, sig);
+            var cached = DeLaCache(filePath, opts, sig);
             if (cached != null) return cached;
         }
         // Se cuentan los fallos de red de ESTA canción (va por flujo asíncrono, así que vale también

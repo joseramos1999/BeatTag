@@ -49,6 +49,12 @@ public sealed class OllamaClient
     /// </summary>
     public string MotivoBloqueo { get; private set; } = "";
 
+    /// <summary>
+    /// A la última llamada a <see cref="ParseAsync"/> no contestó nadie (desactivada, tiempo agotado o
+    /// error de Ollama): su null no significa que la IA no sepa qué canción es.
+    /// </summary>
+    public bool SinRespuesta { get; private set; }
+
     public int AiCalls { get; private set; }
     private string? _autoModel;
     private bool _probed;
@@ -208,6 +214,7 @@ public sealed class OllamaClient
 
     public async Task<AiParse?> ParseAsync(string name, string tagA, string tagT, string model, CancellationToken ct = default)
     {
+        SinRespuesta = true;
         if (string.IsNullOrEmpty(name) || AiBlocked) return null;
 
         // Antes de la primera petición se confirma que Ollama está ahí, con un sondeo de 3 s. Sin esto, un
@@ -241,8 +248,9 @@ public sealed class OllamaClient
         var cached = _api.ReadCache(cacheKey);
         if (cached != null)
         {
+            SinRespuesta = false;
             if (cached.Length == 0) return null;
-            try { return FromNode(JsonNode.Parse(cached)); } catch { /* sigue a la IA */ }
+            try { return FromNode(JsonNode.Parse(cached)); } catch { SinRespuesta = true; /* sigue a la IA */ }
         }
 
         var body = JsonSerializer.Serialize(new
@@ -271,6 +279,7 @@ public sealed class OllamaClient
             }
             raw = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             _tiemposAgotadosSeguidos = 0;
+            SinRespuesta = false;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (OperationCanceledException)
