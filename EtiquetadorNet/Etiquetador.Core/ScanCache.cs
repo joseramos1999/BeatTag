@@ -116,7 +116,7 @@ public sealed class ScanCache
     /// </summary>
     public Track Read(string path)
     {
-        var (m, s) = Sello(path);
+        var (m, s) = EnDisco(path);
 
         // Un AIFF guardado sin frecuencia y sin la marca del lector de cabecera es uno que TagLib no pudo
         // abrir (un AIFF-C de macOS) antes de que el escáner supiera leer su cabecera: se vuelve a leer
@@ -150,18 +150,24 @@ public sealed class ScanCache
     }
 
     /// <summary>La fecha y el tamaño con que se valida una entrada; (0, 0) si no se pueden saber.</summary>
-    private static (long M, long S) Sello(string path)
+    private static (long M, long S) EnDisco(string path)
     {
         try { var fi = new FileInfo(path); return (fi.LastWriteTimeUtc.Ticks, fi.Length); }
         catch { return (0, 0); }
     }
 
     /// <summary>
+    /// Lo que puede cambiar la fecha de un archivo al moverlo a otro disco: FAT32 la guarda de dos en dos
+    /// segundos y exFAT en centésimas, y son los formatos habituales de un USB para pinchar.
+    /// </summary>
+    private const long RedondeoDeFecha = 2 * TimeSpan.TicksPerSecond;
+
+    /// <summary>
     /// Las canciones que alguien ha movido por fuera de la aplicación (con el Explorador o Finder): han
     /// desaparecido de las carpetas recorridas y han aparecido en otro sitio de ellas con el mismo nombre, el
-    /// mismo tamaño y la misma fecha, que mover un archivo no cambia. Su entrada pasa a la ruta nueva, y se
-    /// devuelven para que las siga todo lo demás. Hay que llamarlo con el recorrido hecho, ANTES de leer (así
-    /// no se releen) y de podar.
+    /// mismo tamaño y la misma fecha (ver <see cref="RedondeoDeFecha"/>). Su entrada pasa a la ruta nueva, y se
+    /// devuelven para que las siga todo lo demás, con la fecha y el tamaño que tenían si la fecha ha cambiado.
+    /// Hay que llamarlo con el recorrido hecho, ANTES de leer (así no se releen) y de podar.
     ///
     /// Solo las inequívocas: una sola desaparecida y una sola aparecida iguales. Una copia no cuenta, porque el
     /// original sigue ahí; tampoco una que quizá siga en un disco desconectado (ver <see cref="Rutas.YaNoExisten"/>).
@@ -173,30 +179,50 @@ public sealed class ScanCache
     /// </summary>
     /// <param name="vistas">Los archivos que hay ahora en las carpetas recorridas.</param>
     /// <param name="raices">Las carpetas recorridas de verdad.</param>
-    public List<(string Origen, string Destino)> SeguirMovidas(ISet<string> vistas, IReadOnlyCollection<string> raices)
+    public List<(string Origen, string Destino, (long M, long S)? Antes)> SeguirMovidas(ISet<string> vistas, IReadOnlyCollection<string> raices)
     {
-        var parejas = new List<(string Origen, string Destino)>();
-        List<KeyValuePair<string, Entry>> perdidas;
-        List<string> nuevas;
+        var parejas = new List<(string Origen, string Destino, (long M, long S)? Antes)>();
+        var perdidas = new List<(string Ruta, long M, long S)>();
+        var conEseNombre = new List<(string Ruta, (long M, long S)? Guardado)>();
         lock (_cerrojo)
         {
-            perdidas = _map.Where(x => !vistas.Contains(x.Key)).ToList();
+            foreach (var ruta in NoVistas(vistas, raices)) perdidas.Add((ruta, _map[ruta].M, _map[ruta].S));
             if (perdidas.Count == 0) return parejas;
-            nuevas = vistas.Where(v => !_map.ContainsKey(v)).ToList();
+            // El nombre, primero: solo se mira el disco de las que pueden casar.
+            var nombres = perdidas.Select(p => Path.GetFileName(p.Ruta)).ToHashSet();
+            foreach (var v in vistas.Where(v => nombres.Contains(Path.GetFileName(v))))
+                conEseNombre.Add((v, _map.TryGetValue(v, out var e) ? (e.M, e.S) : null));
         }
 
-        // El nombre, primero: solo se mira el disco de las que pueden casar.
-        var nombres = perdidas.Select(p => Path.GetFileName(p.Key)).ToHashSet();
-        var aparecidas = nuevas.Where(n => nombres.Contains(Path.GetFileName(n)))
-                               .ToLookup(n => (Path.GetFileName(n), Sello(n)));
-        var candidatas = perdidas.Select(p => (Ruta: p.Key, Clave: (Path.GetFileName(p.Key), (p.Value.M, p.Value.S))))
-                                 .Where(p => aparecidas.Contains(p.Clave)).ToDictionary(p => p.Ruta, p => p.Clave);
-        foreach (var origenes in Rutas.YaNoExisten(candidatas.Keys, raices).GroupBy(r => candidatas[r]))
-            if (origenes.Count() == 1 && aparecidas[origenes.Key].Count() == 1)
-                parejas.Add((origenes.First(), aparecidas[origenes.Key].First()));
+        // Ha aparecido la que no estaba guardada, y también la que ha ocupado el sitio de otra con su mismo
+        // nombre («Mover y reemplazar» la versión buena sobre la antigua): en el disco ya no es la guardada.
+        var aparecidas = conEseNombre.Select(v => (v.Ruta, v.Guardado, Sello: EnDisco(v.Ruta)))
+                                     .Where(v => v.Guardado != v.Sello)
+                                     .ToLookup(v => (Path.GetFileName(v.Ruta), v.Sello.S), v => (v.Ruta, v.Sello.M));
+        var candidatas = perdidas.Select(p => (Perdida: p, Destinos: aparecidas[(Path.GetFileName(p.Ruta), p.S)]
+                                                                     .Where(a => Math.Abs(a.M - p.M) <= RedondeoDeFecha).ToList()))
+                                 .Where(c => c.Destinos.Count > 0).ToDictionary(c => c.Perdida.Ruta);
+        var idas = Rutas.YaNoExisten(candidatas.Keys, raices).Select(r => candidatas[r]).ToList();
+        var pretendidas = idas.SelectMany(c => c.Destinos).ToLookup(d => d.Ruta);
+        foreach (var (p, destinos) in idas)
+            if (destinos.Count == 1 && pretendidas[destinos[0].Ruta].Count() == 1)
+                parejas.Add((p.Ruta, destinos[0].Ruta, destinos[0].M == p.M ? null : (p.M, p.S)));
 
-        foreach (var (origen, destino) in parejas) Mover(origen, destino);
+        foreach (var (origen, destino, antes) in parejas)
+        {
+            Mover(origen, destino);
+            if (antes is { } a) Retocar(destino, a.M, a.S);
+        }
         return parejas;
+    }
+
+    /// <summary>
+    /// Las guardadas dentro de esas carpetas que no están entre las <paramref name="vistas"/>: borradas, movidas,
+    /// o de un enlace que ya no se recorre.
+    /// </summary>
+    public List<string> NoVistas(ISet<string> vistas, IReadOnlyCollection<string> raices)
+    {
+        lock (_cerrojo) return _map.Keys.Where(k => !vistas.Contains(k) && raices.Any(r => Rutas.EstaDentroDe(k, r))).ToList();
     }
 
     /// <summary>
@@ -220,13 +246,13 @@ public sealed class ScanCache
     }
 
     /// <summary>
-    /// La aplicación acaba de escribir en el archivo algo que esta caché no guarda (el volumen). Si la entrada
-    /// valía justo antes (fecha y tamaño <paramref name="mAntes"/> y <paramref name="sAntes"/>), se le ponen
+    /// La aplicación acaba de escribir en el archivo algo que esta caché no guarda (el volumen, el comentario).
+    /// Si la entrada valía justo antes (fecha y tamaño <paramref name="mAntes"/> y <paramref name="sAntes"/>), se le ponen
     /// los de ahora. Devuelve si la puso al día.
     /// </summary>
     public bool Retocar(string ruta, long mAntes, long sAntes)
     {
-        var (m, s) = Sello(ruta);
+        var (m, s) = EnDisco(ruta);
         lock (_cerrojo)
         {
             if (m == 0 || !_map.TryGetValue(ruta, out var e) || e.M != mAntes || e.S != sAntes) return false;
@@ -279,8 +305,7 @@ public sealed class ScanCache
     {
         lock (_cerrojo)
         {
-            var stale = _map.Keys.Where(k => !livePaths.Contains(k) && raices.Any(r => Rutas.EstaDentroDe(k, r))).ToList();
-            foreach (var k in stale) { _map.Remove(k); _dirty = true; }
+            foreach (var k in NoVistas(livePaths, raices)) { _map.Remove(k); _dirty = true; }
         }
     }
 

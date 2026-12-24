@@ -159,6 +159,31 @@ public class LibraryScannerTests
         Assert.True(Directory.Exists(enlace), "no se pudo crear la unión de prueba");
     }
 
+    /// <summary>Quita a esta cuenta el permiso sobre una carpeta y lo que tiene dentro, hasta que se suelte lo que devuelve.</summary>
+    internal static IDisposable SinPermiso(string carpeta)
+    {
+#pragma warning disable CA1416   // lo que se suelta es siempre lo del sistema en que se ha quitado
+        if (!OperatingSystem.IsWindows())
+        {
+            var antes = File.GetUnixFileMode(carpeta);
+            File.SetUnixFileMode(carpeta, UnixFileMode.None);
+            return new AlSoltar(() => File.SetUnixFileMode(carpeta, antes));
+        }
+        var info = new DirectoryInfo(carpeta);
+        var regla = new System.Security.AccessControl.FileSystemAccessRule(
+            System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+            System.Security.AccessControl.FileSystemRights.Read,
+            System.Security.AccessControl.InheritanceFlags.ObjectInherit, System.Security.AccessControl.PropagationFlags.None,
+            System.Security.AccessControl.AccessControlType.Deny);
+        var acl = info.GetAccessControl();
+        acl.AddAccessRule(regla);
+        info.SetAccessControl(acl);
+        return new AlSoltar(() => { acl.RemoveAccessRule(regla); info.SetAccessControl(acl); });
+#pragma warning restore CA1416
+    }
+
+    private sealed class AlSoltar(Action accion) : IDisposable { public void Dispose() => accion(); }
+
     private static string[] Encontrados(string raiz, CarpetaRecorrida r)
         => r.Archivos.Select(f => Path.GetRelativePath(raiz, f).Replace('\\', '/')).OrderBy(f => f, StringComparer.Ordinal).ToArray();
 

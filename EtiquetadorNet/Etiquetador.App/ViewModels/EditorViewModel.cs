@@ -158,8 +158,12 @@ public partial class EditorViewModel : ViewModelBase, IEstadoPagina
             EdicionManual.Reflejar(t, cargado, form, res, anio, bpm);
             if (res.Renombrado) t.FilePath = res.RutaFinal;   // FileName se deriva de la ruta
             if (ReferenceEquals(SelectedTrack, t)) LoadFrom(t);   // el formulario enseña lo que quedó escrito
-            _engine.SeguirArchivo(origPath, t.FilePath, sello);
-            await Task.Run(() => _engine.Library.EtiquetasCambiadas(t.FilePath));   // aquí no se vuelve a escanear
+            _engine.SeguirTraslado(origPath, t.FilePath, sello);
+            await Task.Run(() =>
+            {
+                _engine.Library.EtiquetasCambiadas(t.FilePath);   // aquí no se vuelve a escanear
+                if (res.Renombrado) _engine.GuardarLoQueSigueAlArchivo();
+            });
 
             TracksView.Refresh();
             Status = EdicionManual.MensajeGuardado(t.FileName, res, avisoBpm);

@@ -145,38 +145,181 @@ public class CancionesMovidasTests : IDisposable
         Assert.All(antes, r => Comprobar(motor, r, false));
     }
 
-    // Ajustar el volumen o guardar en el Editor cambia la fecha del archivo sin que se vuelva a escanear.
-    // Repartir después las canciones con el Explorador es justo lo que se hace a continuación.
+    // Ajustar el volumen, guardar en el Editor o llevar la ficha al comentario cambia la fecha del archivo sin
+    // que se vuelva a escanear. Repartir después las canciones con el Explorador es justo lo que se hace a
+    // continuación.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Tambien_si_BeatTag_ha_escrito_en_ella_despues_del_ultimo_escaneo(bool etiquetas)
+    [InlineData("volumen", "Tema.mp3")]
+    [InlineData("comentario", "Tema.mp3")]
+    [InlineData("Editor", "Tema.mp3")]
+    [InlineData("Editor", "Tema nuevo.mp3")]
+    public async Task Tambien_si_BeatTag_ha_escrito_en_ella_despues_del_ultimo_escaneo(string con, string nombre)
     {
         var a = Cancion("Descargas", "Tema.mp3");
         var biblioteca = Biblioteca();
         await biblioteca.ScanAsync();
         var motor = Motor(biblioteca, a);
-        if (etiquetas)
+        if (con == "Editor")
         {
             var editor = new Etiquetador.App.ViewModels.EditorViewModel(motor) { SelectedTrack = biblioteca.Tracks.Single() };
             editor.Artist = "Artista nuevo";
+            editor.FileName = nombre;
             await editor.SaveCommand.ExecuteAsync(null);
         }
+        else if (con == "comentario")
+            Assert.Equal(1, motor.VolcarFichasAlComentario(new[] { a }).Escritas);
         else
         {
             var antes = SelloArchivo.De(a);
             File.SetLastWriteTimeUtc(a, new DateTime(2026, 6, 6, 0, 0, 0, DateTimeKind.Utc));   // como Mp3Gain
             motor.VolumenAjustado(a, antes);
         }
-        var b = Destino("Pop", "Tema.mp3");
-        File.Move(a, b);
+        var b = Destino("Pop", nombre);
+        File.Move(Path.Combine(Path.GetDirectoryName(a)!, nombre), b);
 
         await biblioteca.ScanAsync();
         await motor.GuardadoDeMovidas;
 
         Assert.True(motor.Applied.Contains(b));
         Assert.Equal(7, motor.Fichas.Obtener(b)?.Energia);
-        if (etiquetas) Assert.Equal("Artista nuevo", Assert.Single(biblioteca.Tracks).Artist);
+        if (con == "Editor") Assert.Equal("Artista nuevo", Assert.Single(biblioteca.Tracks).Artist);
+    }
+
+    // Al cerrar se guarda la caché de escaneo. Con la ruta de antes dentro, la biblioteca se abría con la
+    // canción repetida y Duplicados la daba por copia hasta que terminaba la comprobación.
+    [Fact]
+    public async Task Al_abrir_despues_de_renombrarla_no_reaparece_la_de_antes()
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, a);
+        var editor = new Etiquetador.App.ViewModels.EditorViewModel(motor) { SelectedTrack = biblioteca.Tracks.Single() };
+        editor.FileName = "Tema nuevo.mp3";
+        await editor.SaveCommand.ExecuteAsync(null);
+        Cerrar(motor);
+
+        var otra = Biblioteca();
+
+        Assert.True(await otra.CargarDesdeCacheAsync());
+        Assert.Equal("Tema nuevo.mp3", Assert.Single(otra.Tracks).FileName);
+        Assert.Equal(7, new AlmacenFichas(_paths.FichasDjPath).Obtener(otra.Tracks[0].FilePath)?.Energia);
+    }
+
+    private static IReadOnlyList<string> Cerrar(AppEngine motor)
+    {
+        typeof(AppEngine).GetField("<Listo>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(motor, true);
+        return motor.GuardarTodo("al cerrar");
+    }
+
+    // La fecha cambia al moverla a un USB en FAT32 (de dos en dos segundos) o exFAT (centésimas), que es donde
+    // la llevan muchos DJs: sus medidas también tienen que valer con la fecha nueva.
+    [Theory]
+    [InlineData(6, 0)]
+    [InlineData(5, 120)]
+    public async Task Al_moverla_a_un_disco_que_redondea_la_fecha_conserva_todo(int segundo, int milesima)
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        File.SetLastWriteTimeUtc(a, new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc).AddTicks(1234567));
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, a);
+        var b = Destino("USB", "Tema.mp3");
+        File.Move(a, b);
+        File.SetLastWriteTimeUtc(b, new DateTime(2026, 1, 2, 3, 4, segundo, milesima, DateTimeKind.Utc));
+
+        await biblioteca.ScanAsync();
+        await motor.GuardadoDeMovidas;
+
+        Comprobar(motor, b, true);
+        Comprobar(motor, a, false);
+    }
+
+    // «Mover y reemplazar»: la versión buena de Descargas, sobre la antigua. En esa ruta ya había una canción
+    // conocida, y se quedaba con la ficha de la reemplazada.
+    [Fact]
+    public async Task La_que_reemplaza_a_otra_llega_con_lo_suyo()
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        var b = Cancion("Pop", "Tema.mp3", marcos: 40);
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, a);
+        motor.Fichas.Poner(b, new FichaDj { Energia = 2 });
+        File.Move(a, b, overwrite: true);
+
+        await biblioteca.ScanAsync();
+        await motor.GuardadoDeMovidas;
+
+        Comprobar(motor, b, true);
+        Comprobar(motor, a, false);
+    }
+
+    // OneDrive o un antivirus tienen cogido fichas-dj.json justo cuando se detecta la movida. Si se guardase la
+    // caché de escaneo, no se volvería a emparejar, y la ficha se quedaría en la ruta de antes para siempre.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Si_la_ficha_no_se_puede_guardar_no_se_pierde(bool libreAlCerrar)
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, a);
+        Assert.Equal("", motor.Fichas.Guardar());
+        var b = Destino("Pop", "Tema.mp3");
+        File.Move(a, b);
+        // Con una carpeta en su sitio no se puede escribir en ningún sistema.
+        File.Move(_paths.FichasDjPath, _paths.FichasDjPath + ".aparte");
+        Directory.CreateDirectory(_paths.FichasDjPath);
+        void Liberar()
+        {
+            Directory.Delete(_paths.FichasDjPath);
+            File.Move(_paths.FichasDjPath + ".aparte", _paths.FichasDjPath);
+        }
+
+        await biblioteca.ScanAsync();
+        await motor.GuardadoDeMovidas;
+        await biblioteca.RefrescarAsync(new[] { b });   // otro guardado de la caché de escaneo en la misma sesión
+        await motor.GuardadoDeMovidas;
+        if (libreAlCerrar) Liberar();
+        Assert.Equal(libreAlCerrar, Cerrar(motor).Count == 0);
+        if (!libreAlCerrar) Liberar();
+
+        var otra = Biblioteca();
+        var siguiente = Motor(otra);
+        await otra.ScanAsync();
+        Assert.Equal(7, siguiente.Fichas.Obtener(b)?.Energia);
+        Assert.True(siguiente.Applied.Contains(b));
+    }
+
+    // Lo mismo si lo que estaba bloqueado al abrir la aplicación era el archivo que hay que leer.
+    [Fact]
+    public async Task Si_al_abrir_no_se_pudieron_leer_se_emparejan_la_proxima_vez()
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var primera = Motor(biblioteca, a);
+        Assert.Equal("", primera.Fichas.Guardar());
+        Cerrar(primera);
+        var b = Destino("Pop", "Tema.mp3");
+        File.Move(a, b);
+
+        AppEngine bloqueada;
+        biblioteca = Biblioteca();
+        using (new FileStream(_paths.FichasDjPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        using (new FileStream(_paths.AppliedPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            bloqueada = Motor(biblioteca);
+        await biblioteca.ScanAsync();
+        await bloqueada.GuardadoDeMovidas;
+        Cerrar(bloqueada);
+
+        var otra = Biblioteca();
+        var siguiente = Motor(otra);
+        await otra.ScanAsync();
+        Assert.Equal(7, siguiente.Fichas.Obtener(b)?.Energia);
+        Assert.True(siguiente.Applied.Contains(b));
     }
 
     // Y si BeatTag se cierra entre medias, que es cuando se suele ordenar la música por fuera.
@@ -187,17 +330,16 @@ public class CancionesMovidasTests : IDisposable
         var biblioteca = Biblioteca();
         await biblioteca.ScanAsync();
         var motor = Motor(biblioteca, a);
-        typeof(AppEngine).GetField("<Listo>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(motor, true);
         var antes = SelloArchivo.De(a);
         File.SetLastWriteTimeUtc(a, new DateTime(2026, 6, 6, 0, 0, 0, DateTimeKind.Utc));
         motor.VolumenAjustado(a, antes);
-        Assert.Empty(motor.GuardarTodo("al cerrar"));
+        Assert.Empty(Cerrar(motor));
         var b = Destino("Pop", "Tema.mp3");
         File.Move(a, b);
 
         var movidas = new ScanCache(_paths.ScanCachePath).SeguirMovidas(new HashSet<string> { b }, new[] { _musica });
 
-        Assert.Equal((a, b), Assert.Single(movidas));
+        Assert.Equal((a, b, null), Assert.Single(movidas));
     }
 
     [Fact]
@@ -238,10 +380,10 @@ public class CancionesMovidasTests : IDisposable
         Assert.All(destinos, d => Assert.False(motor.Applied.Contains(d)));
     }
 
-    // Mismo nombre, pero otro archivo: otra versión (tamaño) u otra fecha.
+    // Mismo nombre, pero otro archivo: otra versión (tamaño) u otra fecha, más allá de lo que redondea un disco.
     [Theory]
     [InlineData(26, 0)]
-    [InlineData(25, 1)]
+    [InlineData(25, 3)]
     public async Task Otro_archivo_con_el_mismo_nombre_no_es_la_movida(int marcos, int segundosDespues)
     {
         var a = Cancion("Descargas", "Tema.mp3");
@@ -286,6 +428,34 @@ public class CancionesMovidasTests : IDisposable
         Directory.Move(usb + "_desenchufado", usb);
         await biblioteca.ScanAsync();
         Comprobar(motor, a, true);
+    }
+
+    // El disco se desconecta mientras se está mirando qué falta: lo que no se encontró no se puede dar por borrado.
+    [Fact]
+    public void Lo_de_un_disco_que_se_desconecta_al_mirarlo_no_se_da_por_borrado()
+    {
+        var a = Path.Combine(Path.GetDirectoryName(Cancion("Pop", "Otra.mp3"))!, "Tema.mp3");
+        IEnumerable<string> Buscadas(bool desconectar)
+        {
+            yield return a;
+            if (desconectar) Directory.Move(_musica, _musica + "_desenchufado");   // con «a» ya mirada
+        }
+
+        Assert.Equal(a, Assert.Single(Etiquetador.Core.Rutas.YaNoExisten(Buscadas(false), new[] { _musica })));
+        Assert.Empty(Etiquetador.Core.Rutas.YaNoExisten(Buscadas(true), new[] { _musica }));
+    }
+
+    // Una carpeta a la que se le quita el permiso: sus canciones no se ven, pero siguen ahí.
+    [Fact]
+    public void Lo_de_una_carpeta_sin_permiso_no_se_da_por_borrado()
+    {
+        var a = Cancion("Privada", "Tema.mp3");
+        using var _ = LibraryScannerTests.SinPermiso(Path.GetDirectoryName(a)!);
+        // Con una cuenta de administrador (los equipos de integración continua) la denegación puede no surtir
+        // efecto; ahí no se puede reproducir el caso y la prueba no tiene nada que comprobar.
+        if (File.Exists(a)) return;
+
+        Assert.Empty(Etiquetador.Core.Rutas.YaNoExisten(new[] { a }, new[] { _musica }));
     }
 
     // Las huellas de lo que ya no existe se quitan tras escanear, pero no las de un disco sin conectar ni la de

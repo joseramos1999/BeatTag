@@ -17,11 +17,14 @@ namespace Etiquetador.App.Services;
 public sealed record CarpetaNoDisponible(string Raiz, string Motivo, int Conservadas);
 
 /// <summary>Lo que un escaneo sabe de los archivos, para lo que se guarda por ruta fuera de la biblioteca.</summary>
-/// <param name="Movidas">Canciones movidas por fuera de la aplicación (ver <see cref="ScanCache.SeguirMovidas"/>).</param>
+/// <param name="Movidas">
+/// Canciones movidas por fuera de la aplicación (ver <see cref="ScanCache.SeguirMovidas"/>). Con sello, las que
+/// han cambiado de fecha al moverse: es el que tenían.
+/// </param>
 /// <param name="Vistas">Los archivos que hay.</param>
 /// <param name="Recorridas">Las carpetas recorridas de verdad: de las demás no se sabe nada. Vacía si solo se han releído unos archivos.</param>
-public sealed record ArchivosEscaneados(IReadOnlyList<(string Origen, string Destino)> Movidas, IReadOnlySet<string> Vistas,
-                                        IReadOnlyList<string> Recorridas);
+public sealed record ArchivosEscaneados(IReadOnlyList<(string Origen, string Destino, SelloArchivo Antes)> Movidas,
+                                        IReadOnlySet<string> Vistas, IReadOnlyList<string> Recorridas);
 
 /// <summary>
 /// Biblioteca compartida por toda la app: una única lista de carpetas y un único conjunto de
@@ -63,14 +66,17 @@ public sealed class LibraryStore
     /// <summary>
     /// Un escaneo se va a publicar. Se llama en el hilo de la interfaz y ANTES de <see cref="Changed"/>: las
     /// páginas recalculan con ese aviso, y para entonces la ficha y lo decidido sobre una canción movida
-    /// tienen que estar ya en su ruta nueva. Con canciones movidas, quien lo atiende guarda la caché de
-    /// escaneo (<see cref="GuardarCache"/>) después de todo lo que la sigue.
+    /// tienen que estar ya en su ruta nueva. Con canciones movidas, quien lo atiende avisa cuando está guardado
+    /// todo lo que las sigue (<see cref="MovidasGuardadas"/>).
     /// </summary>
     public Action<ArchivosEscaneados>? AlEscanear { get; set; }
 
-    // Movidas que aún no se han publicado, con su origen: un escaneo se puede descartar o fallar con las
-    // parejas ya hechas, y la caché ya las tiene en la ruta nueva.
-    private readonly Dictionary<string, string> _movidas = new(StringComparer.OrdinalIgnoreCase);
+    // Movidas que aún no se han publicado, por su ruta nueva: un escaneo se puede descartar o fallar con las
+    // parejas ya hechas, y la caché ya no las tiene en la de antes.
+    private readonly Dictionary<string, (string Origen, SelloArchivo Antes)> _movidas = new(StringComparer.OrdinalIgnoreCase);
+
+    // Ya se han publicado, pero lo que las sigue aún no está en el disco.
+    private volatile bool _seguidasSinGuardar;
 
     /// <summary>Empieza o termina un escaneo. Sirve para enseñarlo sin bloquear la aplicación.</summary>
     public event Action? EscaneoCambiado;
@@ -167,29 +173,38 @@ public sealed class LibraryStore
     public void ClearScanCache() => _cache.Clear();
 
     /// <summary>
-    /// La aplicación acaba de mover un archivo a otra carpeta (Organizar por género, o deshacerlo): lo
-    /// leído de él sigue valiendo en su ruta nueva y el siguiente escaneo no lo vuelve a leer. Se puede
+    /// La aplicación acaba de mover o renombrar un archivo: lo leído de él sigue valiendo en su ruta nueva y
+    /// el siguiente escaneo no lo vuelve a leer, y la de antes no reaparece al abrir. Se puede
     /// llamar desde cualquier hilo; se guarda con el escaneo.
     /// </summary>
     public bool SeguirArchivo(string origen, string destino) => _cache.Mover(origen, destino);
 
     /// <summary>
-    /// La aplicación ha cambiado el volumen de un archivo y la biblioteca no se va a volver a escanear: lo
-    /// leído de él sigue valiendo. Con la fecha de antes no se reconocería si después lo mueven por fuera
-    /// (ver <see cref="ScanCache.SeguirMovidas"/>).
+    /// La aplicación ha cambiado el volumen o el comentario de un archivo, que aquí no se guardan, y la
+    /// biblioteca no se va a volver a escanear: lo leído de él sigue valiendo. Con la fecha de antes no se
+    /// reconocería si después lo mueven por fuera (ver <see cref="ScanCache.SeguirMovidas"/>).
     /// </summary>
-    public bool VolumenAjustado(string ruta, SelloArchivo antes) => _cache.Retocar(ruta, antes.M, antes.S);
+    public bool Retocar(string ruta, SelloArchivo antes) => _cache.Retocar(ruta, antes.M, antes.S);
 
     /// <summary>Lo mismo cuando lo que ha cambiado son sus etiquetas: se vuelve a leer. Fuera del hilo de la interfaz.</summary>
     public void EtiquetasCambiadas(string ruta) => _cache.Read(ruta);
 
+    /// <summary>Hay canciones movidas por fuera cuya ficha, o lo decidido sobre ellas, aún no está en el disco en su ruta nueva.</summary>
+    public bool MovidasSinGuardar => AlEscanear != null && (_seguidasSinGuardar || _movidas.Count > 0);
+
     /// <summary>
-    /// Guarda la caché de escaneo si ha cambiado. "" o el motivo del fallo. Con canciones movidas sin publicar
-    /// no guarda: la guarda quien las sigue y al final (<see cref="AlEscanear"/>), porque si la aplicación se
-    /// cerrase antes de guardar su ficha o su huella en la ruta nueva, el siguiente escaneo no las volvería a
-    /// emparejar.
+    /// Guarda la caché de escaneo si ha cambiado. "" o el motivo del fallo. Con <see cref="MovidasSinGuardar"/> no
+    /// guarda: es lo que permite volver a emparejarlas en el siguiente escaneo si la aplicación se cierra antes, o
+    /// si otro programa tiene bloqueado el archivo de las fichas.
     /// </summary>
-    public string GuardarCache() => _movidas.Count > 0 && AlEscanear != null ? "" : _cache.Save();
+    public string GuardarCache() => MovidasSinGuardar ? "" : _cache.Save();
+
+    /// <summary>Lo que sigue a las canciones movidas ya está en el disco: la caché de escaneo se puede guardar.</summary>
+    public string MovidasGuardadas()
+    {
+        _seguidasSinGuardar = false;
+        return GuardarCache();
+    }
 
     /// <summary>
     /// Cómo ha ido un intento de añadir carpeta. El <see cref="Aviso"/> interesa incluso cuando sí
@@ -575,8 +590,13 @@ public sealed class LibraryStore
         }
 
         // Con todas recorridas, que es cuando se sabe qué ha desaparecido y qué ha aparecido.
-        foreach (var (origen, destino) in _cache.SeguirMovidas(seen, porLeer.Select(p => p.Raiz).ToList()))
-            _movidas[destino] = _movidas.Remove(origen, out var primero) ? primero : origen;   // movida otra vez antes de publicar
+        foreach (var (origen, destino, antes) in _cache.SeguirMovidas(seen, porLeer.Select(p => p.Raiz).ToList()))
+        {
+            var sello = antes is { } a ? new SelloArchivo(a.M, a.S, true) : default;
+            // Movida otra vez antes de publicar: lo que se sabe de ella sigue en el primer sitio y con su primera fecha.
+            _movidas[destino] = !_movidas.Remove(origen, out var primera) ? (origen, sello)
+                              : primera.Antes.Existe ? primera : (primera.Origen, sello);
+        }
 
         foreach (var (root, rutas) in porLeer)
         {
@@ -613,9 +633,11 @@ public sealed class LibraryStore
     /// <summary>Deja en la lista lo leído y decide si la biblioteca queda lista. En el hilo de la interfaz.</summary>
     private void Publicar(IReadOnlyList<string> roots, Lectura leido, long ms)
     {
-        var movidas = _movidas.Select(m => (Origen: m.Value, Destino: m.Key)).ToList();
+        var escaneado = new ArchivosEscaneados(_movidas.Select(m => (m.Value.Origen, m.Key, m.Value.Antes)).ToList(),
+                                               leido.Vistas, leido.Recorridas);
+        if (escaneado.Movidas.Count > 0) _seguidasSinGuardar = true;
         _movidas.Clear();
-        AlEscanear?.Invoke(new ArchivosEscaneados(movidas, leido.Vistas, leido.Recorridas));
+        AlEscanear?.Invoke(escaneado);
 
         // Las canciones de una carpeta que no se pudo leer se quedan como estaban: si el disco se
         // desconectó a media sesión, desaparecer de todas las pestañas sería tratarlas como
