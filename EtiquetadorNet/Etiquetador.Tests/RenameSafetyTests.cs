@@ -72,6 +72,20 @@ public class RenameSafetyTests
         Assert.Equal("Nuevo nombre.mp3", target);   // se conserva la extensión original
     }
 
+    // «Se conserva la extensión original»: quien la borra del cuadro no pierde lo que va tras un punto.
+    [Theory]
+    [InlineData("The Killers - Mr. Brightside", "The Killers - Mr. Brightside.mp3")]
+    [InlineData("Artist - Song feat. Bob", "Artist - Song feat. Bob.mp3")]
+    [InlineData("Artist - Song (Vol. 2)", "Artist - Song (Vol. 2).mp3")]
+    [InlineData("J. Balvin", "J. Balvin.mp3")]
+    [InlineData("J. Balvin.MP3 ", "J. Balvin.mp3")]
+    [InlineData("J. Balvin.flac", "J. Balvin.mp3")]
+    public void Un_punto_en_el_nombre_no_lo_corta(string proposed, string expected)
+    {
+        Assert.True(RenameSafety.TryResolveTarget(proposed, "cancion.mp3", Dir, out var target, out var err), err);
+        Assert.Equal(expected, target);
+    }
+
     [Fact]
     public void Editor_no_deja_escapar_de_la_carpeta()
         => Assert.False(RenameSafety.TryResolveTarget(@"..\fuera.mp3", "cancion.mp3", Dir, out _, out _));
