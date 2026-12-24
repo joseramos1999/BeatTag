@@ -46,6 +46,8 @@ public class OtrosAlfabetosTests
     [InlineData("아이유", "좋은 날", "좋은 날")]
     [InlineData("米津玄師", "Lemon", "ＬＥＭＯＮ")]   // letras latinas de ancho completo, habituales en japonés
     [InlineData("MØ", "La 5ª Estación", "La 5 Estacion")]   // lo latino, como siempre
+    [InlineData("MØ", "Donʼt Stop", "Don't Stop")]
+    [InlineData("Πυξ Λαξ", "Ο Χρόνος", "Ο ΧΡΟΝΟΣ")]   // la sigma final solo existe en minúscula
     public void Dos_copias_de_la_misma_cancion_se_reconocen(string artista, string una, string otra)
     {
         var enBiblioteca = Tema("Musica", artista, una);
@@ -56,13 +58,26 @@ public class OtrosAlfabetosTests
         Assert.All(PorNombre, m => Assert.Single(DuplicateFinder.Find(new[] { enBiblioteca, descarga }, m)));
     }
 
+    // Como lo escriben las tiendas coreanas y japonesas.
+    [Theory]
+    [InlineData("BTS (방탄소년단)", "BTS")]
+    [InlineData("YOASOBI（ヨアソビ）", "YOASOBI")]
+    [InlineData("Кино (Виктор Цой)", "Кино")]
+    public void El_artista_en_dos_alfabetos_es_el_mismo(string uno, string otro)
+    {
+        var (enBiblioteca, descarga) = (Tema("Musica", uno, "Dynamite"), Tema("Bandeja", otro, "Dynamite"));
+        var aviso = Assert.Single(RevisionBandeja.Revisar(descarga, new IndiceCanciones(new[] { enBiblioteca }), IndiceCanciones.Vacio, "", _ => false));
+        Assert.Equal(TipoAviso.YaEnBiblioteca, aviso.Tipo);
+        Assert.All(PorNombre, m => Assert.Single(DuplicateFinder.Find(new[] { enBiblioteca, descarga }, m)));
+    }
+
     // «Otra versión» y «Ver sus versiones» parten del mismo título.
     [Fact]
     public void Otra_version_en_otro_alfabeto_se_reconoce_y_otra_cancion_no()
     {
-        var original = Tema("Musica", "Miyagi", "Капитан 2 часть");
-        var otra = Tema("Musica2", "Miyagi", "Минор 2 часть");
-        var remix = Tema("Bandeja", "Miyagi", "Капитан 2 часть (Remix)");
+        var original = Tema("Musica", "Мияги", "Капитан 2 часть");
+        var otra = Tema("Musica2", "Мияги", "Минор 2 часть");
+        var remix = Tema("Bandeja", "Мияги", "Капитан 2 часть (Remix)");
 
         var aviso = Assert.Single(RevisionBandeja.Revisar(remix, new IndiceCanciones(new[] { original, otra }), IndiceCanciones.Vacio, "", _ => false));
         Assert.Equal(TipoAviso.OtraVersion, aviso.Tipo);

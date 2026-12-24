@@ -88,7 +88,7 @@ public static class RevisionBandeja
     /// </summary>
     public static string ClaveExacta(Track t)
     {
-        var a = TextUtils.NkSinPerderLetras(t.Artist);
+        var a = TextUtils.NkArtista(t.Artist);
         var ti = TextUtils.NkSinPerderLetras(t.Title);
         return a.Length == 0 || ti.Length == 0 ? "" : a + "|" + ti;
     }

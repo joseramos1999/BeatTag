@@ -83,7 +83,7 @@ public sealed class IndiceVersiones
     private static readonly HashSet<string> ArtistasVacios = new(StringComparer.Ordinal)
     {
         "unknown", "unknownartist", "desconocido", "artistadesconocido", "variousartists", "various",
-        "varios", "variosartistas", "va", "dj", "djs",
+        "varios", "variosartistas", "va", "dj", "djs", "mc",
     };
 
     private sealed record Entrada(Track Track, TipoPieza Tipo, IReadOnlySet<string> Artistas, bool EsMezcla);
@@ -405,7 +405,10 @@ public sealed class IndiceVersiones
         {
             var parte = bruto.Trim();
             if (parte.Length == 0 || parte.StartsWith('@') || Pool.IsMatch(parte)) continue;
-            var nk = TextUtils.NkClave(Descriptors.CleanKeywords(parte));
+            var limpio = Descriptors.CleanKeywords(parte);
+            var nk = TextUtils.NkClave(limpio);
+            // De «MC Хованский» o «DJ Грув» las letras latinas no dicen quién es: se compara el nombre entero.
+            if (nk.Length < 2 || ArtistasVacios.Contains(nk)) nk = TextUtils.NkSinPerderLetras(limpio);
             if (nk.Length < 2 || ArtistasVacios.Contains(nk)) continue;
             salida.Add(ArtistAliases.Current.Canonical(nk) ?? nk);
         }

@@ -25,7 +25,7 @@ public static class DuplicateFinder
     public static string KeyOf(Track t, DuplicateMode mode = DuplicateMode.ArtistTitle)
         => mode == DuplicateMode.TitleOnly
             ? TextUtils.NkSinPerderLetras(t.Title)
-            : TextUtils.NkSinPerderLetras(t.Artist) + "|" + TextUtils.NkSinPerderLetras(t.Title);
+            : TextUtils.NkArtista(t.Artist) + "|" + TextUtils.NkSinPerderLetras(t.Title);
 
     /// <summary>Agrupa los tracks con la misma clave (2+ copias) según <paramref name="mode"/>.</summary>
     public static IReadOnlyList<DuplicateGroup> Find(IEnumerable<Track> tracks, DuplicateMode mode = DuplicateMode.ArtistTitle)

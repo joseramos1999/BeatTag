@@ -95,6 +95,13 @@ public class VersionesCancionTests
     }
 
     [Fact]
+    public void Dos_artistas_en_otro_alfabeto_con_las_mismas_letras_latinas_son_distintos()
+    {
+        var bib = new List<Track> { T("a.mp3", "MC Хованский", "Батя в здании"), T("b.mp3", "MC Сенечка", "Батя в здании"), T("c.mp3", "Хованский, MC Хованский", "Батя в здании (Remix)") };
+        Assert.Equal(new[] { "a.mp3", "c.mp3" }, Nombres(new IndiceVersiones(bib).De(bib[0])));
+    }
+
+    [Fact]
     public void Un_titulo_corto_solo_agrupa_si_coincide_algun_artista()
     {
         // «Tusa» tiene cuatro letras: hay demasiadas canciones que se llaman así. Sin artista en
