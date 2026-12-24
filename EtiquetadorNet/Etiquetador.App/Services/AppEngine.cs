@@ -630,8 +630,14 @@ public sealed class AppEngine
     /// </summary>
     internal void TrasEscanear(ArchivosEscaneados e)
     {
+        if (e.Movidas.Count > 0) SeguirTraslados(e.Movidas, default);
+        // Detrás en la cola: la huella de una canción movida ya la ha seguido y no se pierde.
+        EnColaDeHuellas(() =>
+        {
+            var quitadas = Fingerprints.Podar(e.Vistas, e.Recorridas);
+            if (quitadas > 0) Logger.Detail($"Huellas de audio: se quitan {quitadas} de canciones que ya no existen.");
+        });
         if (e.Movidas.Count == 0) return;
-        SeguirTraslados(e.Movidas, default);
         Logger.Detail($"Biblioteca: {e.Movidas.Count} canción(es) movida(s) fuera de BeatTag conservan su ficha, sus medidas y lo decidido sobre ellas.");
 
         // Lo pequeño, que se toca desde este hilo, se guarda aquí; lo que pesa, fuera. La caché de escaneo va

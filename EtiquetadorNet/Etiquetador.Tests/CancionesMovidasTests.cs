@@ -288,6 +288,53 @@ public class CancionesMovidasTests : IDisposable
         Comprobar(motor, a, true);
     }
 
+    // Las huellas de lo que ya no existe se quitan tras escanear, pero no las de un disco sin conectar ni la de
+    // una canción movida, que primero la sigue.
+    [Fact]
+    public async Task Las_huellas_de_canciones_borradas_se_quitan_y_las_demas_se_quedan()
+    {
+        var usb = Directory.CreateDirectory(Path.Combine(_dir, "USB")).FullName;
+        var enUsb = Path.Combine(usb, "En el USB.mp3");
+        Mp3Fixture.WriteMinMp3(enUsb);
+        var fuera = Path.Combine(_dir, "De una carpeta ya quitada.mp3");
+        Mp3Fixture.WriteMinMp3(fuera);
+        var (borrada, movida, sigue) = (Cancion("Pop", "Borrada.mp3"), Cancion("Pop", "Movida.mp3"), Cancion("Pop", "Sigue.mp3"));
+        var biblioteca = Biblioteca(null, _musica, usb);
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, borrada, movida, sigue, enUsb, fuera);
+        await motor.Fingerprints.CargarAsync();
+        File.Delete(borrada);
+        File.Delete(fuera);
+        var destino = Destino("House", "Movida.mp3");
+        File.Move(movida, destino);
+        Directory.Move(usb, usb + "_desenchufado");
+
+        await biblioteca.ScanAsync();
+        await motor.GuardadoDeMovidas;
+
+        var guardadas = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(File.ReadAllText(_paths.FingerprintCachePath))!;
+        Assert.Equal(new[] { destino, sigue, enUsb, fuera }.Order(), guardadas.Keys.Order());
+    }
+
+    // Leerlas solo para podar serían más de cien megas en cada escaneo.
+    [Fact]
+    public async Task Quitar_huellas_no_obliga_a_leerlas()
+    {
+        var a = Cancion("Pop", "Borrada.mp3");
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, a);
+        File.Delete(a);
+
+        await biblioteca.ScanAsync();
+        Privado(motor, "EsperarColaDeHuellas");
+
+        Assert.False(motor.Fingerprints.EstaCargada);
+    }
+
+    private static void Privado(AppEngine motor, string metodo)
+        => typeof(AppEngine).GetMethod(metodo, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(motor, null);
+
     // Las carpetas cambian a mitad de un escaneo y lo leído se descarta: la segunda vuelta ya encuentra la
     // caché al día, así que las parejas de la primera no se pueden perder con ella.
     [Fact]

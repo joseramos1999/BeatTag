@@ -413,6 +413,21 @@ public sealed class FingerprintScanner
     }
 
     /// <summary>
+    /// Quita las huellas de los archivos que un escaneo no ha encontrado y ya no existen, solo dentro de las
+    /// carpetas que se han podido recorrer (ver <see cref="Rutas.YaNoExisten"/>). Antes se quedaban para
+    /// siempre: MEDIDO, 17.385 guardadas con unas 10.300 canciones. Si la caché no se ha leído en esta
+    /// sesión no se lee para esto. Devuelve cuántas ha quitado.
+    /// </summary>
+    public int Podar(IReadOnlySet<string> vistas, IReadOnlyCollection<string> recorridas)
+    {
+        if (!EstaCargada) return 0;
+        var sobran = Rutas.YaNoExisten(_cache.Keys.Where(k => !vistas.Contains(k)), recorridas);
+        foreach (var ruta in sobran) _cache.TryRemove(ruta, out _);
+        if (sobran.Count > 0) Interlocked.Exchange(ref _sucio, 1);
+        return sobran.Count;
+    }
+
+    /// <summary>
     /// La aplicación acaba de escribir en el archivo algo que no cambia la huella (etiquetas, o el
     /// volumen: Chromaprint trabaja con el croma, no con el nivel). Si la entrada valía JUSTO antes
     /// de escribir (fecha y tamaño <paramref name="mAntes"/> y <paramref name="sAntes"/>), se le
