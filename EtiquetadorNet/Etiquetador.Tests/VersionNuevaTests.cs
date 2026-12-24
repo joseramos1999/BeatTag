@@ -96,6 +96,24 @@ public class VersionNuevaTests : IDisposable
         Assert.Single(_m.Red.Pedidas);
     }
 
+    // El botón «Ir a la descarga» de la banda sale con este aviso, no con los demás.
+    [Fact]
+    public void El_boton_de_la_descarga_sale_solo_con_el_aviso_de_version()
+    {
+        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+        typeof(MainViewModel).GetField("<Engine>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(vm, MotorDePrueba.Crear(_m.Dir, new Logger()));
+        var refrescar = typeof(MainViewModel).GetMethod("RefrescarAvisos", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        bool ConElBoton() { refrescar.Invoke(vm, null); return vm.HayVersionNueva; }
+
+        vm.Engine.Avisos.Poner("otro", "Una carpeta no está disponible.");
+        Assert.False(ConElBoton());
+        vm.Engine.Avisos.Poner(AppEngine.AvisoVersion, "Hay una versión nueva.");
+        Assert.True(ConElBoton());
+        vm.Engine.Avisos.Quitar(AppEngine.AvisoVersion);
+        Assert.False(ConElBoton());
+    }
+
     private void CaducarLaDeHoy()
     {
         foreach (var f in Directory.EnumerateFiles(_m.Paths.CacheDir, "*.json", SearchOption.AllDirectories))
