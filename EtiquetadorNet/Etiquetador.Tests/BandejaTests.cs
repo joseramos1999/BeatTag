@@ -56,6 +56,27 @@ public class BandejaTests : IDisposable
         Assert.Contains("Extended", aviso.Texto);
     }
 
+    // Spotify y Deezer escriben la versión tras un guion, y quedaba el nombre del remezclador o el año.
+    [Theory]
+    [InlineData("Cold Heart - PNAU Remix", true)]
+    [InlineData("Cold Heart - 2021 Remaster", true)]
+    [InlineData("Cold Heart (PNAU Remix)", true)]
+    [InlineData("Cold Heart - From The Lockdown Sessions", false)]
+    public void Otra_version_tras_un_guion_tambien_avisa(string titulo, bool avisa)
+    {
+        var biblioteca = new[] { Tema("Elton John, Dua Lipa", "Cold Heart", Path.Combine(_dir, "Musica", "Cold Heart.mp3")) };
+        var avisos = Revisar(Tema("Elton John, Dua Lipa", titulo, Path.Combine(_dir, "Bandeja", "a.mp3")), biblioteca);
+        Assert.Equal(avisa, avisos.Any(a => a.Tipo == TipoAviso.OtraVersion));
+    }
+
+    // Con «Artista - Título Remix» en la etiqueta, lo de delante del guion es el artista, no la canción.
+    [Fact]
+    public void El_artista_dentro_del_titulo_no_junta_todas_sus_canciones()
+    {
+        var biblioteca = new[] { Tema("Anuel AA, Ozuna", "Anuel AA - La Jeepeta Remix", Path.Combine(_dir, "Musica", "b.mp3")) };
+        Assert.Empty(Revisar(Tema("Anuel AA, Ozuna", "Anuel AA - China Remix", Path.Combine(_dir, "Bandeja", "a.mp3")), biblioteca));
+    }
+
     // Si es exacta, no se avisa además de «otra versión»: sería decir lo mismo dos veces.
     [Fact]
     public void Una_exacta_no_se_avisa_tambien_como_otra_version()

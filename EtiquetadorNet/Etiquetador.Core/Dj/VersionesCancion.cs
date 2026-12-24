@@ -38,7 +38,7 @@ public sealed record PiezaVersion(Track Track, TipoPieza Tipo, bool EsLaConsulta
 /// justamente estas piezas. Aquí lo que se quiere es tenerlas juntas al preparar un tema.
 ///
 /// La canción se reconoce por su TÍTULO sin adornos, con el mismo criterio que
-/// <see cref="RevisionBandeja.ClaveCancion"/> (<see cref="Descriptors.CleanTitle"/> normalizado), y el
+/// <see cref="RevisionBandeja.ClaveCancion"/> (<see cref="SinVersion"/> normalizado), y el
 /// artista sirve para separar canciones distintas que se llaman igual. Pero el artista se compara
 /// uno a uno, no el crédito entero: «Karol G» y «Karol G, Nicki Minaj» comparten artista, y con la
 /// clave de la bandeja (artista|título con el crédito completo) serían canciones distintas.
@@ -265,8 +265,8 @@ public sealed class IndiceVersiones
         var titulos = new List<(string, string)>();
         void Anadir(string? texto)
         {
-            var k = ClaveTitulo(texto);
-            if (k.Length > 0 && !titulos.Exists(x => x.Item1 == k)) titulos.Add((k, Limpio(texto)));
+            var k = ClaveTitulo(texto, artistas);
+            if (k.Length > 0 && !titulos.Exists(x => x.Item1 == k)) titulos.Add((k, Limpio(texto, artistas)));
         }
 
         if (esMezcla)
@@ -340,21 +340,36 @@ public sealed class IndiceVersiones
     private static readonly Regex Pool = new(Descriptors.PoolRe);
 
     /// <summary>
-    /// El título sin versión, invitados, BPM ni marcas de pool, normalizado. Parte de
-    /// <see cref="Descriptors.CleanTitle"/>, que es lo que usa la bandeja para «otra versión».
+    /// El título sin su versión, vaya entre paréntesis o tras un guion, como la escriben Spotify y Deezer:
+    /// «Cold Heart - PNAU Remix». Si lo que hay delante del guion es uno de los <paramref name="artistas"/>
+    /// («Anuel AA - China Remix»), el guion no separa una versión: quitarla dejaría el nombre del artista
+    /// como título de todas sus canciones.
     /// </summary>
-    internal static string ClaveTitulo(string? titulo)
+    internal static string SinVersion(string? titulo, IEnumerable<string> artistas)
+    {
+        var directo = Descriptors.CleanTitle(titulo);
+        if (titulo == null || !TextUtils.Rx(@"\s[-–—]\s").IsMatch(titulo)) return directo;
+        var sinColetilla = Descriptors.CleanTitle(Descriptors.CleanDbTitle(titulo, titulo));
+        return ClavesArtista(sinColetilla).Overlaps(artistas) ? directo : sinColetilla;
+    }
+
+    /// <summary>
+    /// El título sin versión, invitados, BPM ni marcas de pool, normalizado. Parte de
+    /// <see cref="SinVersion"/>, que es lo que usa la bandeja para «otra versión».
+    /// </summary>
+    /// <param name="artistas">Las claves de los artistas de la canción (ver <see cref="ClavesArtista"/>).</param>
+    internal static string ClaveTitulo(string? titulo, IEnumerable<string> artistas)
     {
         if (string.IsNullOrWhiteSpace(titulo)) return "";
-        var s = Descriptors.CleanTitle(Pool.Replace(titulo, " "));
+        var s = SinVersion(Pool.Replace(titulo, " "), artistas);
         s = Feat.Replace(s, "");
         return TextUtils.NkSinPerderLetras(s);
     }
 
     /// <summary>El título como se enseña: sin versión, paréntesis ni espacios de más («De Lejitos», no «De Lejitos Remix»).</summary>
-    private static string Limpio(string? texto)
+    private static string Limpio(string? texto, IEnumerable<string> artistas)
     {
-        var limpio = Descriptors.CleanTitle(texto);
+        var limpio = SinVersion(texto, artistas);
         return limpio.Length > 0
             ? limpio
             : TextUtils.Rx(@"\s+").Replace(TextUtils.Rx(@"\([^)]*\)?|\[[^\]]*\]?").Replace(texto ?? "", " "), " ").Trim();

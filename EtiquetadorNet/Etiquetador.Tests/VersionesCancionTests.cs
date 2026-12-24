@@ -70,6 +70,30 @@ public class VersionesCancionTests
         Assert.Equal(desdeOriginal, desdeAcapella);
     }
 
+    // Como lo escriben Spotify y Deezer: «Cold Heart - PNAU Remix» daba «Cold Heart PNAU».
+    [Fact]
+    public void La_version_tras_un_guion_tambien_es_de_la_cancion()
+    {
+        var original = T("Elton John - Cold Heart.mp3", "Elton John", "Cold Heart");
+        var bib = new List<Track>
+        {
+            original,
+            T("Elton John - Cold Heart PNAU.mp3", "Elton John", "Cold Heart - PNAU Remix"),
+            T("Elton John - Cold Heart 2021.mp3", "Elton John", "Cold Heart - 2021 Remaster"),
+            T("Elton John - Rocket Man.mp3", "Elton John", "Elton John - Rocket Man Remix"),   // el artista, dentro del título
+            T("Elton John - Sacrifice.mp3", null, "Elton John - Sacrifice Remix"),
+        };
+        var indice = new IndiceVersiones(bib);
+
+        Assert.Equal(3, indice.De(original).Count);
+        Assert.Single(indice.De(bib[3]));
+        Assert.Single(indice.De(bib[4]));
+
+        // Desde un mashup, la columna «Canción» también la enseña sin el remezclador.
+        var mashup = T("Mashups/Cold Heart x Titanium (DJ Mashup).mp3", null, "Cold Heart - PNAU Remix x Titanium");
+        Assert.Contains(new IndiceVersiones(bib).De(mashup), p => p.Cancion == "Cold Heart");
+    }
+
     [Fact]
     public void Un_titulo_corto_solo_agrupa_si_coincide_algun_artista()
     {

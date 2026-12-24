@@ -120,7 +120,7 @@ public static class RevisionBandeja
     public static string ClaveCancion(Track t)
     {
         var a = TextUtils.NkSinPerderLetras(Descriptors.CleanKeywords(t.Artist));
-        var ti = TextUtils.NkSinPerderLetras(Descriptors.CleanTitle(t.Title));
+        var ti = TextUtils.NkSinPerderLetras(IndiceVersiones.SinVersion(t.Title, IndiceVersiones.ClavesArtista(t.Artist)));
         return a.Length == 0 || ti.Length == 0 ? "" : a + "|" + ti;
     }
 

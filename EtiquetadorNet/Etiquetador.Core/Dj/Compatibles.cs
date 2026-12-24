@@ -193,12 +193,12 @@ public static class Compatibles
 
         var p = Pipeline.FileNameParser.Parse(t.FileName);
         var artistas = IndiceVersiones.ClavesArtista(t.Artist).Concat(IndiceVersiones.ClavesArtista(p.FnArtist)).ToList();
-        var titulos = new List<string> { IndiceVersiones.ClaveTitulo(string.IsNullOrWhiteSpace(t.Title) ? p.FnTitle : t.Title) };
+        var titulos = new List<string> { IndiceVersiones.ClaveTitulo(string.IsNullOrWhiteSpace(t.Title) ? p.FnTitle : t.Title, artistas) };
         if (conPartes)
             foreach (var fuente in new[] { t.Title, p.FnTitle, p.FnArtist })
                 foreach (var parte in IndiceVersiones.Partes(fuente))
                 {
-                    titulos.Add(IndiceVersiones.ClaveTitulo(parte));
+                    titulos.Add(IndiceVersiones.ClaveTitulo(parte, artistas));
                     artistas.AddRange(IndiceVersiones.ClavesArtista(parte));
                 }
 
