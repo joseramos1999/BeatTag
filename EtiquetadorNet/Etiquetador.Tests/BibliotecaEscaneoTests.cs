@@ -259,7 +259,9 @@ public class BibliotecaEscaneoTests : IDisposable
     [InlineData("una carpeta de la lista que es un enlace a otra")]
     public async Task Una_cancion_a_la_que_se_llega_por_dos_rutas_entra_una_sola_vez(string caso)
     {
-        var fuera = Path.Combine(_raiz, "Disco");
+        // Sobre la ruta real: en macOS la carpeta temporal cuelga de un enlace (/var), y «Disco» no podría ser la
+        // que no pasa por ninguno.
+        var fuera = Path.Combine(Etiquetador.Core.Rutas.RutaReal(_raiz), "Disco");
         var house = Directory.CreateDirectory(Path.Combine(fuera, "House")).FullName;
         var y = Path.Combine(house, "y.mp3");
         Mp3Fixture.WriteMinMp3(y);
