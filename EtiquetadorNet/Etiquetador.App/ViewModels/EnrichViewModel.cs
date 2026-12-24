@@ -897,7 +897,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
     {
         var filas = FilasAAplicar(Rows, EsVisible, soloVisibles);
         if (filas.Count == 0) { Status = "No hay ninguna canción marcada."; return Task.CompletedTask; }
-        return ApplyRowsAsync(filas);
+        return ApplyRowsAsync(filas, soloMarcadas: true);
     }
 
     /// <summary>Aplica SOLO la canción seleccionada (menú contextual), esté marcada o no.</summary>
@@ -909,7 +909,8 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         return ApplyRowsAsync(new List<PreviewRow> { row });
     }
 
-    private async Task ApplyRowsAsync(List<PreviewRow> toApply)
+    /// <param name="soloMarcadas">Lo que se desmarque mientras se aplica ya no se toca (lo descartado, nunca).</param>
+    private async Task ApplyRowsAsync(List<PreviewRow> toApply, bool soloMarcadas = false)
     {
         if (IsBusy) return;
         _engine.ReleaseAudio();   // si suena la canción, el archivo está abierto y fallaría al escribir
@@ -945,6 +946,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             foreach (var row in toApply)
             {
                 if (ct.IsCancellationRequested) { cancelled = true; break; }
+                if (!Rows.Contains(row) || (soloMarcadas && !row.Apply)) { marked--; continue; }
                 done++;
                 Progress = marked == 0 ? 0 : (double)done / marked * 100;
                 Status = $"Aplicando {done}/{marked}…  {row.Old}";

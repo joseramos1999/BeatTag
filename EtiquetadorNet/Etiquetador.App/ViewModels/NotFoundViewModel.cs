@@ -224,7 +224,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
         // aceptaron juntas, en vez de obligar a deshacer una por una.
         var undo = _engine.Paths.NuevoManifiesto();
         var campos = new FieldFlags { Title = true, Artist = true, Album = false, Genre = false, Year = false, Bpm = false };
-        int hechas = 0, sinRenombrar = 0, fallidas = 0, sinHistorial = 0;
+        int total = filas.Count, hechas = 0, sinRenombrar = 0, fallidas = 0, sinHistorial = 0;
         ApplyOneResult? ultimo = null;
         var tocadas = new List<string>();   // origen y destino de cada una: lo que se relee en la biblioteca
 
@@ -232,6 +232,8 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
         {
             foreach (var row in filas)
             {
+                // Descartada mientras se aplicaban las anteriores: ya no se toca.
+                if (!Rows.Contains(row)) { total--; continue; }
                 tocadas.Add(row.FilePath);
                 var titulo = row.AiVersion.Trim().Length > 0 ? $"{row.AiTitle} ({row.AiVersion.Trim()})" : row.AiTitle;
                 var info = new ProcessResult
@@ -284,7 +286,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
             // M12: se releen solo los archivos tocados (nombre de antes y de después), no todas las carpetas.
             await _engine.Library.RefrescarAsync(tocadas);
 
-            Status = ResumenSugerencias(filas.Count, hechas, sinRenombrar, fallidas, filas[0], ultimo)
+            Status = ResumenSugerencias(total, hechas, sinRenombrar, fallidas, filas[0], ultimo)
                    + (sinHistorial > 0 ? $"  ⚠ {sinHistorial} no quedaron anotadas: esos cambios no se pueden deshacer." : "");
         }
         catch (Exception e) { Status = "Error al aplicar la sugerencia: " + e.Message; }

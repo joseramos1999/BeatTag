@@ -288,7 +288,7 @@ public sealed class AppEngine
     /// el registro y en los avisos de la ventana, y se devuelven.
     ///
     /// Hay que llamarlo desde el hilo que modifica esas cachés (el de la interfaz) o con todo parado:
-    /// la caché de análisis no admite que se guarde mientras otro hilo le añade resultados.
+    /// las casillas y las listas pequeñas no admiten que se guarden mientras otro hilo las cambia.
     /// </summary>
     public IReadOnlyList<string> GuardarTodo(string cuando)
     {
@@ -351,9 +351,8 @@ public sealed class AppEngine
     /// minutos. Así un cierre a la fuerza, un corte de luz o un reinicio de Windows Update pierden
     /// como mucho eso, y no la tirada entera. Devuelve si ha guardado.
     ///
-    /// Hay que llamarlo desde el bucle, entre canción y canción (cuando nada está escribiendo en la
-    /// caché de análisis). El análisis, que es lo que más pesa, se escribe fuera del hilo de la
-    /// interfaz mientras el bucle espera.
+    /// Hay que llamarlo desde el bucle, entre canción y canción. El análisis, que es lo que más pesa,
+    /// se escribe fuera del hilo de la interfaz mientras el bucle espera.
     /// </summary>
     public async Task<bool> PuntoDeControlAsync()
     {
@@ -1408,8 +1407,7 @@ public sealed class AppEngine
     // día con cada canción analizada. Visto en revisión: sin esto el dato no llegaba a ninguna parte.
 
     /// <summary>
-    /// Todo lo que dice la caché de análisis. Solo al arrancar, recién cargada: recorre la caché
-    /// entera, y no admite que se recorra mientras un análisis le añade resultados.
+    /// Todo lo que dice la caché de análisis. Solo al arrancar, recién cargada: recorre la caché entera.
     /// </summary>
     private void PonerLetraDelCatalogo()
     {

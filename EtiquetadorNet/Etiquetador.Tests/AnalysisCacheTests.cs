@@ -35,6 +35,37 @@ public class AnalysisCacheTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    // Descartar una canción guarda la caché mientras el análisis añade resultados en otro hilo: el
+    // guardado fallaba con «Collection was modified» y dejaba un aviso en pantalla.
+    [Fact]
+    public async Task Se_puede_guardar_mientras_otro_hilo_aniade_y_quita_resultados()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var rutas = Enumerable.Range(1, 300).Select(i => Path.Combine(dir, $"{i}.mp3")).ToList();
+            foreach (var p in rutas) File.WriteAllText(p, "");
+            var c = new AnalysisCache(Path.Combine(dir, "an.json"));
+
+            foreach (var p in rutas) c.Set(p, "sig", Resultado(p));
+
+            var guardado = false;
+            var analisis = Task.Run(() =>
+            {
+                while (!Volatile.Read(ref guardado))
+                    foreach (var p in rutas) { c.Remove(p); c.Set(p, "sig", Resultado(p)); }
+            });
+            var errores = new List<string>();
+            for (var i = 0; i < 40; i++) errores.Add(c.Save());
+            Volatile.Write(ref guardado, true);
+            await analisis;
+
+            Assert.All(errores, e => Assert.Equal("", e));
+            Assert.Equal(rutas.Count, c.Count);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
     private static ProcessResult Resultado(string mp3)
         => new() { FilePath = mp3, Old = Path.GetFileName(mp3), New = "Artista - Tema.mp3", Found = true };
 
