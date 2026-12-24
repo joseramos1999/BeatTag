@@ -113,6 +113,12 @@ public sealed partial class GeneroReglaFila : ObservableObject, IFilaConArchivo,
 
     [ObservableProperty] private bool _aplicar;
 
+    /// <summary>
+    /// La casilla viene de una pasada anterior en la que se cambió a mano. Hace falta recordarlo: con otra
+    /// regla puede coincidir con la propuesta, y en la pasada siguiente parecería que no se había tocado.
+    /// </summary>
+    internal bool ElegidaAMano { get; set; }
+
     /// <summary>Editable: si el género propuesto no es el que quieres, se corrige aquí.</summary>
     [ObservableProperty] private string _genero;
 
@@ -485,7 +491,11 @@ public sealed partial class GeneroPorReglasViewModel : ObservableObject
             var fila = new GeneroReglaFila(p, t);
             if (previas.TryGetValue(p.Ruta + "|" + p.Genero, out var vieja))
             {
-                if (vieja.Aplicar != vieja.Propuesta.Marcada) fila.Aplicar = vieja.Aplicar;
+                if (vieja.ElegidaAMano || vieja.Aplicar != vieja.Propuesta.Marcada)
+                {
+                    fila.Aplicar = vieja.Aplicar;
+                    fila.ElegidaAMano = true;
+                }
                 fila.Genero = vieja.Genero;
             }
             filas.Add(fila);

@@ -791,8 +791,20 @@ public class GeneroPorArtistaTests : IDisposable
         var sinRegla = Proponer(ReglaGenero.Artista, false, conRegla);
         Assert.False(sinRegla.Single().Aplicar);
 
-        conRegla.Single().Aplicar = false;   // desmarcada a mano: eso sí se respeta
-        Assert.False(Proponer(ReglaGenero.MapaArtista, true, conRegla).Single().Aplicar);
+        // Cambiada a mano, se respeta; también si entre medias la regla se quita y se vuelve a poner, y la
+        // casilla coincide por el camino con la propuesta.
+        foreach (var (regla, otra, propuesta) in new[] { (ReglaGenero.MapaArtista, ReglaGenero.Artista, true),
+                                                         (ReglaGenero.Artista, ReglaGenero.MapaArtista, false) })
+        {
+            var filas = Proponer(regla, propuesta, Array.Empty<GeneroReglaFila>());
+            filas.Single().Aplicar = !propuesta;
+            filas = Proponer(regla, propuesta, filas);
+            Assert.Equal(!propuesta, filas.Single().Aplicar);
+            filas = Proponer(otra, !propuesta, filas);
+            Assert.Equal(!propuesta, filas.Single().Aplicar);
+            filas = Proponer(regla, propuesta, filas);
+            Assert.Equal(!propuesta, filas.Single().Aplicar);
+        }
     }
 
     // =================================================================================================
