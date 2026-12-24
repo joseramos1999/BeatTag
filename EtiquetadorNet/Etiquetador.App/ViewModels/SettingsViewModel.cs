@@ -470,7 +470,7 @@ public partial class SettingsViewModel : ViewModelBase, IEstadoPagina
     {
         PushToConfig();
         Status = _engine.SaveConfig(out var error)
-            ? "Ajustes guardados (claves cifradas con DPAPI)."
+            ? "Ajustes guardados (claves cifradas)."
             : "⚠ NO se guardó (config anterior intacta): " + error;
     }
 
