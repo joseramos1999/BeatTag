@@ -45,14 +45,14 @@ public partial class NovedadesView : UserControl
         if (DataContext is NovedadesViewModel vm) await AccionesLista.ExportarM3uAsync(this, vm);
     }
 
-    private void AnadirSeleccionadas_Click(object? sender, RoutedEventArgs e)
+    private async void AnadirSeleccionadas_Click(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is NovedadesViewModel vm) AccionesLista.AnadirAPendientes(RowsGrid, vm, todasLasQueFaltan: false);
+        if (DataContext is NovedadesViewModel vm) await AccionesLista.AnadirAPendientesAsync(RowsGrid, vm, todasLasQueFaltan: false);
     }
 
-    private void AnadirTodas_Click(object? sender, RoutedEventArgs e)
+    private async void AnadirTodas_Click(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is NovedadesViewModel vm) AccionesLista.AnadirAPendientes(RowsGrid, vm, todasLasQueFaltan: true);
+        if (DataContext is NovedadesViewModel vm) await AccionesLista.AnadirAPendientesAsync(RowsGrid, vm, todasLasQueFaltan: true);
     }
 
     // Intro en el cuadro del enlace corrige, como el botón: pegar y pulsar Intro es lo natural.

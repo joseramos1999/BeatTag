@@ -30,7 +30,7 @@ internal static class AccionesLista
             FileTypeChoices = new[] { new FilePickerFileType("Lista de reproducción") { Patterns = new[] { "*.m3u8" } } },
         });
         var destino = archivo?.TryGetLocalPath();
-        if (!string.IsNullOrEmpty(destino)) vm.ExportarM3u(destino);
+        if (!string.IsNullOrEmpty(destino)) await vm.ExportarM3uAsync(destino);
     }
 
     /// <summary>Guarda como M3U8 lo que tienes de la lista, en el orden para mezclar.</summary>
@@ -54,8 +54,8 @@ internal static class AccionesLista
     /// «Añadir a pendientes» de Tendencias y Playlists: las filas elegidas en la tabla que no están en
     /// la biblioteca, o todas las de la lista que no están.
     /// </summary>
-    public static void AnadirAPendientes(DataGrid tabla, ListaFrenteBibliotecaViewModel vm, bool todasLasQueFaltan)
-        => vm.AnadirAPendientes(tabla.SelectedItems.OfType<TrendRow>().ToList(), todasLasQueFaltan);
+    public static Task AnadirAPendientesAsync(DataGrid tabla, ListaFrenteBibliotecaViewModel vm, bool todasLasQueFaltan)
+        => vm.AnadirAPendientesAsync(tabla.SelectedItems.OfType<TrendRow>().ToList(), todasLasQueFaltan);
 
     /// <summary>
     /// Clic derecho en la tabla de Tendencias o Playlists: la fila pulsada queda elegida sin perder una

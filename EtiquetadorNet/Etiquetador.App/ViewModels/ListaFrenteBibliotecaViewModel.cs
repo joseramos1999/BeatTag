@@ -49,6 +49,8 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
         // Seguir o dejar de seguir desde Pendientes, o «Actualizar todas», cambian lo que hay que
         // enseñar de la lista abierta aquí: el botón, la casilla «Solo nuevas» y la columna Novedad.
         Seguimiento.SeguidasCambiadas += AlCambiarSeguidas;
+        engine.Library.Changed += () => _ = SinEsperar.Lanzar(PonerAlDiaAsync,
+            e => _engine.Logger.Error($"{Etiqueta}: fallo al poner al día la lista con la biblioteca", e));
     }
 
     /// <summary>
@@ -149,6 +151,59 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
         return tengo;
     }
 
+    /// <summary>Hay biblioteca con la que comparar. Sin escanear o vacía, toda la lista pasaría a «No disponible».</summary>
+    private bool HayBiblioteca => _engine.Library.IsScanned && _engine.Library.Tracks.Count > 0;
+
+    private readonly SemaphoreSlim _turnoAlDia = new(1, 1);
+
+    /// <summary>
+    /// Vuelve a buscar en la biblioteca de ahora el archivo de cada fila de la lista abierta. Las rutas se
+    /// guardaban al cargarla: si después se renombraba o movía un archivo, el M3U8 llevaba la ruta que ya
+    /// no existe y decía que se había guardado bien, y lo que llegaba seguía como «No disponible».
+    ///
+    /// Se cambia la ruta de las filas que hay, sin rehacerlas: se conservan la selección y la columna
+    /// Novedad. Si la biblioteca no ha cambiado, el índice se reutiliza.
+    /// </summary>
+    private async Task PonerAlDiaAsync()
+    {
+        // Por turnos: una vuelta empezada antes no puede pisar lo que ha puesto otra más reciente.
+        await _turnoAlDia.WaitAsync();
+        try
+        {
+            if (Rows.Count == 0 || !HayBiblioteca) return;
+            var filas = Rows.ToList();
+            var canciones = _engine.Library.Tracks.ToList();
+            var indice = (await IndiceBibliotecaCompartido.De(_engine.Library).ObtenerAsync(canciones)).Indice;
+            var rutas = await Task.Run(() => filas.Select(f => indice.Buscar(f.Artist, f.Title)).ToList());
+
+            var cambian = filas.Where((f, i) => f.FilePath != rutas[i]).Any();
+            for (var i = 0; i < filas.Count; i++) filas[i].FilePath = rutas[i];
+            if (!cambian || Rows.Count == 0) return;   // sin filas: se ha cambiado de fuente mientras tanto
+            Resumen = TextoResumen(Rows.Count(r => r.Tengo), Rows.Count);
+            if (RowsView.Filter != null) AplicarFiltro();
+        }
+        finally { _turnoAlDia.Release(); }
+    }
+
+    /// <summary>
+    /// Pone al día la lista antes de actuar sobre ella. No basta con hacerlo al cambiar la biblioteca: el
+    /// Editor renombra sin avisar a nadie. La página queda ocupada mientras tanto, para que no se cargue
+    /// otra lista a mitad. False si ya había algo en marcha o no se ha podido.
+    /// </summary>
+    private async Task<bool> PrepararAccionAsync()
+    {
+        if (IsBusy) { Status = "Espera a que termine el proceso en curso."; return false; }
+        IsBusy = true;
+        try { await PonerAlDiaAsync(); return true; }
+        catch (Exception e)
+        {
+            Status = "No se ha podido cruzar la lista con la biblioteca: " + e.Message;
+            _engine.Logger.Error($"{Etiqueta}: fallo al poner al día la lista con la biblioteca", e);
+            return false;
+        }
+        finally { IsBusy = false; }
+    }
+
     /// <summary>«49 de 50 en la biblioteca (98 %)». Sin adjetivo que concordar: vale igual con una canción que con cien.</summary>
     internal static string TextoResumen(int enBiblioteca, int total)
         => $"{enBiblioteca} de {total} en la biblioteca ({(total == 0 ? 0 : enBiblioteca * 100 / total)} %)";
@@ -228,22 +283,37 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
     /// Guarda como lista M3U8 las canciones de la lista que ya tienes, en su orden. Sirve para
     /// abrirla directamente en rekordbox o Engine sin tener que copiar archivos.
     /// </summary>
-    public string ExportarM3u(string destino)
+    public async Task<string> ExportarM3uAsync(string destino)
     {
+        if (!await PrepararAccionAsync()) return "ocupada";
         var tengo = Rows.Where(r => r.Tengo).OrderBy(r => r.Position).ToList();
         if (tengo.Count == 0) { Status = "Ninguna de esta lista está en la biblioteca."; return "vacio"; }
         return EscribirM3u(destino, tengo.Select(r => new PlaylistItem(r.FilePath, r.Artist, r.Title, 0)).ToList(), "");
     }
 
     /// <summary>
-    /// Como <see cref="ExportarM3u"/>, pero en el orden para mezclar (<see cref="OrdenarParaMezclarCommand"/>)
-    /// en vez de en el de la lista, y con la duración de cada archivo.
+    /// Como <see cref="ExportarM3uAsync"/>, pero en el orden para mezclar (<see cref="OrdenarParaMezclarCommand"/>)
+    /// en vez de en el de la lista, y con la duración de cada archivo. Los que han salido de la biblioteca
+    /// con esa ruta desde que se ordenó se apartan y se dice cuántos son: el programa de DJ no los encontraría.
     /// </summary>
     public string ExportarOrdenM3u(string destino)
     {
         if (PasosMezcla.Count == 0) { Status = "Pulsa antes «Ordenar para mezclar»."; return "vacio"; }
-        var items = PasosMezcla.Select(p => new PlaylistItem(p.FilePath, p.Artist, p.Title, p.Paso.Track.DurationSeconds)).ToList();
-        return EscribirM3u(destino, items, " en el orden para mezclar");
+        var pasos = PasosMezcla.ToList();
+        if (HayBiblioteca)
+        {
+            var enBiblioteca = _engine.Library.Tracks.Select(t => t.FilePath).ToHashSet(ComparadorRutas.Instancia);
+            pasos.RemoveAll(p => !enBiblioteca.Contains(p.FilePath));
+        }
+        var fuera = PasosMezcla.Count - pasos.Count;
+        const string rehacer = " Pulsa «Ordenar para mezclar» para rehacer el orden.";
+        if (pasos.Count == 0) { Status = "Los archivos de este orden se han movido, renombrado o retirado de la biblioteca: no hay nada que guardar." + rehacer; return "vacio"; }
+        var items = pasos.Select(p => new PlaylistItem(p.FilePath, p.Artist, p.Title, p.Paso.Track.DurationSeconds)).ToList();
+        var err = EscribirM3u(destino, items, " en el orden para mezclar");
+        if (err.Length == 0 && fuera > 0)
+            Status += (fuera == 1 ? ". 1 se ha quedado fuera porque su archivo se ha movido, renombrado o retirado de la biblioteca."
+                                  : $". {fuera} se han quedado fuera porque sus archivos se han movido, renombrado o retirado de la biblioteca.") + rehacer;
+        return err;
     }
 
     private string EscribirM3u(string destino, IReadOnlyList<PlaylistItem> items, string comoVa)
@@ -258,7 +328,7 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
     /// <summary>Copia a una carpeta las canciones de la lista que ya tienes (no las mueve).</summary>
     public async Task CopyToFolderAsync(string destino)
     {
-        if (IsBusy) return;
+        if (!await PrepararAccionAsync()) return;
         // Cada archivo, una sola vez y con su mejor posición. Si dos filas de la lista apuntan al mismo
         // archivo, copiarlo dos veces con prefijos distintos solo llena el USB de repetidas: es lo que
         // pasaba con los títulos en alfabetos no latinos, que casaban todos con el mismo archivo.
@@ -410,9 +480,9 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
     /// <paramref name="todasLasQueFaltan"/>, todas las de la lista. Las que ya están en la biblioteca
     /// no se añaden: no hay nada que conseguir.
     /// </summary>
-    public void AnadirAPendientes(IEnumerable<TrendRow> elegidas, bool todasLasQueFaltan)
+    public async Task AnadirAPendientesAsync(IEnumerable<TrendRow> elegidas, bool todasLasQueFaltan)
     {
-        if (IsBusy) { Status = "Espera a que termine el proceso en curso."; return; }
+        if (!await PrepararAccionAsync()) return;
         if (Rows.Count == 0) { Status = "Carga antes una lista."; return; }
         // Con la biblioteca sin escanear (se canceló o falló el escaneo) todas salen como que faltan, y
         // al escanear se tacharían de golpe con la fecha de hoy. Lo mismo que en la página Pendientes.
@@ -661,7 +731,7 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
 
     private async Task OrdenarAsync(string? rutaPrimera)
     {
-        if (IsBusy) { Status = "Espera a que termine el proceso en curso."; return; }
+        if (!await PrepararAccionAsync()) return;
         if (Rows.Count == 0) { Status = "Carga antes una lista."; return; }
         if (!Rows.Any(r => r.Tengo)) { Status = "Ninguna canción de esta lista está en la biblioteca: no hay nada que ordenar."; return; }
 
@@ -1142,9 +1212,9 @@ public sealed class IndiceBiblioteca
 }
 
 /// <summary>
-/// El índice de la biblioteca, compartido por Tendencias y Playlists y reutilizado mientras la
-/// biblioteca no cambie. Consultar tres países seguidos, o pegar varios enlaces, solo paga el índice
-/// la primera vez después de cada cambio, y siempre fuera del hilo de la interfaz.
+/// El índice de la biblioteca, compartido por Tendencias, Playlists, Novedades y Pendientes, y
+/// reutilizado mientras la biblioteca no cambie. Consultar tres países seguidos, o pegar varios enlaces,
+/// solo paga el índice la primera vez después de cada cambio, y siempre fuera del hilo de la interfaz.
 /// </summary>
 internal sealed class IndiceBibliotecaCompartido
 {
@@ -1171,17 +1241,16 @@ internal sealed class IndiceBibliotecaCompartido
         {
             var reloj = Stopwatch.StartNew();
             var firma = IndiceBiblioteca.FirmaDe(canciones);
+            // También mientras se construye: un cambio de la biblioteca lo piden a la vez todas las listas
+            // abiertas y Pendientes, y cada una hacía el suyo.
             lock (_cerrojo)
             {
                 if (_actual is { } a && a.Firma == firma) return new Resultado(a.Indice, true, reloj.ElapsedMilliseconds);
-            }
-            ct.ThrowIfCancellationRequested();
-            var indice = IndiceBiblioteca.Construir(canciones);
-            lock (_cerrojo)
-            {
+                ct.ThrowIfCancellationRequested();
+                var indice = IndiceBiblioteca.Construir(canciones);
                 _actual = (firma, indice);
                 Construcciones++;
+                return new Resultado(indice, false, reloj.ElapsedMilliseconds);
             }
-            return new Resultado(indice, false, reloj.ElapsedMilliseconds);
         }, ct);
 }
