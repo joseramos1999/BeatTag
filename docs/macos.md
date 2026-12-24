@@ -32,8 +32,7 @@ usó.
   muestra a muestra con la de ffmpeg, y los MP3 medidos antes en un Mac se vuelven a medir una vez.
   Los FLAC, M4A y AAC se convierten con **`afconvert`**, que también viene con macOS, a un WAV temporal
   que se borra nada más abrirlo. Los OGG, Opus y WMA no se leen allí, y se dice.
-- **Escuchar el fragmento** (`AudioPreview`): en Windows sigue exactamente igual (MediaFoundationReader
-  + WaveOutEvent, ni una línea tocada). Fuera de Windows usa **`afplay`**, el reproductor de línea de
+- **Escuchar el fragmento** (`AudioPreview`): en Windows usa MediaFoundationReader + WaveOutEvent. Fuera de Windows usa **`afplay`**, el reproductor de línea de
   comandos que trae macOS de serie — mismo patrón que ya usa la aplicación para fpcalc: proceso
   externo, nada que instalar. `afplay` no sabe empezar a mitad de archivo (solo cuánto reproducir,
   no desde dónde), así que el trozo desde el 25% se decodifica con `AudioSamples` y se escribe a un
