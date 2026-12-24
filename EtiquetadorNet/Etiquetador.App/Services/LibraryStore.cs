@@ -144,6 +144,16 @@ public sealed class LibraryStore
         if (_escaneo is { IsCompleted: false } && !_publicando) _otraVuelta = true;
     }
 
+    /// <summary>
+    /// El Editor ha cambiado canciones en su mismo objeto de la lista: las demás páginas se recalculan
+    /// (Incompletas deja de listarlas, Duplicados las reagrupa) sin releer nada.
+    ///
+    /// POR QUÉ NO <see cref="RefrescarAsync"/>. Lo que se releería es lo que el Editor acaba de escribir, y
+    /// si otro programa había cambiado algo más en ese archivo, su fila pasaría a ser otro objeto: la tabla
+    /// del Editor pierde la selección, coge la canción de al lado y lo siguiente que se guarda va a ella.
+    /// </summary>
+    public void AvisarCambio() => Changed?.Invoke();
+
     /// <summary>Vacía la caché de escaneo (memoria + archivo), para que el próximo escaneo relea todo.</summary>
     public void ClearScanCache() => _cache.Clear();
 

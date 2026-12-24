@@ -297,4 +297,94 @@ public class SeguirCancionesTests : IDisposable
 
         Assert.Single(enriquecer.Rows);
     });
+
+    // Se rellenaba el género que faltaba, se guardaba, y la canción seguía en Incompletas con «Género» y con
+    // la ruta de antes; «Editar esta canción» dejaba entonces abierta la que hubiera.
+    [Fact]
+    public Task Al_salir_del_Editor_las_demas_paginas_se_ponen_al_dia_una_vez() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var renombrada = Cancion("a.mp3");
+        var completada = Cancion("b.mp3");
+        using (var f = TagLib.File.Create(completada)) { f.Tag.Title = "Tema"; f.Tag.Performers = new[] { "Artista" }; f.Tag.Year = 2020; f.Save(); }
+        var motor = await MotorAsync();
+        var incompletas = new IncompleteViewModel(motor);
+        Assert.Equal(2, incompletas.Rows.Count);
+        var editor = new EditorViewModel(motor) { Visible = true };
+        var avisos = 0;
+        motor.Library.Changed += () => avisos++;
+
+        editor.SelectByPath(completada);
+        editor.Genre = "Pop";
+        await editor.SaveCommand.ExecuteAsync(null);
+        editor.SelectByPath(renombrada);
+        editor.FileName = "c.mp3";
+        await editor.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(0, avisos);   // con cada guardado se rehacían páginas que nadie está viendo
+
+        // Al salir no se rehace la tabla del Editor: recargaría el formulario, con lo escrito sin guardar.
+        ((System.Collections.Specialized.INotifyCollectionChanged)editor.TracksView).CollectionChanged += (_, _) => Assert.Fail("la tabla del Editor se ha rehecho");
+        editor.Visible = false;
+        editor.Visible = true;
+        editor.Visible = false;
+
+        Assert.Equal(1, avisos);
+        var nueva = Path.Combine(_musica, "c.mp3");
+        Assert.Equal(nueva, Assert.Single(incompletas.Rows).FilePath);
+        Assert.Equal("1 incompletas de 2 en la biblioteca.", incompletas.Status);
+
+        editor.SelectByPath(nueva);
+        Assert.Equal(nueva, editor.SelectedTrack?.FilePath);
+        editor.SelectByPath(renombrada);
+        Assert.Null(editor.SelectedTrack);
+        Assert.False(editor.CanEdit);
+        Assert.Contains("«a.mp3» ya no está en la biblioteca", editor.Status);
+    });
+
+    // La tabla de Avalonia anula la selección de una fila que el filtro esconde: el formulario se quedaba
+    // vacío con «Selecciona una canción de la lista.».
+    [Fact]
+    public Task Editar_una_cancion_que_la_busqueda_esconde_quita_la_busqueda() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var a = Cancion("aaa.mp3");
+        var b = Cancion("bbb.mp3");
+        var editor = new EditorViewModel(await MotorAsync()) { Search = "aaa" };
+
+        editor.SelectByPath(a);
+        Assert.Equal("aaa", editor.Search);   // la deja ver: se queda
+
+        editor.SelectByPath(b);
+        Assert.Equal("", editor.Search);
+        Assert.Null(editor.TracksView.Filter);
+        Assert.Equal(b, editor.SelectedTrack?.FilePath);
+    });
+
+    // La comprobación de la biblioteca al arrancar va en segundo plano, con el Editor a mano: lo que leyó
+    // antes de guardar devolvía a la lista el nombre y las etiquetas viejos.
+    [Fact]
+    public Task Guardar_con_un_escaneo_en_marcha_no_devuelve_lo_de_antes() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var a = Cancion("a.mp3");
+        var otra = Directory.CreateDirectory(Path.Combine(_dir, "Musica, otra")).FullName;
+        TaskCompletionSource? leida = null;
+        using var seguir = new ManualResetEventSlim();
+        var biblioteca = new LibraryStore(new AppConfig { Folders = new() { _musica, otra } }, () => { }, new ScanCache(Path.Combine(_dir, "scan2.json")), carpeta =>
+        {
+            // La segunda carpeta se recorre con «a.mp3», de la primera, ya leída.
+            if (carpeta == otra && leida is { } aviso) { aviso.TrySetResult(); seguir.Wait(TimeSpan.FromSeconds(30)); }
+            return LibraryScanner.Recorrer(carpeta, recursive: true);
+        });
+        await biblioteca.ScanAsync();
+        var motor = await MotorAsync();
+        typeof(AppEngine).GetField("<Library>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(motor, biblioteca);
+
+        leida = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var escaneo = biblioteca.ScanAsync();
+        await leida.Task;
+        await Editar(motor, a, e => { e.FileName = "b.mp3"; e.Title = "Corregido"; });
+        seguir.Set();
+        await escaneo;
+
+        var t = Assert.Single(biblioteca.Tracks);
+        Assert.Equal(("b.mp3", "Corregido"), (t.FileName, t.Title));
+    });
 }
