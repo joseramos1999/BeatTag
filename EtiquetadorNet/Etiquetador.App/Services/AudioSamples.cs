@@ -163,8 +163,9 @@ public static class AudioSamples
     /// a cada una de las tres ventanas del bloque («subblock_gain»), y NLayer busca de qué ventana es cada
     /// coeficiente en una tabla que solo rellena hasta la penúltima banda: a los agudos de la última les
     /// aplica siempre la de la primera ventana. El resultado son picos que no están en la canción. MEDIDO
-    /// con LAME V2 y un pico real de −9,0 dB: NLayer daba +1,3; con la tabla completa sale muestra a muestra
-    /// lo mismo que ffmpeg en V0, V2 y V4, en CBR de 128 (también afectado) y en 320. La 3.0.0 falla igual.
+    /// con LAME V2 y un pico real de −9,0 dB: NLayer daba +1,3; con la tabla completa sale el de ffmpeg de
+    /// 11,025 a 48 kHz, en VBR y en CBR. A 8 kHz (voz) no basta: ahí quedan picos falsos por otro fallo. Y
+    /// en algunos archivos NLayer sigue saltándose una trama de 26 ms. La 3.0.0 falla igual.
     /// Se rellena por reflexión porque NLayer no la expone; las bandas que ya rellenaba no cambian.
     /// </summary>
     private static IMp3FrameDecompressor DescompresorMp3(WaveFormat formato)

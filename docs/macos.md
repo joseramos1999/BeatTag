@@ -28,8 +28,11 @@ usó.
   códec de Windows recorta a 16 bits por el camino); se recorta a mano para que Windows y macOS midan
   lo mismo y no se desentonen con las 6.629 medidas ya guardadas. Otra cosa eran los picos falsos, de
   más de 10 dB, en VBR y en algunos CBR: un fallo de NLayer con los bloques cortos, que se corrige al
-  crear el decodificador (`AudioSamples.DescompresorMp3`). Con la corrección, la salida coincide
-  muestra a muestra con la de ffmpeg, y los MP3 medidos antes en un Mac se vuelven a medir una vez.
+  crear el decodificador (`AudioSamples.DescompresorMp3`). Con la corrección, de 11,025 a 48 kHz la
+  salida coincide muestra a muestra con la de ffmpeg, salvo dos restos: a 24 kHz algunas muestras
+  difieren un poco (como mucho 0,044, sin mover el pico), y en algunos archivos NLayer se salta una
+  trama (26 ms a 44,1 kHz). A 8 kHz, que es voz y no música, los picos falsos siguen, por otro fallo de
+  NLayer. Los MP3 medidos antes en un Mac se vuelven a medir una vez.
   Los FLAC, M4A y AAC se convierten con **`afconvert`**, que también viene con macOS, a un WAV temporal
   que se borra nada más abrirlo. Los OGG, Opus y WMA no se leen allí, y se dice.
 - **Escuchar el fragmento** (`AudioPreview`): en Windows usa MediaFoundationReader + WaveOutEvent. Fuera de Windows usa **`afplay`**, el reproductor de línea de
