@@ -96,6 +96,9 @@ public partial class PreviewRow : ObservableObject, IFilaBuscable
         Title = r.Title; Artist = r.Artist; Album = r.Album; Genre = r.Genre; Year = r.Year; Bpm = r.Bpm;
     }
 
+    /// <summary>¿Ha escrito el usuario algo en las celdas que no esté aplicado todavía?</summary>
+    public bool Editada => Result.Editados != null || CeldasCambiadas().Any();
+
     private IEnumerable<string> CeldasCambiadas()
         => new (string Campo, string? Celda, string? Propuesto)[]
         {
@@ -188,7 +191,12 @@ public sealed partial class RecuentoMarcadas : ObservableObject
     private void AlCambiarLista(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (e.OldItems != null) foreach (PreviewRow f in e.OldItems) f.PropertyChanged -= AlCambiarFila;
-        if (e.NewItems != null) foreach (PreviewRow f in e.NewItems) f.PropertyChanged += AlCambiarFila;
+        if (e.NewItems != null)
+            foreach (PreviewRow f in e.NewItems)
+            {
+                f.PropertyChanged -= AlCambiarFila;   // vaciar la lista no dice qué filas salen, y una editada vuelve a entrar
+                f.PropertyChanged += AlCambiarFila;
+            }
         if (_lote > 0) return;
 
         // Al analizar, las filas llegan de una en una: se suman sin recorrer la lista entera.
@@ -369,6 +377,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
     /// <summary>Quita de la lista las propuestas de esas rutas y devuelve cuántas (I14, equipo catalogo).</summary>
     public int RetirarFilasDe(IEnumerable<string> rutas)
     {
+        foreach (var r in rutas) _editadas.Remove(r);
         var quitar = FilasRevertidas(Rows, rutas);
         if (quitar.Count == 0) return 0;
         using (Recuento.EnLote())
@@ -483,12 +492,12 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         try
         {
             if (!_engine.Library.IsScanned) { Status = "Escaneando biblioteca…"; await _engine.Library.ScanAsync(); }
-            Rows.Clear();
             var opts = _engine.BuildOptions();
             var sig = opts.Signature();
             // Biblioteca compartida (sin re-escanear), o solo la carpeta elegida (F1).
             var ambito = Ambito;
             var tracks = PistasDelAmbito(_engine.Library.Tracks, ambito);
+            var editadas = VaciarSalvoEditadas(tracks);
             var donde = ambito == null ? "" : $" de «{NombreAmbito(ambito)}»";
             if (ambito != null) AmbitoTexto = TextoAmbito(ambito, tracks.Count);
             _engine.Logger.Head($"{(force ? "REANÁLISIS COMPLETO" : "Análisis")} de {tracks.Count} canciones{(ambito == null ? "" : $" de {ambito.Carpeta} (solo esa carpeta)")}"
@@ -510,6 +519,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                 // canciones que el usuario ya dio por terminadas. Para recuperarlas está
                 // "Olvidar aplicadas", en Ajustes, que es una decisión explícita.
                 if (_engine.Applied.Contains(t.FilePath)) { alreadyApplied++; continue; }
+                if (editadas.Contains(t.FilePath)) continue;   // ya está en la lista, con lo escrito a mano
                 // Nombre y tags ya dicen lo mismo y no le falta nada de lo que se escribe: consultarla
                 // solo gastaría tiempo y peticiones. También al reanalizar, igual que las aplicadas.
                 if (SeSalta(t, campos)) { yaCorrectas++; continue; }
@@ -735,6 +745,32 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         row.PropertyChanged += RowChanged;
     }
 
+    /// <summary>
+    /// Filas con celdas escritas a mano que han quedado fuera de la lista al limitarla a una carpeta, por
+    /// ruta: vuelven cuando la lista vuelva a abarcarlas.
+    /// </summary>
+    private readonly Dictionary<string, PreviewRow> _editadas = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Vacía la lista para rehacerla con <paramref name="tracks"/> y vuelve a poner las filas que el
+    /// usuario ha escrito a mano y no ha aplicado: ese texto solo está en la fila, y al cambiar el umbral
+    /// o analizar otra vez se perdía sin avisar. Se quedan aunque no lleguen al umbral. Devuelve sus rutas.
+    /// </summary>
+    private HashSet<string> VaciarSalvoEditadas(IEnumerable<Track> tracks)
+    {
+        foreach (var f in Rows.Where(f => f.Editada)) _editadas[f.Result.FilePath] = f;
+        Rows.Clear();
+        var puestas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_editadas.Count == 0) return puestas;
+        foreach (var t in tracks)
+            if (!_engine.Ignored.Contains(t.FilePath) && !_engine.Applied.Contains(t.FilePath) && _editadas.Remove(t.FilePath, out var fila))
+            {
+                Rows.Add(fila);
+                puestas.Add(t.FilePath);
+            }
+        return puestas;
+    }
+
     /// <summary>Al iniciar: rellena la previsualización SOLO con lo que ya hay en la caché (sin red).</summary>
     public void LoadCached()
     {
@@ -745,24 +781,24 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         var tracks = PistasDelAmbito(_engine.Library.Tracks, Ambito);
         if (Ambito != null) AmbitoTexto = TextoAmbito(Ambito, tracks.Count);
         var sig = _engine.BuildOptions().Signature();
-        Rows.Clear();
-        int loaded = 0;
+        var editadas = VaciarSalvoEditadas(tracks);
         var campos = _engine.BuildFields();
         var vistas = new List<ProcessResult>();
         foreach (var t in tracks)
         {
             if (_engine.Ignored.Contains(t.FilePath)) continue;   // descartada por el usuario
             if (_engine.Applied.Contains(t.FilePath)) continue;   // ya aplicada
+            if (editadas.Contains(t.FilePath)) continue;          // ya está en la lista, con lo escrito a mano
             // Lo analizado antes de existir esta regla sigue en la caché: sin esto, reaparecería.
             if (SeSalta(t, campos)) continue;
-            var c = _engine.Analysis.Get(t.FilePath, sig);
+            var c = _engine.Analysis.Get(t.FilePath, sig, _engine.Library.Sello(t.FilePath));
             if (c == null || c.Skip) continue;
             vistas.Add(c);
-            if (c.Found || c.CleanOnly) { if (AddRow(c, t)) loaded++; }
+            if (c.Found || c.CleanOnly) AddRow(c, t);
         }
         PodarMarcas(_engine.Marks, HuellasVigentes(vistas));
         RowsView.Refresh();
-        if (loaded > 0) Status = $"{loaded} propuestas cargadas de la caché. Pulsa Analizar para completar el resto.";
+        if (Rows.Count > 0) Status = $"{Rows.Count} propuestas cargadas de la caché. Pulsa Analizar para completar el resto.";
     }
 
     [RelayCommand]

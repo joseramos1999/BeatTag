@@ -1,3 +1,4 @@
+using Etiquetador.Core;
 using Etiquetador.Core.Pipeline;
 
 namespace Etiquetador.Tests;
@@ -31,6 +32,33 @@ public class AnalysisCacheTests
             System.Threading.Thread.Sleep(10);
             File.AppendAllText(mp3, "x");
             Assert.Null(c2.Get(mp3, "sigA"));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // Rellenar una lista con toda la biblioteca no mira el disco archivo por archivo: basta con lo que
+    // la biblioteca vio al leerlos. Si no coincide con lo del análisis, manda el disco.
+    [Fact]
+    public void Con_la_fecha_y_el_tamanio_que_vio_la_biblioteca_no_se_mira_el_disco()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var mp3 = Path.Combine(dir, "s.mp3");
+            Mp3Fixture.WriteMinMp3(mp3);
+            var escaneo = new ScanCache(Path.Combine(dir, "scan.json"));
+            Assert.Null(escaneo.Sello(mp3));
+            escaneo.Read(mp3);
+            var visto = escaneo.Sello(mp3);
+            var c = new AnalysisCache(Path.Combine(dir, "an.json"));
+            c.Set(mp3, "sig", Resultado(mp3));
+
+            Assert.NotNull(c.Get(mp3, "sig", (1, 1)));   // la biblioteca lo leyó antes de otro cambio
+            File.Delete(mp3);
+            Assert.NotNull(c.Get(mp3, "sig", visto));
+            Assert.Null(c.Get(mp3, "otra", visto));
+            Assert.Null(c.Get(mp3, "sig", (1, 1)));
+            Assert.Null(c.Get(mp3, "sig"));
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }

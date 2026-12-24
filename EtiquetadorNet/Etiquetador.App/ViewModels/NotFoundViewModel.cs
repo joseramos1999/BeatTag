@@ -125,7 +125,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
         foreach (var t in tracks)
         {
             if (_engine.Ignored.Contains(t.FilePath)) continue;
-            var r = _engine.Analysis.Get(t.FilePath, sig);
+            var r = _engine.Analysis.Get(t.FilePath, sig, _engine.Library.Sello(t.FilePath));
             if (r == null || r.Skip) continue;
             if (!r.Found && !r.CleanOnly)
                 Rows.Add(MakeRow(r, t));

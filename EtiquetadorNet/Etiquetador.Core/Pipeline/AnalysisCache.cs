@@ -30,12 +30,17 @@ public sealed class AnalysisCache
     public AnalysisCache(string file) { _file = file; Load(); }
 
     /// <summary>Resultado cacheado si el archivo no ha cambiado y la firma de opciones coincide; si no, null.</summary>
-    public ProcessResult? Get(string path, string sig)
+    /// <param name="visto">
+    /// La fecha y el tamaño con que la biblioteca leyó el archivo (<see cref="ScanCache.Sello"/>). Si son
+    /// los del análisis, no se mira el disco: es para rellenar una lista con toda la biblioteca desde el
+    /// hilo de la interfaz. MEDIDO con 20.000 archivos en un SSD: mirarlos uno a uno, 1.141-1.555 ms.
+    /// </param>
+    public ProcessResult? Get(string path, string sig, (long M, long S)? visto = null)
     {
         Entry? e;
         lock (_cerrojo) _map.TryGetValue(path, out e);
         if (e == null || e.Sig != sig) return null;
-        if (!Stat(path, out var m, out var s) || e.M != m || e.S != s) return null;
+        if (visto != (e.M, e.S) && (!Stat(path, out var m, out var s) || e.M != m || e.S != s)) return null;
         // Lo que guardó una versión anterior de las reglas sale ya puesto al día (sin red): sin
         // esto se aplicaría tal cual, sin las comprobaciones de ahora. Ver ResultadoAnterior.
         lock (_cerrojo)

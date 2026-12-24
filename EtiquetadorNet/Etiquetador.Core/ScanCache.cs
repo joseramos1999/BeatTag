@@ -131,6 +131,12 @@ public sealed class ScanCache
         return t;
     }
 
+    /// <summary>La fecha y el tamaño que tenía el archivo al leerlo, sin mirar el disco; null si no está en la caché.</summary>
+    public (long M, long S)? Sello(string path)
+    {
+        lock (_cerrojo) return _map.TryGetValue(path, out var e) ? (e.M, e.S) : null;
+    }
+
     /// <summary>
     /// La entrada de un archivo que la aplicación acaba de mover (Organizar por género) pasa a su ruta
     /// nueva, con su fecha y su tamaño: mover un archivo dentro de la misma unidad no cambia ninguno de

@@ -157,6 +157,9 @@ public sealed class LibraryStore
     /// <summary>Guarda la caché de escaneo si ha cambiado. "" o el motivo del fallo.</summary>
     public string GuardarCache() => _cache.Save();
 
+    /// <summary>Fecha y tamaño con que se leyó cada archivo, para no volver a mirarlos en el disco (ver <see cref="ScanCache.Sello"/>).</summary>
+    public (long M, long S)? Sello(string ruta) => _cache.Sello(ruta);
+
     /// <summary>
     /// Cómo ha ido un intento de añadir carpeta. El <see cref="Aviso"/> interesa incluso cuando sí
     /// se añade: puede haber absorbido otras, y eso hay que contarlo en vez de hacerlo callando.

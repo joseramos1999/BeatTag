@@ -185,4 +185,70 @@ public class EnriquecerEdicionTests : IDisposable
         Assert.Equal(new[] { "b.mp3", "c sugerida.mp3" }, EnDisco());
         Assert.Equal("Aplicadas 1 de 2 · 1 sin poder escribir", vm.Status);
     });
+
+    // ---------------------------------------------------------------- cambiar el umbral y volver a analizar
+
+    [Fact]
+    public Task Cambiar_el_umbral_conserva_lo_escrito_a_mano_y_no_mira_el_disco() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var (vm, _) = await MontarAsync("a.mp3", "b.mp3");
+        File.Delete(Ruta("b.mp3"));   // si se mirara el disco, no volvería a salir
+        var fila = Fila(vm, "a.mp3");
+        fila.Title = "A MANO";
+        fila.New = "Mi nombre.mp3";
+        fila.Apply = false;
+
+        vm.MinChangeIndex = 8;   // por encima de las dos propuestas
+
+        Assert.Same(fila, Assert.Single(vm.Rows));   // la editada se queda aunque no llegue al umbral
+        Assert.Equal(("A MANO", "Mi nombre.mp3", false), (fila.Title, fila.New, fila.Apply));
+        Assert.Equal((0, 0), (vm.Marcadas, vm.RenombradosPendientes));
+
+        vm.MinChangeIndex = 0;
+        Assert.Equal(new[] { "a.mp3", "b.mp3" }, vm.Rows.Select(r => r.Old));
+        Assert.Equal("A MANO", Fila(vm, "a.mp3").Title);
+
+        fila.Apply = true;
+        Assert.Equal((2, 2), (vm.Marcadas, vm.RenombradosPendientes));
+    });
+
+    // Ver solo una carpeta deja fuera lo escrito en las demás: vuelve al verlas todas.
+    [Fact]
+    public Task Limitar_la_lista_a_una_carpeta_no_pierde_lo_escrito_en_otra() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var (vm, _) = await MontarAsync("a.mp3", Path.Combine("sub", "b.mp3"));
+        Fila(vm, "a.mp3").Title = "A MANO";
+        var solo = new AmbitoAnalisis(Path.Combine(Musica, "sub"), Musica);
+
+        await vm.AnalizarAmbitoAsync(solo, marcarRaiz: false);
+        Assert.Equal("b.mp3", Assert.Single(vm.Rows).Old);
+        vm.VerTodasCommand.Execute(null);
+        Assert.Equal("A MANO", Fila(vm, "a.mp3").Title);
+
+        // Si entretanto se sustituye el archivo, lo escrito era para el anterior.
+        await vm.AnalizarAmbitoAsync(solo, marcarRaiz: false);
+        vm.RetirarFilasDe(new[] { Ruta("a.mp3") });
+        vm.VerTodasCommand.Execute(null);
+        Assert.Equal("a nueva", Fila(vm, "a.mp3").Title);
+    });
+
+    // Con la caché, analizar otra vez da la misma propuesta: lo corregido a mano no se tira.
+    [Fact]
+    public Task Analizar_otra_vez_conserva_lo_escrito_a_mano() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var (vm, _) = await MontarAsync("a.mp3", "b.mp3");
+        Fila(vm, "a.mp3").Title = "A MANO";
+
+        await vm.AnalyzeAsync();
+
+        Assert.Equal(new[] { "A MANO", "b nueva" }, vm.Rows.Select(r => r.Title));
+
+        // Tampoco si se cancela antes de llegar a ella.
+        Fila(vm, "b.mp3").Title = "TAMBIÉN A MANO";
+        vm.Rows.CollectionChanged += (_, e) => { if (e.NewItems != null) vm.CancelCommand.Execute(null); };
+        await vm.AnalyzeAsync();
+
+        Assert.StartsWith("Análisis cancelado", vm.Status);
+        Assert.Equal(new[] { "A MANO", "TAMBIÉN A MANO" }, vm.Rows.Select(r => r.Title));
+    });
 }
