@@ -51,4 +51,25 @@ public class FuentesDelAnalisisTests : IDisposable
         Assert.StartsWith(fuente == "Deezer" ? "https://api.deezer.com" : fuente == "iTunes" ? "https://itunes" : "https://accounts.spotify", _m.Red.Pedidas[0]);
         Assert.Equal(fuente == "Spotify" ? "ok" : "off", r.SpDiag);
     }
+
+    // Con Spotify en pausa por sus 429 no se le pregunta: guardarla como «no encontrada» la cerraba.
+    [Fact]
+    public async Task Con_Spotify_en_pausa_la_cancion_cuenta_como_no_preguntada()
+    {
+        _m.Red.Responde("accounts.spotify.com/api/token", Token)
+              .Responde("api.spotify.com/v1/search", "{}", HttpStatusCode.TooManyRequests);
+        var procesador = Procesador();
+        var opciones = new ProcessOptions { Deezer = false, Spotify = true, SpotifyId = "id", SpotifySecret = "secreto" };
+        ProcessResult r;
+        var n = 0;
+        do r = await procesador.ProcessAsync(Cancion($"Artista - Tema {n}.mp3"), isAcapella: false, opciones);
+        while (r.SpDiag != "blocked" && ++n < 20);
+        Assert.Equal("blocked", r.SpDiag);
+
+        var pedidas = _m.Red.Pedidas.Count;
+        r = await procesador.ProcessAsync(Cancion("Otro - Distinta.mp3"), isAcapella: false, opciones);
+
+        Assert.Equal(pedidas, _m.Red.Pedidas.Count);
+        Assert.True(r.IncompletoPorLaRed);
+    }
 }
