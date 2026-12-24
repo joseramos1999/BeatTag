@@ -28,8 +28,10 @@ public sealed class ScanCache
         /// Un AIFF ya leído con el lector de cabecera (<see cref="LectorAiff"/>), saliera o no su
         /// frecuencia. Uno dañado, o que no es AIFF de verdad, sigue con frecuencia 0: sin esta marca
         /// se releía en cada escaneo y obligaba a reescribir entera la caché (15-20k entradas). Las
-        /// guardadas antes de ese lector no la llevan, y esas sí se releen, una vez. Solo se escribe
-        /// en los AIFF, para no engordar el archivo.
+        /// guardadas antes de ese lector no la llevan, y esas sí se releen, una vez.
+        /// En un OGG o un Opus, que ya se leyó su tonalidad (antes salía siempre vacía, ver
+        /// <see cref="Pipeline.Tagging.SinAgrupar"/>): sin la marca y sin tonalidad, se relee una vez.
+        /// Solo se escribe en esos formatos, para no engordar el archivo.
         /// </summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool La { get; set; }
@@ -83,6 +85,8 @@ public sealed class ScanCache
     /// </summary>
     private static bool BpmDudoso(Entry e) => !e.Bi && (e.Bp == 0 || e.Bp > BpmAltoDudoso);
 
+    private static bool EsOgg(string ruta) => Path.GetExtension(ruta).ToLowerInvariant() is ".ogg" or ".opus";
+
     private readonly string _file;
     private Dictionary<string, Entry> _map = new(StringComparer.OrdinalIgnoreCase);
     private bool _dirty;
@@ -127,7 +131,7 @@ public sealed class ScanCache
         Entry? e;
         lock (_cerrojo) _map.TryGetValue(path, out e);
         if (e != null && e.M == m && e.S == s && !(e.Sr == 0 && !e.La && LectorAiff.EsAiff(path))
-            && !BpmDudoso(e) && !(Vacia(e) && !e.Va))
+            && !(string.IsNullOrEmpty(e.Ke) && !e.La && EsOgg(path)) && !BpmDudoso(e) && !(Vacia(e) && !e.Va))
             return Pista(path, e);
 
         // Leer el archivo, fuera del cerrojo: es lo que tarda.
@@ -137,7 +141,7 @@ public sealed class ScanCache
         {
             M = m, S = s, Ti = t.Title, Ar = t.Artist, Al = t.Album, Ge = t.Genre,
             Yr = t.Year, Bp = t.Bpm, Ke = t.Key, Du = t.DurationSeconds, Br = t.Bitrate, Sr = t.SampleRate, Ch = t.Channels,
-            La = LectorAiff.EsAiff(path),   // ReadTrack ya prueba el lector de cabecera con los AIFF
+            La = LectorAiff.EsAiff(path) || EsOgg(path),   // ReadTrack ya prueba el lector de cabecera con los AIFF
             Bi = t.Bpm == 0 || t.Bpm > BpmAltoDudoso,   // y el BPM con BpmEtiqueta: ya no hay que releerlo
         };
         nueva.Va = Vacia(nueva);
@@ -147,6 +151,12 @@ public sealed class ScanCache
             _dirty = true;
         }
         return t;
+    }
+
+    /// <summary>La fecha y el tamaño que tenía el archivo al leerlo, sin mirar el disco; null si no está en la caché.</summary>
+    public (long M, long S)? Sello(string path)
+    {
+        lock (_cerrojo) return _map.TryGetValue(path, out var e) ? (e.M, e.S) : null;
     }
 
     /// <summary>La fecha y el tamaño con que se valida una entrada; (0, 0) si no se pueden saber.</summary>

@@ -42,6 +42,19 @@ public sealed class ProcessResult
     /// usuario cambia el BPM en la tabla, deja de coincidir y se escribe el suyo.
     /// </summary>
     public string BpmCatalogo { get; set; } = "";
+
+    /// <summary>
+    /// Los campos que el usuario ha escrito a mano en la tabla («Title», «Year»…), o null. Se escriben
+    /// aunque el archivo ya tenga esa etiqueta y «Sobrescribir» esté desactivado (ver Tagging). Solo los
+    /// lleva la copia que se aplica (PreviewRow.ParaAplicar), nunca la propuesta de la caché.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public HashSet<string>? Editados { get; set; }
+
+    public bool EsEditado(string campo) => Editados?.Contains(campo) == true;
+
+    public ProcessResult Copia() => (ProcessResult)MemberwiseClone();
+
     public bool Found { get; set; }
     public bool GenreOnly { get; set; }
     public string Source { get; set; } = "-";
@@ -56,7 +69,7 @@ public sealed class ProcessResult
     public string Remixer { get; set; } = "";
 
     /// <summary>
-    /// Lo que se escribe en el tag Remixer (TPE4 en ID3, REMIXER en Vorbis y MP4): solo la persona
+    /// Lo que se escribe en el tag Remixer (TPE4 en ID3, REMIXEDBY en Vorbis): solo la persona
     /// que firma la versión, ya comprobada. Vacío = no se toca ese tag.
     ///
     /// Va aparte de <see cref="Remixer"/> por la caché de análisis: las versiones anteriores guardaban

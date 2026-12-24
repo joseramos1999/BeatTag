@@ -205,7 +205,7 @@ public static class LibraryScanner
                 Genre = file.Tag.JoinedGenres,
                 Year = file.Tag.Year,
                 Bpm = BpmEtiqueta.Leer(file.Tag),   // no Tag.BeatsPerMinute: depende de la configuración regional
-                Key = file.Tag.InitialKey,
+                Key = Pipeline.Tagging.SinAgrupar(file.Tag).InitialKey,
                 DurationSeconds = (int)file.Properties.Duration.TotalSeconds,
                 Bitrate = file.Properties.AudioBitrate,
                 SampleRate = file.Properties.AudioSampleRate,

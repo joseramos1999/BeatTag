@@ -1420,14 +1420,15 @@ public sealed class UndoEngine
     // archivo había vuelto entero. Lo mismo si el usuario lo había devuelto a mano a como estaba.
     private static (bool restored, bool skipped) RestoreField(TagLib.Tag tag, string name, FieldChange fc)
     {
+        var propia = Tagging.SinAgrupar(tag);   // en OGG y Opus, la que tiene tonalidad, remixer e ISRC
         switch (name)
         {
             case "Title": return Texto(tag.Title, fc, v => tag.Title = v);
             case "Album": return Texto(tag.Album, fc, v => tag.Album = v);
             case "Comment": return Texto(tag.Comment, fc, v => tag.Comment = v);           // ficha de DJ volcada al comentario
-            case "Key": return Texto(tag.InitialKey, fc, v => tag.InitialKey = v);         // clave musical (importación de rekordbox)
-            case "Remixer": return Texto(tag.RemixedBy, fc, v => tag.RemixedBy = v);       // quién firma la versión (TPE4), lo escribe Tagging junto al título
-            case Tagging.IsrcField: return Texto(tag.ISRC, fc, v => tag.ISRC = v);         // ISRC del catálogo (C14), solo si el usuario lo activó en Ajustes
+            case "Key": return Texto(propia.InitialKey, fc, v => propia.InitialKey = v);   // clave musical (importación de rekordbox)
+            case "Remixer": return Texto(propia.RemixedBy, fc, v => propia.RemixedBy = v); // quién firma la versión (TPE4), lo escribe Tagging junto al título
+            case Tagging.IsrcField: return Texto(propia.ISRC, fc, v => propia.ISRC = v);   // ISRC del catálogo (C14), solo si el usuario lo activó en Ajustes
             case "Artist": return Lista(tag.Performers, fc, v => tag.Performers = v);
             case "Genre": return Lista(tag.Genres, fc, v => tag.Genres = v);
             case "Year": return Numero(tag.Year, fc, v => tag.Year = v);

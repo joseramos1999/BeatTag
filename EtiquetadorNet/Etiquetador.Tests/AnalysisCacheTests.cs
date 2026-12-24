@@ -1,3 +1,4 @@
+using Etiquetador.Core;
 using Etiquetador.Core.Pipeline;
 
 namespace Etiquetador.Tests;
@@ -31,6 +32,64 @@ public class AnalysisCacheTests
             System.Threading.Thread.Sleep(10);
             File.AppendAllText(mp3, "x");
             Assert.Null(c2.Get(mp3, "sigA"));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // Rellenar una lista con toda la biblioteca no mira el disco archivo por archivo: basta con lo que
+    // la biblioteca vio al leerlos. Si no coincide con lo del análisis, manda el disco.
+    [Fact]
+    public void Con_la_fecha_y_el_tamanio_que_vio_la_biblioteca_no_se_mira_el_disco()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var mp3 = Path.Combine(dir, "s.mp3");
+            Mp3Fixture.WriteMinMp3(mp3);
+            var escaneo = new ScanCache(Path.Combine(dir, "scan.json"));
+            Assert.Null(escaneo.Sello(mp3));
+            escaneo.Read(mp3);
+            var visto = escaneo.Sello(mp3);
+            var c = new AnalysisCache(Path.Combine(dir, "an.json"));
+            c.Set(mp3, "sig", Resultado(mp3));
+
+            Assert.NotNull(c.Get(mp3, "sig", (1, 1)));   // la biblioteca lo leyó antes de otro cambio
+            File.Delete(mp3);
+            Assert.NotNull(c.Get(mp3, "sig", visto));
+            Assert.Null(c.Get(mp3, "otra", visto));
+            Assert.Null(c.Get(mp3, "sig", (1, 1)));
+            Assert.Null(c.Get(mp3, "sig"));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // Descartar una canción guarda la caché mientras el análisis añade resultados en otro hilo: el
+    // guardado fallaba con «Collection was modified» y dejaba un aviso en pantalla.
+    [Fact]
+    public async Task Se_puede_guardar_mientras_otro_hilo_aniade_y_quita_resultados()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var rutas = Enumerable.Range(1, 300).Select(i => Path.Combine(dir, $"{i}.mp3")).ToList();
+            foreach (var p in rutas) File.WriteAllText(p, "");
+            var c = new AnalysisCache(Path.Combine(dir, "an.json"));
+
+            foreach (var p in rutas) c.Set(p, "sig", Resultado(p));
+
+            var guardado = false;
+            var analisis = Task.Run(() =>
+            {
+                while (!Volatile.Read(ref guardado))
+                    foreach (var p in rutas) { c.Remove(p); c.Set(p, "sig", Resultado(p)); }
+            });
+            var errores = new List<string>();
+            for (var i = 0; i < 40; i++) errores.Add(c.Save());
+            Volatile.Write(ref guardado, true);
+            await analisis;
+
+            Assert.All(errores, e => Assert.Equal("", e));
+            Assert.Equal(rutas.Count, c.Count);
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
