@@ -254,11 +254,17 @@
                 <ListBox Name="LogList" ItemsSource="{Binding Log}" FontFamily="Consolas,monospace" FontSize="12">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <TextBlock Text="{Binding Hora}" Foreground="{DynamicResource TextoSecundario}" />
-                                <TextBlock Text="{Binding Message}" Foreground="{Binding Color}"
-                                           FontWeight="{Binding Peso}" TextWrapping="Wrap" />
-                            </StackPanel>
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Left" Text="{Binding Hora}" Margin="0,0,6,0" Foreground="{DynamicResource LogDim}" />
+                                <TextBlock Text="{Binding Message}" FontWeight="{Binding Peso}" TextWrapping="Wrap">
+                                    <TextBlock.Foreground>
+                                        <MultiBinding Converter="{x:Static vm:LogLine.Pincel}">
+                                            <Binding Path="Kind" />
+                                            <Binding Path="$parent[ListBox].ActualThemeVariant" />
+                                        </MultiBinding>
+                                    </TextBlock.Foreground>
+                                </TextBlock>
+                            </DockPanel>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>

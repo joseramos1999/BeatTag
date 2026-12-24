@@ -36,7 +36,17 @@
             <!-- Navegación lateral -->
             <SolidColorBrush x:Key="NavFondo"    Color="#F9FAFB" />
             <SolidColorBrush x:Key="NavActivo"   Color="#EDE9FE" />
-            <SolidColorBrush x:Key="NavGrupo"    Color="#9CA3AF" />
+            <SolidColorBrush x:Key="NavGrupo"    Color="#6B7280" />
+
+            <!-- Registro de Ajustes: un color por tipo de línea (LogKind) -->
+            <SolidColorBrush x:Key="LogDefault" Color="#4B5563" />
+            <SolidColorBrush x:Key="LogClean"   Color="#4B5563" />
+            <SolidColorBrush x:Key="LogDim"     Color="#5F6673" />
+            <SolidColorBrush x:Key="LogOk"      Color="#166534" />
+            <SolidColorBrush x:Key="LogNo"      Color="#92400E" />
+            <SolidColorBrush x:Key="LogErr"     Color="#B91C1C" />
+            <SolidColorBrush x:Key="LogHead"    Color="#1D4ED8" />
+            <SolidColorBrush x:Key="LogSum"     Color="#1D4ED8" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Dark">
@@ -58,6 +68,15 @@
             <SolidColorBrush x:Key="NavFondo"    Color="#1C1C20" />
             <SolidColorBrush x:Key="NavActivo"   Color="#3B2E63" />
             <SolidColorBrush x:Key="NavGrupo"    Color="#8B8B93" />
+
+            <SolidColorBrush x:Key="LogDefault" Color="#C4C4CC" />
+            <SolidColorBrush x:Key="LogClean"   Color="#C4C4CC" />
+            <SolidColorBrush x:Key="LogDim"     Color="#A1A1AA" />
+            <SolidColorBrush x:Key="LogOk"      Color="#4ADE80" />
+            <SolidColorBrush x:Key="LogNo"      Color="#FBBF24" />
+            <SolidColorBrush x:Key="LogErr"     Color="#F87171" />
+            <SolidColorBrush x:Key="LogHead"    Color="#93C5FD" />
+            <SolidColorBrush x:Key="LogSum"     Color="#93C5FD" />
         </ResourceDictionary>
 
     </ResourceDictionary.ThemeDictionaries>
@@ -68,7 +87,6 @@
     -->
     <x:Double x:Key="FilaAltura">34</x:Double>
 
-</ResourceDictionary>
     <!--
         El tema reserva 32 píxeles en cada cabecera para la flecha de orden, aunque la columna no esté
         ordenada: en las estrechas no quedaba sitio para el nombre («Año» se leía «A»). A 0, la flecha
@@ -76,3 +94,4 @@
     -->
     <x:Double x:Key="DataGridSortIconMinWidth">0</x:Double>
 
+</ResourceDictionary>

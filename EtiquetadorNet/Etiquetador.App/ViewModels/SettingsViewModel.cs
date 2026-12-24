@@ -3,7 +3,10 @@ using System.Collections.ObjectModel;
 using System.Collections.Generic;
 using System.Linq;
 
+using Avalonia;
+using Avalonia.Data.Converters;
 using Avalonia.Media;
+using Avalonia.Styling;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,15 +27,13 @@ public sealed record LogLine(DateTime Time, string Message, LogKind Kind)
 {
     public string Hora => Time.ToString("HH:mm:ss");
 
-    public IBrush Color => Kind switch
-    {
-        LogKind.Err => new SolidColorBrush(Avalonia.Media.Color.FromRgb(0xDC, 0x26, 0x26)),   // rojo
-        LogKind.No => new SolidColorBrush(Avalonia.Media.Color.FromRgb(0xD9, 0x77, 0x06)),    // ámbar
-        LogKind.Ok => new SolidColorBrush(Avalonia.Media.Color.FromRgb(0x16, 0xA3, 0x4A)),    // verde
-        LogKind.Sum or LogKind.Head => new SolidColorBrush(Avalonia.Media.Color.FromRgb(0x25, 0x63, 0xEB)), // azul
-        LogKind.Dim => new SolidColorBrush(Avalonia.Media.Color.FromRgb(0x9C, 0xA3, 0xAF)),   // gris
-        _ => Brushes.Gray,
-    };
+    /// <summary>
+    /// El color de la línea, según su tipo y el tema con el que se pinta («LogErr», «LogOk»… de
+    /// Tema.axaml): un mismo color no se lee bien sobre blanco y sobre gris oscuro.
+    /// </summary>
+    public static readonly IMultiValueConverter Pincel = new FuncMultiValueConverter<object?, IBrush?>(v =>
+        v.ToList() is [LogKind tipo, ThemeVariant tema] && Application.Current?.TryGetResource("Log" + tipo, tema, out var pincel) == true
+            ? pincel as IBrush : Brushes.Gray);
 
     public FontWeight Peso => Kind is LogKind.Sum or LogKind.Head ? FontWeight.SemiBold : FontWeight.Normal;
 }
