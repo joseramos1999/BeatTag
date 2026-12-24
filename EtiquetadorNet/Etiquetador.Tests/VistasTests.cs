@@ -259,34 +259,86 @@ public class VistasTests : IDisposable
 
     // Se abre buscando el nombre del archivo; si se corrige y se pulsa Intro antes de que responda, no puede
     // quedar elegida una canción de lo que había antes.
-    [Fact]
-    public async Task Lo_que_se_escribe_durante_la_busqueda_inicial_tambien_se_busca()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Lo_que_se_escribe_durante_la_busqueda_inicial_tambien_se_busca(bool fallaLaInicial)
     {
         var pedidas = new List<string>();
         var primera = new TaskCompletionSource();
-        var d = (SearchDialog)RuntimeHelpers.GetUninitializedObject(typeof(SearchDialog));   // la ventana de verdad pide plataforma gráfica
-        d.ArtistBox = new TextBox();
-        d.TitleBox = new TextBox { Text = "pista01" };
-        d.SearchBtn = new Button();
-        d.SearchStatus = new TextBlock();
-        d.Results = new ListBox();
-        d.UseSelectedBtn = new Button();
-        typeof(SearchDialog).GetField("_svc", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(d, new SearchServices(
-            async (_, titulo) =>
-            {
-                pedidas.Add(titulo);
-                if (pedidas.Count == 1) await primera.Task;
-                return [new Candidate("Deezer", "", titulo, "", "", 0)];
-            }, null!, null!));
+        var d = Reanalizar(pedidas, primera.Task);
 
         var inicial = d.RunSearchAsync();
         d.TitleBox.Text = "Tití Me Preguntó";
         await d.RunSearchAsync();
-        primera.SetResult();
+        if (fallaLaInicial) primera.SetException(new HttpRequestException("sin conexión")); else primera.SetResult();
         await inicial;
 
         Assert.Equal(["pista01", "Tití Me Preguntó"], pedidas);
         Assert.Equal("Tití Me Preguntó", Assert.Single(d.Results.ItemsSource!.Cast<Candidate>()).Title);
+        Assert.StartsWith("1 coincidencias", d.SearchStatus.Text);
+    }
+
+    // Mientras corría esa búsqueda, «Usar enlace» y «Identificar por huella» no hacían nada ni lo decían.
+    [Fact]
+    public async Task El_enlace_y_la_huella_no_esperan_a_la_busqueda_inicial()
+    {
+        var pedidas = new List<string>();
+        var primera = new TaskCompletionSource();
+        var huella = new TaskCompletionSource<LinkResolver.Result>();
+        var enlaces = new List<string>();
+        var d = Reanalizar(pedidas, primera.Task, url => { enlaces.Add(url); return Task.FromResult(new LinkResolver.Result(null, "No es una canción.")); }, () => huella.Task);
+        var inicial = d.RunSearchAsync();
+
+        d.LinkBox.Text = "https://www.deezer.com/track/1";
+        await d.UseLinkAsync();
+        Assert.Equal(["https://www.deezer.com/track/1"], enlaces);
+        Assert.Equal("⚠ No es una canción.", d.LinkStatus.Text);
+
+        var identificar = d.IdentificarAsync();
+        primera.SetResult();
+        await inicial;
+        Assert.StartsWith("Analizando el audio", d.SearchStatus.Text);   // la inicial ha terminado; la huella, no
+
+        huella.SetResult(new(new Candidate("AcoustID", "Bad Bunny", "Tití Me Preguntó", "", "", 0), ""));
+        await identificar;
+        Assert.Equal(["pista01", "Tití Me Preguntó"], pedidas);
+        Assert.StartsWith("1 coincidencias", d.SearchStatus.Text);
+    }
+
+    [Fact]
+    public async Task La_busqueda_inicial_no_tapa_el_aviso_de_la_huella()
+    {
+        var primera = new TaskCompletionSource();
+        var d = Reanalizar([], primera.Task, huella: () => Task.FromResult(new LinkResolver.Result(null, "No se reconoce.")));
+
+        var inicial = d.RunSearchAsync();
+        await d.IdentificarAsync();
+        primera.SetResult();
+        await inicial;
+
+        Assert.Equal("⚠ No se reconoce.", d.SearchStatus.Text);
+        Assert.Single(d.Results.ItemsSource!.Cast<Candidate>());
+    }
+
+    // La ventana de verdad pide plataforma gráfica: se crea sin constructor y con los controles que usa.
+    private static SearchDialog Reanalizar(List<string> pedidas, Task primera, Func<string, Task<LinkResolver.Result>>? enlace = null, Func<Task<LinkResolver.Result>>? huella = null)
+    {
+        var d = (SearchDialog)RuntimeHelpers.GetUninitializedObject(typeof(SearchDialog));
+        d.ArtistBox = new TextBox();
+        d.TitleBox = new TextBox { Text = "pista01" };
+        d.LinkBox = new TextBox();
+        (d.SearchBtn, d.FpBtn, d.LinkBtn, d.UseSelectedBtn) = (new Button(), new Button(), new Button(), new Button());
+        (d.SearchStatus, d.LinkStatus) = (new TextBlock(), new TextBlock());
+        d.Results = new ListBox();
+        typeof(SearchDialog).GetField("_svc", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(d, new SearchServices(
+            async (_, titulo) =>
+            {
+                pedidas.Add(titulo);
+                if (pedidas.Count == 1) await primera;
+                return [new Candidate("Deezer", "", titulo, "", "", 0)];
+            }, enlace!, huella!));
+        return d;
     }
 
     // --- Lectores de pantalla ---

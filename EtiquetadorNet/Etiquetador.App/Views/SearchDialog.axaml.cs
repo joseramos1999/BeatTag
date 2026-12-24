@@ -31,6 +31,7 @@ public partial class SearchDialog : Window
     private SearchTerms? _result;
     private bool _busy;
     private bool _repetir;   // se pidió otra búsqueda con una en marcha
+    private const string Buscando = "Buscando…";
 
     public SearchDialog() => InitializeComponent();
 
@@ -65,24 +66,27 @@ public partial class SearchDialog : Window
         // Al abrir ya se busca sola con el nombre del archivo: si mientras tanto se corrige y se pulsa
         // Intro, se busca también lo escrito y solo se enseña eso. Antes no se hacía nada y quedaba
         // elegida la primera coincidencia de lo que había antes.
+        SearchStatus.Text = Buscando;
         if (_busy) { _repetir = true; return; }
         _busy = true;
         SearchBtn.IsEnabled = false;
-        SearchStatus.Text = "Buscando…";
         Results.ItemsSource = null;
         UseSelectedBtn.IsEnabled = false;
         try
         {
-            IReadOnlyList<Candidate> items;
+            IReadOnlyList<Candidate> items = [];
             do
             {
                 _repetir = false;
-                items = await _svc.Find(ArtistBox.Text ?? "", TitleBox.Text ?? "");
+                try { items = await _svc.Find(ArtistBox.Text ?? "", TitleBox.Text ?? ""); }
+                catch when (_repetir) { }   // era la búsqueda de antes; falta la de lo escrito
             } while (_repetir);
             Results.ItemsSource = items;
-            SearchStatus.Text = items.Count == 0
-                ? "Sin coincidencias. Prueba otra grafía."
-                : $"{items.Count} coincidencias — elige una o usa lo escrito.";
+            // Si la huella ha escrito algo entretanto (que analiza, o que no la reconoce), se deja a la vista.
+            if (SearchStatus.Text == Buscando)
+                SearchStatus.Text = items.Count == 0
+                    ? "Sin coincidencias. Prueba otra grafía."
+                    : $"{items.Count} coincidencias — elige una o usa lo escrito.";
             if (items.Count > 0) Results.SelectedIndex = 0;
         }
         catch (Exception e) { SearchStatus.Text = "Error al buscar: " + e.Message; }
@@ -92,10 +96,11 @@ public partial class SearchDialog : Window
     private async void Search_Click(object? sender, RoutedEventArgs e) => await RunSearchAsync();
 
     // Identifica por el AUDIO: no depende del nombre, ideal para las pistas imposibles.
-    private async void Fingerprint_Click(object? sender, RoutedEventArgs e)
+    private async void Fingerprint_Click(object? sender, RoutedEventArgs e) => await IdentificarAsync();
+
+    internal async Task IdentificarAsync()
     {
-        if (_svc == null || _busy) return;
-        _busy = true;
+        if (_svc == null) return;
         FpBtn.IsEnabled = false;
         SearchStatus.Text = "Analizando el audio… (puede tardar unos segundos)";
         try
@@ -107,26 +112,25 @@ public partial class SearchDialog : Window
                 // que puedas ver y elegir la versión concreta.
                 ArtistBox.Text = c.Artist;
                 TitleBox.Text = c.Title;
-                SearchStatus.Text = $"Huella: {c.Artist} — {c.Title}. Elige la versión.";
-                _busy = false;
                 await RunSearchAsync();
                 return;
             }
             SearchStatus.Text = "⚠ " + res.Error;
         }
         catch (Exception ex) { SearchStatus.Text = "⚠ " + ex.Message; }
-        finally { _busy = false; FpBtn.IsEnabled = true; }
+        finally { FpBtn.IsEnabled = true; }
     }
 
     // --- Enlace directo ---
 
-    private async Task UseLinkAsync()
+    // Ni el enlace ni la huella esperan a la búsqueda por nombre: al abrir hay siempre una en marcha, y
+    // pulsarlos entonces no hacía nada.
+    internal async Task UseLinkAsync()
     {
-        if (_svc == null || _busy) return;
+        if (_svc == null || !LinkBtn.IsEnabled) return;   // ya se está leyendo uno (con Intro no lo impide el botón)
         var url = (LinkBox.Text ?? "").Trim();
         if (url.Length == 0) { LinkStatus.Text = "Pega primero un enlace."; return; }
 
-        _busy = true;
         LinkBtn.IsEnabled = false;
         LinkStatus.Text = "Leyendo el enlace…";
         try
@@ -142,7 +146,7 @@ public partial class SearchDialog : Window
             LinkStatus.Text = "⚠ " + res.Error;
         }
         catch (Exception e) { LinkStatus.Text = "⚠ No se pudo leer el enlace: " + e.Message; }
-        finally { _busy = false; LinkBtn.IsEnabled = true; }
+        finally { LinkBtn.IsEnabled = true; }
     }
 
     private async void UseLink_Click(object? sender, RoutedEventArgs e) => await UseLinkAsync();
