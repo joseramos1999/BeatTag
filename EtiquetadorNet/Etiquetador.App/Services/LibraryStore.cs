@@ -530,7 +530,7 @@ public sealed class LibraryStore
                 noDisponibles.Add((root, recorrido.Motivo));
                 continue;
             }
-            recorridas.Add(root);
+            var suyas = new List<Track>();
             foreach (var path in recorrido.Archivos)
             {
                 // Cada archivo, una sola vez. Contarlo dos veces por estar bajo dos raíces
@@ -541,8 +541,22 @@ public sealed class LibraryStore
 
                 var t = _cache.Read(path);   // caché por fecha+tamaño (rápido si no cambió)
                 t.Folder = root;
-                acc.Add(t);
+                suyas.Add(t);
             }
+
+            // Un disco externo se puede desconectar con la lista de archivos ya hecha: lo leído de él son
+            // canciones vacías, o las de la caché. Cuenta como no disponible, y sus rutas no pueden quedar
+            // entre las vistas: Publicar conserva las canciones de antes que no se han visto.
+            if (!Directory.Exists(root))
+            {
+                const string motivo = "ha dejado de estar disponible durante la lectura";
+                Log?.Err($"Carpeta no disponible: {root} ({motivo})");
+                noDisponibles.Add((root, motivo));
+                seen.ExceptWith(suyas.Select(t => t.FilePath));
+                continue;
+            }
+            recorridas.Add(root);
+            acc.AddRange(suyas);
         }
 
         // Solo dentro de las carpetas recorridas de verdad: lo de una que no estaba se conserva.

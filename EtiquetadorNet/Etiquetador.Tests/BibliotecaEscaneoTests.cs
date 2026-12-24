@@ -250,6 +250,36 @@ public class BibliotecaEscaneoTests : IDisposable
         Assert.Equal(_b, store.Tracks.Single(t => t.FileName == "b1.mp3").Folder);
     }
 
+    // El disco se desconecta con la lista de archivos ya hecha y las canciones a medio leer: se
+    // publicaban vacías, sin aviso, y la caché buena se quedaba también vacía.
+    [Fact]
+    public async Task Si_el_disco_se_desconecta_mientras_se_lee_se_conserva_lo_de_antes()
+    {
+        var externo = Path.Combine(_raiz, "USB");
+        Directory.CreateDirectory(externo);
+        var u1 = Path.Combine(externo, "u1.mp3");
+        Mp3Fixture.WriteMinMp3(u1);
+        Mp3Fixture.SetTags(u1, "Provenza", "Karol G", null);
+        var desconectar = false;
+        CarpetaRecorrida Recorrer(string r)
+        {
+            var leida = LibraryScanner.Recorrer(r);
+            if (desconectar && r == externo) Directory.Move(externo, externo + "_desenchufado");
+            return leida;
+        }
+        var store = Montar(Recorrer, _a, externo);
+        await store.ScanAsync();
+        Assert.Equal("Provenza", store.Tracks.Single(t => t.FilePath == u1).Title);
+
+        desconectar = true;
+        await store.ScanAsync();
+
+        Assert.Equal("Provenza", store.Tracks.Single(t => t.FilePath == u1).Title);
+        Assert.Equal(externo, Assert.Single(store.NoDisponibles).Raiz);
+        Assert.Equal(3, store.Tracks.Count);
+        Assert.Equal("Provenza", new ScanCache(CacheFile).Guardadas(p => p == u1 ? externo : null).Single().Title);
+    }
+
     // --- Arranque sin bloquear (M12) ---
 
     [Fact]
