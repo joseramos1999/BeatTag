@@ -50,7 +50,7 @@ public sealed class IgnoreList
     private readonly HashSet<string> _quitadas = new(System.StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// El archivo se ha movido (Organizar por género, o deshacerlo): si estaba en la lista, pasa a su
+    /// El archivo se ha movido o renombrado (o se ha deshecho): si estaba en la lista, pasa a su
     /// ruta nueva. Devuelve si estaba. Sin esto, MEDIDO en una biblioteca real, se perdían 296
     /// aplicadas (Enriquecer las volvía a proponer) y 80 descartadas al organizarla.
     /// </summary>

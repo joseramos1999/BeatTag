@@ -203,9 +203,10 @@ public sealed partial class LimpiarPacksViewModel : ObservableObject
         if (res.Escritos.Count > 0) await _p.Engine.Library.RefrescarAsync(res.Escritos);   // solo lo escrito, sin recorrer las carpetas
 
         var escritos = new HashSet<string>(res.Escritos, StringComparer.OrdinalIgnoreCase);
-        var artistas = marcadas.Count(f => !f.EsAlbum && escritos.Contains(f.Ruta));
+        var artistas = marcadas.Where(f => !f.EsAlbum && escritos.Contains(f.Ruta)).Select(f => f.Ruta).ToList();
+        _p.Engine.AvisarArchivosSustituidos(artistas);   // su propuesta de Enriquecer se buscó con el artista de antes
         _p.Status = $"Etiquetas limpiadas en {EscrituraPorReglas.Cuenta(res.Escritos.Count, "canción", "canciones")}" + EscrituraPorReglas.Cola(res)
-                    + (res.Escritos.Count > 0 ? " " + AvisoTrasAplicar(artistas) : "");
+                    + (res.Escritos.Count > 0 ? " " + AvisoTrasAplicar(artistas.Count) : "");
     });
 
     /// <summary>

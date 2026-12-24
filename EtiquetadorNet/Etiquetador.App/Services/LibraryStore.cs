@@ -69,6 +69,12 @@ public sealed class LibraryStore
     public event Action? Changed;
 
     /// <summary>
+    /// Esas canciones se han enviado a la papelera (<see cref="RemoveTracks"/>). Lo calculado sobre ellas ya
+    /// no vale: si después llega otra a la misma ruta, su propuesta de Enriquecer se le aplicaría a ella.
+    /// </summary>
+    public event Action<IReadOnlyCollection<string>>? Quitadas;
+
+    /// <summary>
     /// Un escaneo se va a publicar, o se descarta y se repite. Se llama en el hilo de la interfaz y ANTES de
     /// <see cref="Changed"/>: las páginas recalculan con ese aviso, y para entonces la ficha y lo decidido sobre
     /// una canción movida tienen que estar ya en su ruta nueva. Con canciones movidas, quien lo atiende avisa cuando está guardado
@@ -141,6 +147,7 @@ public sealed class LibraryStore
     {
         var quitar = new HashSet<string>(filePaths, StringComparer.OrdinalIgnoreCase);
         if (quitar.Count == 0) return 0;
+        Quitadas?.Invoke(quitar);
 
         // Como al retirar una carpeta (OlvidarTracksDe): con muchas bajas se rehace la lista de una
         // vez. POR QUÉ (hallazgo rendimiento-2): enviar a la papelera miles de canciones desde la
@@ -175,6 +182,16 @@ public sealed class LibraryStore
     {
         if (_escaneo is { IsCompleted: false } && !_publicando) _otraVuelta = true;
     }
+
+    /// <summary>
+    /// El Editor ha cambiado canciones en su mismo objeto de la lista: las demás páginas se recalculan
+    /// (Incompletas deja de listarlas, Duplicados las reagrupa) sin releer nada.
+    ///
+    /// POR QUÉ NO <see cref="RefrescarAsync"/>. Lo que se releería es lo que el Editor acaba de escribir, y
+    /// si otro programa había cambiado algo más en ese archivo, su fila pasaría a ser otro objeto: la tabla
+    /// del Editor pierde la selección, coge la canción de al lado y lo siguiente que se guarda va a ella.
+    /// </summary>
+    public void AvisarCambio() => Changed?.Invoke();
 
     /// <summary>Vacía la caché de escaneo (memoria + archivo), para que el próximo escaneo relea todo.</summary>
     public void ClearScanCache() => _cache.Clear();

@@ -561,21 +561,23 @@ public sealed class AppEngine
     /// </summary>
     private void SeguirDeshecho(ArchivoDeshecho a) => SeguirDeshecho(a, SeguirArchivo, VolumenDeshecho, TrasladoDeshecho);
 
-    // --- Lo que sigue a un archivo que cambia de carpeta (Organizar por género, B6) ---
+    // --- Lo que sigue a un archivo que cambia de ruta (Organizar por género, B6) ---
 
     /// <summary>
-    /// La aplicación acaba de mover un archivo a OTRA carpeta (Organizar por género, o deshacer un
-    /// traslado), o de renombrarlo en el Editor: además de las cachés de audio y de lo leído por el
-    /// escaneo (<see cref="SeguirArchivo"/>), lo siguen su ficha de DJ y lo decidido sobre él en Enriquecer
-    /// (aplicada, descartada y sus casillas). <paramref name="antes"/> es el sello tomado justo antes de moverlo.
+    /// La aplicación acaba de mover o renombrar un archivo sin tocar su audio (Organizar por género, la
+    /// Bandeja, el Editor, el renombrado del Asistente, o deshacer un traslado): además de las cachés de
+    /// audio y de lo leído por el escaneo (<see cref="SeguirArchivo"/>), lo siguen su ficha de DJ y lo
+    /// decidido sobre él en Enriquecer (<see cref="SeguirDecisiones(string, string)"/>).
+    /// <paramref name="antes"/> es el sello tomado justo antes de moverlo.
     ///
     /// POR QUÉ. MEDIDO al organizar una biblioteca real: sin seguir la caché de escaneo, el escaneo de
     /// después releía con TagLib las 13.352 canciones (340.680 ms frente a 7.774 ms); sin lo demás se
     /// perdían 296 aplicadas (Enriquecer las volvía a proponer), 80 descartadas, 142 casillas y las
-    /// fichas. Va en un método aparte, y no dentro de SeguirArchivo, para no cambiar el camino de
-    /// escritura de etiquetas de Enriquecer y del Asistente. La caché de análisis no se mueve: guarda la
-    /// ruta dentro de cada resultado, y moverla dejaría propuestas con la ruta vieja; el coste es que
-    /// Enriquecer vuelva a consultar las propuestas que quedaran pendientes.
+    /// fichas. Va en un método aparte, y no dentro de SeguirArchivo, porque <see cref="AplicarUnoAsync"/>
+    /// llama a ese desde un hilo de fondo con la tabla de Enriquecer a mano, y las casillas no tienen
+    /// cerrojo. La caché de análisis no se mueve: guarda la ruta dentro de cada resultado, y moverla dejaría
+    /// propuestas con la ruta vieja; el coste es que Enriquecer vuelva a consultar las propuestas que
+    /// quedaran pendientes.
     ///
     /// Se puede llamar desde un hilo de fondo; no guarda en disco (ver <see cref="GuardarLoQueSigueAlArchivo"/>).
     /// </summary>
@@ -586,12 +588,35 @@ public sealed class AppEngine
     {
         var rutas = movidas.Select(m => (m.Origen, m.Destino)).ToList();
         SeguirExclusionDeVolumen(rutas);
-        // Si su archivo estaba bloqueado al abrir, lo de estas canciones aún no está en memoria y no las seguiría.
-        foreach (var lista in new[] { Applied, Ignored, AudioAceptadas }) lista.Releer();
-        Marks.Releer();
+        AudioAceptadas.Releer();   // como las listas de SeguirDecisiones
         foreach (var (origen, destino, antes) in movidas)
         {
+            // Antes de que llegue el suyo: ver SeguirDecisiones.
+            if (!porFuera && !string.Equals(origen, destino, StringComparison.OrdinalIgnoreCase)) AudioAceptadas.Remove(destino);
             SeguirAudio(origen, destino, antes, porFuera);
+        }
+        SeguirDecisiones(rutas, porFuera);
+    }
+
+    /// <summary>
+    /// La parte de <see cref="SeguirTraslado"/> que no son cachés: la ficha de DJ y lo decidido en Enriquecer.
+    /// Aparte para las páginas que escriben y renombran con <see cref="AplicarUnoAsync"/> (Enriquecer,
+    /// Incompletas, No encontradas).
+    ///
+    /// Se llama una sola vez por cambio de ruta. Ningún movimiento de BeatTag sobrescribe, así que lo que
+    /// hubiera decidido en el destino era de otra canción que ya no está (enviada a la papelera): se olvida, o
+    /// la que llega lo heredaría y Enriquecer se la saltaría como «ya aplicada».
+    /// </summary>
+    public void SeguirDecisiones(string origen, string destino) => SeguirDecisiones(new[] { (origen, destino) }, porFuera: false);
+
+    private void SeguirDecisiones(IReadOnlyCollection<(string Origen, string Destino)> movidas, bool porFuera)
+    {
+        // Si su archivo estaba bloqueado al abrir, lo de estas canciones aún no está en memoria y no las seguiría.
+        Applied.Releer();
+        Ignored.Releer();
+        Marks.Releer();
+        foreach (var (origen, destino) in movidas)
+        {
             if (string.Equals(origen, destino, StringComparison.Ordinal)) continue;
             try
             {
@@ -602,15 +627,23 @@ public sealed class AppEngine
                 if (porFuera && Fichas.Obtener(origen) != null && Fichas.Obtener(destino) is { } reemplazada)
                     Fichas.Poner($"{destino}.reemplazada_{DateTime.Now:yyyyMMdd_HHmmssfff}", reemplazada);
                 Fichas.Mover(origen, destino);
-                // Aplicadas, descartadas y casillas no tienen cerrojo: se tocan en el hilo de la interfaz, y
-                // aquí desde el de Organizar por género o el de deshacer, que bloquean el resto de la
-                // aplicación mientras duran (como aplicar en Enriquecer).
+                // Aplicadas, descartadas y casillas no tienen cerrojo: se tocan en el hilo de la interfaz, o
+                // desde el de un lote o el de deshacer, que bloquean el resto de la aplicación mientras duran
+                // (como aplicar en Enriquecer).
+                // Las movidas por fuera no olvidan nada: si algo no se pudo guardar, el siguiente arranque las
+                // vuelve a seguir (ver TrasEscanear), y lo del destino ya es lo suyo.
+                if (!porFuera && !string.Equals(origen, destino, StringComparison.OrdinalIgnoreCase))
+                {
+                    Applied.Remove(destino);
+                    Ignored.Remove(destino);
+                    Marks.OlvidarArchivo(destino);
+                }
                 Applied.Mover(origen, destino);
                 Ignored.Mover(origen, destino);
             }
             catch (Exception e) { Logger.Error($"No se pudo poner al día lo guardado de «{Path.GetFileName(destino)}» tras moverlo", e); }
         }
-        try { Marks.Mover(rutas); }
+        try { Marks.Mover(movidas); }
         catch (Exception e) { Logger.Error("No se pudieron poner al día las casillas «Aplicar» tras mover archivos", e); }
     }
 
@@ -624,7 +657,7 @@ public sealed class AppEngine
     }
 
     /// <summary>
-    /// Guarda lo que <see cref="SeguirTraslado"/> pone al día en memoria: las fichas, lo decidido en
+    /// Guarda lo que <see cref="SeguirDecisiones"/> pone al día en memoria: las fichas, lo decidido en
     /// Enriquecer y la caché de escaneo. Fuera del hilo de la interfaz.
     /// </summary>
     public void GuardarLoQueSigueAlArchivo()
@@ -744,6 +777,7 @@ public sealed class AppEngine
         using (var manifiesto = ManifiestoDeshacer.Abrir(Paths.NuevoManifiesto(), out var error))
             res = OrganizadorPorGenero.Ejecutar(plan, manifiesto, error, SeguirTraslado, Logger, progreso, ct);
         if (res.Movidas > 0) GuardarLoQueSigueAlArchivo();
+        AvisarArchivosSustituidos(res.Hechos.SelectMany(h => new[] { h.Origen, h.Destino }).ToList());
         GuardarCachesDeAudio();
         return res;
     }
@@ -770,6 +804,7 @@ public sealed class AppEngine
         using (var manifiesto = ManifiestoDeshacer.Abrir(Paths.NuevoManifiesto(), out var error))
             res = PasarABiblioteca(rutas, carpeta, manifiesto, error, SeguirTraslado, Logger, progreso, ct);
         if (res.Movidas > 0) GuardarLoQueSigueAlArchivo();
+        AvisarArchivosSustituidos(res.Hechos.SelectMany(h => new[] { h.Origen, h.Destino }).ToList());
         GuardarCachesDeAudio();
         return res;
     }
@@ -955,6 +990,8 @@ public sealed class AppEngine
         }
         var antes = SelloArchivo.De(info.FilePath);
         var res = await Apply.ApplyOneAsync(info, over, fields, coverMode, pngPic, undoFile, doneLogPath, ct, aplicada, origen).ConfigureAwait(false);
+        // El aviso aceptado que hubiera en la ruta nueva era de otra canción: ver SeguirDecisiones.
+        if (!string.Equals(info.FilePath, res.FinalPath, StringComparison.OrdinalIgnoreCase)) AudioAceptadas.Remove(res.FinalPath);
         SeguirArchivo(info.FilePath, res.FinalPath, antes);
         return res;
     }
@@ -1256,9 +1293,9 @@ public sealed class AppEngine
 
     /// <summary>
     /// Renombra archivos dentro de su carpeta. Cada renombrado queda anotado para deshacer en cuanto
-    /// se hace, y con eso también sirve para reparar la colección de rekordbox. La ficha de DJ y las
-    /// cachés de audio siguen al archivo. Si el historial no se puede escribir, el que no quedó
-    /// anotado vuelve a su nombre y no se renombra ninguno más.
+    /// se hace, y con eso también sirve para reparar la colección de rekordbox. La ficha de DJ, lo
+    /// decidido en Enriquecer y las cachés de audio siguen al archivo. Si el historial no se puede
+    /// escribir, el que no quedó anotado vuelve a su nombre y no se renombra ninguno más.
     ///
     /// A diferencia de Enriquecer, si el nombre ya existe NO se añade «(2)»: dos archivos que acaban
     /// llamándose igual suelen ser la misma canción, y eso se dice en vez de esconderlo.
@@ -1269,13 +1306,12 @@ public sealed class AppEngine
     {
         ResultadoRenombrado res;
         using (var manifiesto = ManifiestoDeshacer.Abrir(Paths.NuevoManifiesto(), out var error))
-            res = Renombrar(cambios, manifiesto, error, (de, a) =>
-            {
-                Fichas.Mover(de, a);
-                SeguirArchivo(de, a, default);   // renombrar no cambia ni la fecha ni el tamaño
-            }, Logger, progreso, ct);
+            res = Renombrar(cambios, manifiesto, error,
+                            (de, a) => SeguirTraslado(de, a, default),   // renombrar no cambia ni la fecha ni el tamaño
+                            Logger, progreso, ct);
 
-        if (res.Hechos.Count > 0) GuardarFichas();
+        if (res.Hechos.Count > 0) GuardarLoQueSigueAlArchivo();
+        AvisarArchivosSustituidos(res.Hechos.SelectMany(h => new[] { h.Origen, h.Destino }).ToList());
         GuardarCachesDeAudio();
         return res;
     }
@@ -1696,11 +1732,24 @@ public sealed class AppEngine
         => almacen.Count > 0 && almacen.Seguir(origen, destino) ? almacen.Guardar() : null;
 
     /// <summary>
-    /// Se ha sustituido una copia de la biblioteca: lo calculado sobre esas rutas (una propuesta de
-    /// Enriquecer con su casilla marcada) se hizo con el archivo anterior y ya no vale.
+    /// En esas rutas ya no está el archivo que había, o se ha corregido a mano: se ha sustituido una copia,
+    /// o una página la ha renombrado, movido o identificado (Enriquecer, Editor, Incompletas, No encontradas,
+    /// renombrado del Asistente, Organizar por género, Bandeja, deshacer) o le ha corregido el artista
+    /// (Limpiar packs). Lo calculado sobre ellas (una propuesta de Enriquecer con su casilla marcada, una fila
+    /// de No encontradas) se hizo con lo de antes y ya no vale. Van la ruta de antes y la de después: en la de
+    /// después pudo haber otra canción, y su propuesta se le aplicaría a la que llega. Llega en el hilo de la
+    /// interfaz. Las enviadas a la papelera las avisa la biblioteca (<see cref="LibraryStore.Quitadas"/>).
+    ///
+    /// No avisan los lotes que solo cambian género, álbum, BPM, comentario o volumen: el archivo sigue en su
+    /// sitio y la propuesta es de la misma canción. Retirarla solo obligaría a consultarla otra vez.
     /// </summary>
     public event Action<IReadOnlyCollection<string>>? ArchivosSustituidos;
-    public void AvisarArchivosSustituidos(IReadOnlyCollection<string> rutas) => ArchivosSustituidos?.Invoke(rutas);
+
+    /// <summary>Lanza <see cref="ArchivosSustituidos"/>. Desde cualquier hilo y, tras un lote, una sola vez con todas las rutas.</summary>
+    public void AvisarArchivosSustituidos(IReadOnlyCollection<string> rutas)
+    {
+        if (rutas.Count > 0) EnLaInterfaz(() => ArchivosSustituidos?.Invoke(rutas));
+    }
 
     /// <summary>
     /// Con cada cambio de la biblioteca, mira si se ha deshecho alguna sustitución o si ha vuelto de

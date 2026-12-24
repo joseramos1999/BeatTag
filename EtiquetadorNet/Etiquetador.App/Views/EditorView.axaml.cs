@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -12,6 +13,14 @@ public partial class EditorView : UserControl
     {
         InitializeComponent();
         GridBehaviors.EnableWidthMemory(this, "Editor");
+    }
+
+    // Al salir de la página, las demás se enteran de lo guardado: el shell cambia IsVisible al cambiar de página.
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if ((change.Property == IsVisibleProperty || change.Property == DataContextProperty) && DataContext is IPaginaVisible p)
+            p.Visible = IsVisible;
     }
 
     // "Reanalizar…": mismo diálogo que en Enriquecer, pero aquí la propuesta solo RELLENA el

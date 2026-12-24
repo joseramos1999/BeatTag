@@ -17,7 +17,7 @@ using Etiquetador.App.Views;
 namespace Etiquetador.App.ViewModels;
 
 /// <summary>Pestaña Editor: elige una canción de la biblioteca y edita a mano su título y tags.</summary>
-public partial class EditorViewModel : ViewModelBase, IEstadoPagina
+public partial class EditorViewModel : ViewModelBase, IEstadoPagina, IPaginaVisible
 {
     private readonly AppEngine _engine;
     private LibraryStore Store => _engine.Library;
@@ -53,8 +53,32 @@ public partial class EditorViewModel : ViewModelBase, IEstadoPagina
         _engine = engine;
         TracksView = new DataGridCollectionView(Store.Tracks);
         TracksView.GroupDescriptions.Add(new DataGridPathGroupDescription(nameof(Track.Folder)));
-        Store.Changed += () => TracksView.Refresh();
+        // Lo guardado aquí ya está en la tabla, y rehacerla recarga el formulario: se perdería lo escrito
+        // en él sin guardar.
+        Store.Changed += () => { if (!_avisando) TracksView.Refresh(); };
         _filtroDiferido = new BusquedaDiferida(AplicarFiltro);
+    }
+
+    private bool _visible, _porAvisar, _avisando;
+
+    /// <summary>
+    /// La página se ve o deja de verse. Las demás (Incompletas, Duplicados, Biblioteca…) se enteran de lo
+    /// guardado al salir de esta, de una vez, y no con cada guardado: rehacerlas todas para nada, porque
+    /// nadie las está viendo, dejaba la ventana parada (MEDIDO con 20.000 canciones: 110-270 ms por guardado).
+    /// </summary>
+    public bool Visible
+    {
+        get => _visible;
+        set { _visible = value; AvisarDeLoGuardado(); }
+    }
+
+    private void AvisarDeLoGuardado()
+    {
+        if (_visible || !_porAvisar) return;
+        _porAvisar = false;
+        _avisando = true;
+        try { Store.AvisarCambio(); }
+        finally { _avisando = false; }
     }
 
     private readonly BusquedaDiferida _filtroDiferido;
@@ -71,26 +95,34 @@ public partial class EditorViewModel : ViewModelBase, IEstadoPagina
     {
         var q = Search?.Trim() ?? "";
         // Asignar el filtro ya rehace la vista; el Refresh() que venía detrás la recorría otra vez.
-        TracksView.Filter = q.Length == 0
-            ? null
-            : o => o is Track t &&
-                   ((t.FileName?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    (t.Title?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    (t.Artist?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false));
+        TracksView.Filter = q.Length == 0 ? null : o => o is Track t && Coincide(t, q);
     }
 
-    /// <summary>Selecciona en la lista el track con esa ruta (para "editar esta canción" desde otra pestaña).</summary>
+    private static bool Coincide(Track t, string q)
+        => (t.FileName?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
+           (t.Title?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
+           (t.Artist?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false);
+
+    /// <summary>
+    /// Selecciona en la lista el track con esa ruta (para "editar esta canción" desde otra pestaña). Si ya
+    /// no está, lo dice y no deja abierta la que hubiera: se acabaría editando la equivocada.
+    /// </summary>
     public void SelectByPath(string filePath)
     {
         var t = System.Linq.Enumerable.FirstOrDefault(Store.Tracks,
             x => string.Equals(x.FilePath, filePath, System.StringComparison.OrdinalIgnoreCase));
-        if (t != null) SelectedTrack = t;
+        // Con una búsqueda que la esconde, la tabla deshace la selección al momento y el formulario queda vacío.
+        if (t != null && !Coincide(t, Search?.Trim() ?? "")) Search = "";
+        SelectedTrack = t;
+        if (t == null) Status = $"«{Path.GetFileName(filePath)}» ya no está en la biblioteca con ese nombre y en esa carpeta.";
     }
 
     partial void OnSelectedTrackChanged(Track? value)
     {
-        if (value == null) { CanEdit = false; Status = "Selecciona una canción de la lista."; return; }
-        LoadFrom(value);
+        if (value != null) { LoadFrom(value); return; }
+        Volcar(new FormularioEditor("", "", "", "", "", "", "", ""));   // lo de la anterior parecería de la que se ha pedido
+        CanEdit = false;
+        Status = "Selecciona una canción de la lista.";
     }
 
     private void LoadFrom(Track t)
@@ -159,6 +191,9 @@ public partial class EditorViewModel : ViewModelBase, IEstadoPagina
             if (res.Renombrado) t.FilePath = res.RutaFinal;   // FileName se deriva de la ruta
             if (ReferenceEquals(SelectedTrack, t)) LoadFrom(t);   // el formulario enseña lo que quedó escrito
             _engine.SeguirTraslado(origPath, t.FilePath, sello);
+            // Un escaneo en marcha pudo leerlo antes de guardarlo: que dé otra vuelta. Se pide antes de esperar
+            // a nada, porque puede terminar entretanto.
+            if (res.HuboCambios && Store.IsScanning) _ = Store.ScanAsync();
             await Task.Run(() =>
             {
                 _engine.Library.EtiquetasCambiadas(t.FilePath);   // aquí no se vuelve a escanear
@@ -166,6 +201,12 @@ public partial class EditorViewModel : ViewModelBase, IEstadoPagina
             });
 
             TracksView.Refresh();
+            if (res.HuboCambios)
+            {
+                _engine.AvisarArchivosSustituidos(new[] { origPath, t.FilePath });
+                _porAvisar = true;
+                AvisarDeLoGuardado();
+            }
             Status = EdicionManual.MensajeGuardado(t.FileName, res, avisoBpm);
             if (res.Renombrado) _engine.Logger.Ok($"Editor: renombrado a '{t.FileName}'");
             if (res.ErrorAnotar.Length > 0)

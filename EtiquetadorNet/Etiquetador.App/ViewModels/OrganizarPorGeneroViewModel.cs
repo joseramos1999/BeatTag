@@ -97,9 +97,9 @@ public sealed partial class OrganizarPorGeneroViewModel : ViewModelBase, IEstado
     // una COPIA de cada canción: el plan se hace siempre con lo que se leyó.
     private IReadOnlyList<Track>? _canciones;
     // Las canciones de la biblioteca de las que salió cada copia, en el mismo orden. Otra página puede
-    // cambiar una en memoria sin avisar con Library.Changed: el Editor pone el género y la ruta nuevos en
-    // el mismo objeto (revisión 2). Si su ruta o su género ya no son los de la copia, la vista previa
-    // está desfasada (ver CancionesCambiadas).
+    // cambiar una en el mismo objeto, sin tocar la lista: el Editor pone ahí el género y la ruta nuevos
+    // (revisión 2). Si su ruta o su género ya no son los de la copia, la vista previa está desfasada
+    // (ver CancionesCambiadas).
     private IReadOnlyList<Track>? _leidas;
     private IReadOnlyList<string> _raices = Array.Empty<string>();
     private int _variantes, _sinGenero, _genericos;
@@ -486,6 +486,13 @@ public sealed partial class OrganizarPorGeneroViewModel : ViewModelBase, IEstado
     /// </summary>
     private void AlCambiarLaBiblioteca()
     {
+        // El Editor avisa también al cambiar solo un título, que aquí da igual: con la misma lista, basta
+        // con mirar las rutas y los géneros.
+        if (!IsBusy && _leidas is { } leidas && leidas.SequenceEqual(_engine.Library.Tracks))
+        {
+            ComprobarVistaPrevia();
+            return;
+        }
         Interlocked.Increment(ref _cambiosBiblioteca);
         if (IsBusy || !HayPlan) return;
         Desfasado = true;
@@ -495,7 +502,7 @@ public sealed partial class OrganizarPorGeneroViewModel : ViewModelBase, IEstado
     /// <summary>
     /// Por qué la vista previa que se ve ya no corresponde a lo que hay ahora, o "" si sigue al día:
     /// la biblioteca ha cambiado desde que se leyó, alguna canción tiene otro género u otra ruta (cambiados
-    /// en memoria, sin aviso), se han marcado o desmarcado carpetas de la biblioteca, o han cambiado las
+    /// en el mismo objeto), se han marcado o desmarcado carpetas de la biblioteca, o han cambiado las
     /// carpetas con ajustes propios de Duplicados o de Volumen (eso tampoco avisa a nadie: se compara con
     /// las que usó el plan).
     /// </summary>
@@ -510,8 +517,8 @@ public sealed partial class OrganizarPorGeneroViewModel : ViewModelBase, IEstado
 
     /// <summary>
     /// Alguna canción de la biblioteca tiene ahora otra ruta u otro género que la copia con que se
-    /// planeó, que son lo único que el plan lee de cada una. Pasa cuando otra página la cambia en
-    /// memoria sin avisar: REPRODUCIDO en la revisión 2, una canción corregida de Pop a Rock en el Editor
+    /// planeó, que son lo único que el plan lee de cada una. Pasa cuando otra página la cambia en el
+    /// mismo objeto: REPRODUCIDO en la revisión 2, una canción corregida de Pop a Rock en el Editor
     /// acababa en «Por género/Pop». Comparar así cubre cualquier página que lo haga, no solo el Editor.
     /// Solo mira la memoria: con 20.000 canciones es inmediato. Dos géneros vacíos (null, "" o en blanco)
     /// son el mismo, como para el plan: los dos son «sin género» (revisión 3).
