@@ -48,6 +48,7 @@ internal static class MotorDePrueba
         Poner("_sustituciones", new AlmacenSustituciones(AlmacenSustituciones.RutaEn(paths.DataDir)));
         Poner("_cerrojoHuellas", new object());
         Poner("_colaHuellas", Task.CompletedTask);
+        Poner("<GuardadoDeMovidas>k__BackingField", Task.CompletedTask);
         Poner("_cerrojoEspectro", new object());
         Poner("_cerrojoCargaEspectro", new object());
         Poner("_relojPunto", System.Diagnostics.Stopwatch.StartNew());

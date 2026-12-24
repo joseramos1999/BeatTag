@@ -238,6 +238,8 @@ public sealed class AppEngine
         }
         Logger.Detail($"Fichas de DJ: {Fichas.Count} · colecciones: {Colecciones.Todas.Count}");
 
+        Library.AlEscanear = TrasEscanear;
+
         // Cada vez que la biblioteca se reescanea -típicamente tras aplicar o deshacer renombrados-,
         // las fichas se recolocan con sus archivos. Se suscribe AQUÍ, antes de que existan las
         // páginas, para que cuando estas recalculen las fichas ya estén en su sitio.
@@ -312,6 +314,8 @@ public sealed class AppEngine
         Uno("las huellas", () => { EsperarColaDeHuellas(); Fingerprints.Save(); return ""; });
         Uno("la identificación", () => { Identificacion.Save(); return ""; });
         Uno("la calidad real", () => { EspectroCargado?.Save(); return ""; });   // P4 (equipo audio_medido)
+        // La última, y no antes que la ficha y las huellas de las canciones movidas por fuera (TrasEscanear).
+        Uno("la caché de escaneo", () => GuardadoDeMovidas.Wait(TimeSpan.FromSeconds(10)) ? Library.GuardarCache() : "");
 
         foreach (var f in fallos) Logger.Err($"No se pudo guardar ({cuando}) {f}");
         if (fallos.Count > 0) Avisos.Poner("guardar", "No se ha podido guardar " + string.Join(" · ", fallos));
@@ -436,9 +440,15 @@ public sealed class AppEngine
     /// </summary>
     public void SeguirArchivo(string origen, string destino, SelloArchivo antes)
     {
+        SeguirExclusionDeVolumen(new[] { (origen, destino) });
+        SeguirAudio(origen, destino, antes);
+    }
+
+    /// <summary><see cref="SeguirArchivo"/> sin la exclusión de Volumen, que con muchos archivos va de una vez.</summary>
+    private void SeguirAudio(string origen, string destino, SelloArchivo antes)
+    {
         var mueve = !string.Equals(origen, destino, StringComparison.Ordinal);
         if (mueve) SeguirSustituciones(origen, destino);
-        if (mueve) SeguirExclusionDeVolumen(origen, destino);
         try
         {
             if (mueve)
@@ -480,15 +490,21 @@ public sealed class AppEngine
     /// sonoridad pasaba a la ruta nueva, la fila volvía a salir sin excluir y con «Ajustar» marcada, y
     /// el siguiente «Ajustar volumen» la cambiaba en contra de lo que pidió el DJ.
     /// </summary>
-    private void SeguirExclusionDeVolumen(string origen, string destino)
+    private void SeguirExclusionDeVolumen(IReadOnlyCollection<(string Origen, string Destino)> movidas)
     {
         // Sin exclusiones (lo normal) no se molesta a la interfaz por cada renombrado de un lote.
         if (Config is not { VolumenCancionesExcluidas.Count: > 0 }) return;
         EnLaInterfaz(() =>
         {
-            if (!CambiarRutaExcluida(Config.VolumenCancionesExcluidas, origen, destino)) return;
+            // shortcut: cada excluida se busca en la lista entera, que son decenas; con miles, un diccionario.
+            var lista = Config.VolumenCancionesExcluidas;
+            var excluidas = new HashSet<string>(lista, StringComparer.OrdinalIgnoreCase);
+            var cambiadas = movidas.Where(m => m.Origen != m.Destino && excluidas.Contains(m.Origen)
+                                               && CambiarRutaExcluida(lista, m.Origen, m.Destino)).ToList();
+            if (cambiadas.Count == 0) return;
             SaveConfig();
-            Logger.Detail($"Volumen: «{Path.GetFileName(destino)}» sigue excluida del ajuste con su nombre nuevo.");
+            foreach (var (_, destino) in cambiadas)
+                Logger.Detail($"Volumen: «{Path.GetFileName(destino)}» sigue excluida del ajuste con su nombre nuevo.");
         });
     }
 
@@ -519,6 +535,8 @@ public sealed class AppEngine
         if (!antes.Existe) return;
         try { Identificacion.Retocar(ruta, antes.M, antes.S); }
         catch (Exception e) { Logger.Error($"No se pudo poner al día la identificación de «{Path.GetFileName(ruta)}»", e); }
+        try { Library.VolumenAjustado(ruta, antes); }
+        catch (Exception e) { Logger.Error($"No se pudo poner al día lo leído de «{Path.GetFileName(ruta)}»", e); }
         SeguirEspectro(ruta, ruta, antes);   // P4 (equipo audio_medido): el volumen no mueve el corte
         EnColaDeHuellas(() => Fingerprints.Retocar(ruta, antes.M, antes.S));
     }
@@ -553,21 +571,29 @@ public sealed class AppEngine
     /// Se puede llamar desde un hilo de fondo; no guarda en disco (ver <see cref="GuardarLoQueSigueAlArchivo"/>).
     /// </summary>
     public void SeguirTraslado(string origen, string destino, SelloArchivo antes)
+        => SeguirTraslados(new[] { (origen, destino) }, antes);
+
+    private void SeguirTraslados(IReadOnlyCollection<(string Origen, string Destino)> movidas, SelloArchivo antes)
     {
-        SeguirArchivo(origen, destino, antes);
-        if (string.Equals(origen, destino, StringComparison.Ordinal)) return;
-        try
+        SeguirExclusionDeVolumen(movidas);
+        foreach (var (origen, destino) in movidas)
         {
-            Fichas.Mover(origen, destino);
-            Library.SeguirArchivo(origen, destino);
-            // Aplicadas, descartadas y casillas no tienen cerrojo: se tocan en el hilo de la interfaz, y
-            // aquí desde el de Organizar por género o el de deshacer, que bloquean el resto de la
-            // aplicación mientras duran (como aplicar en Enriquecer).
-            Applied.Mover(origen, destino);
-            Ignored.Mover(origen, destino);
-            Marks.Mover(origen, destino);
+            SeguirAudio(origen, destino, antes);
+            if (string.Equals(origen, destino, StringComparison.Ordinal)) continue;
+            try
+            {
+                Fichas.Mover(origen, destino);
+                Library.SeguirArchivo(origen, destino);
+                // Aplicadas, descartadas y casillas no tienen cerrojo: se tocan en el hilo de la interfaz, y
+                // aquí desde el de Organizar por género o el de deshacer, que bloquean el resto de la
+                // aplicación mientras duran (como aplicar en Enriquecer).
+                Applied.Mover(origen, destino);
+                Ignored.Mover(origen, destino);
+            }
+            catch (Exception e) { Logger.Error($"No se pudo poner al día lo guardado de «{Path.GetFileName(destino)}» tras moverlo", e); }
         }
-        catch (Exception e) { Logger.Error($"No se pudo poner al día lo guardado de «{Path.GetFileName(destino)}» tras moverlo", e); }
+        try { Marks.Mover(movidas); }
+        catch (Exception e) { Logger.Error("No se pudieron poner al día las casillas «Aplicar» tras mover archivos", e); }
     }
 
     // Un deshacer ha seguido algún traslado y hay que guardar lo que lo sigue (lo mira TrasDeshacer).
@@ -590,6 +616,40 @@ public sealed class AppEngine
         Registrar("las canciones descartadas", Ignored.Save());
         Registrar("las casillas «Aplicar»", Marks.Save());
         Registrar("la caché de escaneo", Library.GuardarCache());
+    }
+
+    /// <summary>Lo que se está guardando de las canciones movidas por fuera (lo esperan las pruebas).</summary>
+    internal Task GuardadoDeMovidas { get; private set; } = Task.CompletedTask;
+
+    /// <summary>
+    /// Un escaneo acaba de terminar y las páginas aún no lo saben (ver <see cref="LibraryStore.AlEscanear"/>).
+    /// Las canciones movidas con el Explorador o Finder conservan lo mismo que si las hubiera movido BeatTag
+    /// (<see cref="SeguirTraslado"/>). En el hilo de la interfaz, porque lo decidido en Enriquecer no tiene
+    /// cerrojo; por eso no se mira el disco: van sin sello, porque lo que las empareja es que ni su fecha ni
+    /// su tamaño han cambiado.
+    /// </summary>
+    internal void TrasEscanear(ArchivosEscaneados e)
+    {
+        if (e.Movidas.Count == 0) return;
+        SeguirTraslados(e.Movidas, default);
+        Logger.Detail($"Biblioteca: {e.Movidas.Count} canción(es) movida(s) fuera de BeatTag conservan su ficha, sus medidas y lo decidido sobre ellas.");
+
+        // Lo pequeño, que se toca desde este hilo, se guarda aquí; lo que pesa, fuera. La caché de escaneo va
+        // la última: mientras no esté, el siguiente escaneo las vuelve a emparejar.
+        Registrar("las canciones aplicadas", Applied.Save());
+        Registrar("las canciones descartadas", Ignored.Save());
+        Registrar("las casillas «Aplicar»", Marks.Save());
+        Registrar("los avisos aceptados de Comprobar audio", AudioAceptadas.Save());
+        GuardadoDeMovidas = Task.Run(() =>
+        {
+            try
+            {
+                GuardarCachesDeAudio();
+                Registrar("las fichas de DJ", Fichas.Guardar());
+                Registrar("la caché de escaneo", Library.GuardarCache());
+            }
+            catch (Exception x) { Logger.Error("Guardar lo que sigue a las canciones movidas", x); }
+        });
     }
 
     /// <summary>

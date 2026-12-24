@@ -116,8 +116,7 @@ public sealed class ScanCache
     /// </summary>
     public Track Read(string path)
     {
-        long m = 0, s = 0;
-        try { var fi = new FileInfo(path); m = fi.LastWriteTimeUtc.Ticks; s = fi.Length; } catch { }
+        var (m, s) = Sello(path);
 
         // Un AIFF guardado sin frecuencia y sin la marca del lector de cabecera es uno que TagLib no pudo
         // abrir (un AIFF-C de macOS) antes de que el escáner supiera leer su cabecera: se vuelve a leer
@@ -150,6 +149,56 @@ public sealed class ScanCache
         return t;
     }
 
+    /// <summary>La fecha y el tamaño con que se valida una entrada; (0, 0) si no se pueden saber.</summary>
+    private static (long M, long S) Sello(string path)
+    {
+        try { var fi = new FileInfo(path); return (fi.LastWriteTimeUtc.Ticks, fi.Length); }
+        catch { return (0, 0); }
+    }
+
+    /// <summary>
+    /// Las canciones que alguien ha movido por fuera de la aplicación (con el Explorador o Finder): han
+    /// desaparecido de las carpetas recorridas y han aparecido en otro sitio de ellas con el mismo nombre, el
+    /// mismo tamaño y la misma fecha, que mover un archivo no cambia. Su entrada pasa a la ruta nueva, y se
+    /// devuelven para que las siga todo lo demás. Hay que llamarlo con el recorrido hecho, ANTES de leer (así
+    /// no se releen) y de podar.
+    ///
+    /// Solo las inequívocas: una sola desaparecida y una sola aparecida iguales. Una copia no cuenta, porque el
+    /// original sigue ahí; tampoco una que quizá siga en un disco desconectado (ver <see cref="Rutas.YaNoExisten"/>).
+    ///
+    /// POR QUÉ. Todo lo que se sabe de una canción va por su ruta, y antes solo la seguía si la movía BeatTag.
+    /// Repartir la música con el Explorador la hacía nueva: había que repetir su huella y su medida de volumen,
+    /// Enriquecer volvía a proponer lo ya aplicado o descartado, su ficha dejaba de verse, y sin la ganancia
+    /// aplicada el siguiente «Ajustar» podía volver a tocar lo mismo.
+    /// </summary>
+    /// <param name="vistas">Los archivos que hay ahora en las carpetas recorridas.</param>
+    /// <param name="raices">Las carpetas recorridas de verdad.</param>
+    public List<(string Origen, string Destino)> SeguirMovidas(ISet<string> vistas, IReadOnlyCollection<string> raices)
+    {
+        var parejas = new List<(string Origen, string Destino)>();
+        List<KeyValuePair<string, Entry>> perdidas;
+        List<string> nuevas;
+        lock (_cerrojo)
+        {
+            perdidas = _map.Where(x => !vistas.Contains(x.Key)).ToList();
+            if (perdidas.Count == 0) return parejas;
+            nuevas = vistas.Where(v => !_map.ContainsKey(v)).ToList();
+        }
+
+        // El nombre, primero: solo se mira el disco de las que pueden casar.
+        var nombres = perdidas.Select(p => Path.GetFileName(p.Key)).ToHashSet();
+        var aparecidas = nuevas.Where(n => nombres.Contains(Path.GetFileName(n)))
+                               .ToLookup(n => (Path.GetFileName(n), Sello(n)));
+        var candidatas = perdidas.Select(p => (Ruta: p.Key, Clave: (Path.GetFileName(p.Key), (p.Value.M, p.Value.S))))
+                                 .Where(p => aparecidas.Contains(p.Clave)).ToDictionary(p => p.Ruta, p => p.Clave);
+        foreach (var origenes in Rutas.YaNoExisten(candidatas.Keys, raices).GroupBy(r => candidatas[r]))
+            if (origenes.Count() == 1 && aparecidas[origenes.Key].Count() == 1)
+                parejas.Add((origenes.First(), aparecidas[origenes.Key].First()));
+
+        foreach (var (origen, destino) in parejas) Mover(origen, destino);
+        return parejas;
+    }
+
     /// <summary>
     /// La entrada de un archivo que la aplicación acaba de mover (Organizar por género) pasa a su ruta
     /// nueva, con su fecha y su tamaño: mover un archivo dentro de la misma unidad no cambia ninguno de
@@ -165,6 +214,25 @@ public sealed class ScanCache
         {
             if (!_map.Remove(origen, out var e)) return false;
             _map[destino] = e;
+            _dirty = true;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// La aplicación acaba de escribir en el archivo algo que esta caché no guarda (el volumen). Si la entrada
+    /// valía justo antes (fecha y tamaño <paramref name="mAntes"/> y <paramref name="sAntes"/>), se le ponen
+    /// los de ahora. Devuelve si la puso al día.
+    /// </summary>
+    public bool Retocar(string ruta, long mAntes, long sAntes)
+    {
+        var (m, s) = Sello(ruta);
+        lock (_cerrojo)
+        {
+            if (m == 0 || !_map.TryGetValue(ruta, out var e) || e.M != mAntes || e.S != sAntes) return false;
+            if (e.M == m && e.S == s) return true;
+            e.M = m;
+            e.S = s;
             _dirty = true;
             return true;
         }

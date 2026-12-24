@@ -1,0 +1,341 @@
+using System.Reflection;
+using System.Text.Json;
+using Etiquetador.App.Services;
+using Etiquetador.Core;
+using Etiquetador.Core.Dj;
+
+namespace Etiquetador.Tests;
+
+/// <summary>
+/// Canciones movidas por fuera de BeatTag, con el Explorador o Finder. Todo lo que se sabe de ellas va por
+/// su ruta, y para la aplicación eran canciones nuevas: sin ficha, sin huella, sin la ganancia ya aplicada
+/// y con lo aplicado o descartado otra vez como propuesta.
+/// </summary>
+public class CancionesMovidasTests : IDisposable
+{
+    private readonly string _dir = Mp3Fixture.NewTempDir();
+    private readonly string _musica;
+    private readonly AppPaths _paths;
+
+    public CancionesMovidasTests()
+    {
+        _musica = Directory.CreateDirectory(Path.Combine(_dir, "Musica")).FullName;
+        _paths = new AppPaths(Directory.CreateDirectory(Path.Combine(_dir, "datos")).FullName);
+    }
+
+    public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
+
+    /// <summary>Una canción en una carpeta de la biblioteca. Todas las que tienen los mismos «marcos» pesan lo mismo.</summary>
+    private string Cancion(string carpeta, string nombre, int marcos = 25)
+    {
+        var ruta = Path.Combine(Directory.CreateDirectory(Path.Combine(_musica, carpeta)).FullName, nombre);
+        Mp3Fixture.WriteMinMp3(ruta, marcos);
+        File.SetLastWriteTimeUtc(ruta, new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+        return ruta;
+    }
+
+    private string Destino(string carpeta, string nombre)
+        => Path.Combine(Directory.CreateDirectory(Path.Combine(_musica, carpeta)).FullName, nombre);
+
+    private LibraryStore Biblioteca(Func<string, CarpetaRecorrida>? recorrer = null, params string[] carpetas)
+        => new(new AppConfig { Folders = carpetas.Length > 0 ? carpetas.ToList() : new() { _musica } }, () => { },
+               new ScanCache(_paths.ScanCachePath), recorrer);
+
+    /// <summary>El motor con esa biblioteca, conectados como en la aplicación, y todo lo que se puede saber de la canción.</summary>
+    private AppEngine Motor(LibraryStore biblioteca, params string[] conocidas)
+    {
+        File.WriteAllText(_paths.LoudnessCachePath, JsonSerializer.Serialize(conocidas.ToDictionary(r => r, r =>
+        {
+            var s = SelloArchivo.De(r);
+            return new { s.M, s.S, Lufs = -12.0, Peak = -3.0, G = -3.0 };
+        })));
+        File.WriteAllText(_paths.FingerprintCachePath, JsonSerializer.Serialize(conocidas.ToDictionary(r => r, r =>
+        {
+            var s = SelloArchivo.De(r);
+            return new { s.M, s.S, D = 200.0, F = new[] { 1, 2, 3 } };
+        })));
+        var motor = MotorDePrueba.Crear(_paths.DataDir, new Logger(), biblioteca);
+        typeof(AppEngine).GetField("<Fichas>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+                         .SetValue(motor, new AlmacenFichas(_paths.FichasDjPath));
+        biblioteca.AlEscanear = motor.TrasEscanear;
+        foreach (var r in conocidas)
+        {
+            motor.Applied.Add(r);
+            motor.Ignored.Add(r);
+            motor.Marks.Set(r, true);
+            motor.AudioAceptadas.Add(r);
+            motor.Fichas.Poner(r, new FichaDj { Energia = 7 });
+            motor.Config.VolumenCancionesExcluidas.Add(r);
+        }
+        return motor;
+    }
+
+    /// <summary>Lo que se sabe de una canción está en esa ruta (o no está nada de ello).</summary>
+    private static void Comprobar(AppEngine motor, string ruta, bool esta)
+    {
+        Assert.Equal(esta, motor.Applied.Contains(ruta));
+        Assert.Equal(esta, motor.Ignored.Contains(ruta));
+        Assert.Equal(esta, motor.Marks.Get(ruta) == true);
+        Assert.Equal(esta, motor.AudioAceptadas.Contains(ruta));
+        Assert.Equal(esta, motor.Fichas.Obtener(ruta)?.Energia == 7);
+        Assert.Equal(esta, motor.Config.VolumenCancionesExcluidas.Contains(ruta));
+        Assert.Equal(esta, motor.Loudness.Get(ruta)?.GananciaAplicada == -3);
+        Assert.Equal(esta, motor.Fingerprints.Get(ruta) is { Length: 3 });
+    }
+
+    [Fact]
+    public async Task Una_cancion_movida_conserva_todo_y_antes_de_que_se_enteren_las_paginas()
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, a);
+        var b = Destino(Path.Combine("Pop", "2026"), "Tema.mp3");
+        File.Move(a, b);
+        var alAvisar = false;
+        biblioteca.Changed += () => alAvisar = motor.Applied.Contains(b) && motor.Fichas.Obtener(b) != null;
+
+        await biblioteca.ScanAsync();
+        await motor.GuardadoDeMovidas;
+
+        Assert.True(alAvisar);
+        Assert.Equal(b, Assert.Single(biblioteca.Tracks).FilePath);
+        Comprobar(motor, b, true);
+        Comprobar(motor, a, false);
+        // Y guardado: otra sesión lo encuentra en su sitio.
+        Assert.True(new Etiquetador.Core.Pipeline.IgnoreList(_paths.AppliedPath).Contains(b));
+        Assert.Equal(7, new AlmacenFichas(_paths.FichasDjPath).Obtener(b)!.Energia);
+        Assert.Equal(b, new ScanCache(_paths.ScanCachePath).Guardadas(_ => _musica).Single().FilePath);
+        var huellas = new FingerprintScanner(_paths.FingerprintCachePath, "");
+        Assert.NotNull(huellas.Get(b));
+    }
+
+    // Lo ya leído también la sigue: repartir miles de canciones no obliga a leerlas otra vez.
+    [Fact]
+    public async Task Una_cancion_movida_no_se_vuelve_a_leer()
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        var s = SelloArchivo.De(a);
+        File.WriteAllText(_paths.ScanCachePath, JsonSerializer.Serialize(new Dictionary<string, ScanCache.Entry>
+        {
+            [a] = new() { M = s.M, S = s.S, Ti = "De la caché", Du = 200, Sr = 44100, Bp = 95 },
+        }));
+        File.Move(a, Destino("Pop", "Tema.mp3"));
+        var biblioteca = Biblioteca();
+
+        await biblioteca.ScanAsync();
+
+        Assert.Equal("De la caché", Assert.Single(biblioteca.Tracks).Title);
+    }
+
+    [Fact]
+    public async Task Al_cambiar_el_nombre_de_una_carpeta_la_siguen_todas_sus_canciones()
+    {
+        var antes = Enumerable.Range(0, 30).Select(i => Cancion(Path.Combine("House", "CD " + i % 3), $"Tema {i:00}.mp3")).ToArray();
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, antes);
+        Directory.Move(Path.Combine(_musica, "House"), Path.Combine(_musica, "House clásico"));
+
+        await biblioteca.ScanAsync();
+        await motor.GuardadoDeMovidas;
+
+        Assert.Equal(30, biblioteca.Tracks.Count);
+        Assert.All(biblioteca.Tracks, t => Comprobar(motor, t.FilePath, true));
+        Assert.All(antes, r => Comprobar(motor, r, false));
+    }
+
+    // Ajustar el volumen o guardar en el Editor cambia la fecha del archivo sin que se vuelva a escanear.
+    // Repartir después las canciones con el Explorador es justo lo que se hace a continuación.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Tambien_si_BeatTag_ha_escrito_en_ella_despues_del_ultimo_escaneo(bool etiquetas)
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, a);
+        if (etiquetas)
+        {
+            var editor = new Etiquetador.App.ViewModels.EditorViewModel(motor) { SelectedTrack = biblioteca.Tracks.Single() };
+            editor.Artist = "Artista nuevo";
+            await editor.SaveCommand.ExecuteAsync(null);
+        }
+        else
+        {
+            var antes = SelloArchivo.De(a);
+            File.SetLastWriteTimeUtc(a, new DateTime(2026, 6, 6, 0, 0, 0, DateTimeKind.Utc));   // como Mp3Gain
+            motor.VolumenAjustado(a, antes);
+        }
+        var b = Destino("Pop", "Tema.mp3");
+        File.Move(a, b);
+
+        await biblioteca.ScanAsync();
+        await motor.GuardadoDeMovidas;
+
+        Assert.True(motor.Applied.Contains(b));
+        Assert.Equal(7, motor.Fichas.Obtener(b)?.Energia);
+        if (etiquetas) Assert.Equal("Artista nuevo", Assert.Single(biblioteca.Tracks).Artist);
+    }
+
+    // Y si BeatTag se cierra entre medias, que es cuando se suele ordenar la música por fuera.
+    [Fact]
+    public async Task Al_cerrar_queda_guardado_lo_que_permite_reconocerlas()
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, a);
+        typeof(AppEngine).GetField("<Listo>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(motor, true);
+        var antes = SelloArchivo.De(a);
+        File.SetLastWriteTimeUtc(a, new DateTime(2026, 6, 6, 0, 0, 0, DateTimeKind.Utc));
+        motor.VolumenAjustado(a, antes);
+        Assert.Empty(motor.GuardarTodo("al cerrar"));
+        var b = Destino("Pop", "Tema.mp3");
+        File.Move(a, b);
+
+        var movidas = new ScanCache(_paths.ScanCachePath).SeguirMovidas(new HashSet<string> { b }, new[] { _musica });
+
+        Assert.Equal((a, b), Assert.Single(movidas));
+    }
+
+    [Fact]
+    public async Task Una_copia_no_se_lleva_lo_del_original()
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, a);
+        var b = Destino("Pop", "Tema.mp3");
+        File.Copy(a, b);   // conserva la fecha
+
+        await biblioteca.ScanAsync();
+
+        Assert.Equal(2, biblioteca.Tracks.Count);
+        Comprobar(motor, a, true);
+        Comprobar(motor, b, false);
+    }
+
+    // Dos archivos iguales con el mismo nombre: no se puede saber cuál es cuál, ni al llegar ni al irse.
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(2, 1)]
+    [InlineData(2, 2)]
+    public async Task Con_dos_candidatas_iguales_no_se_toca_nada(int antes, int despues)
+    {
+        var origenes = Enumerable.Range(0, antes).Select(i => Cancion("Antes " + i, "Tema.mp3")).ToArray();
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, origenes[0]);
+        var destinos = Enumerable.Range(0, despues).Select(i => Destino("Después " + i, "Tema.mp3")).ToArray();
+        foreach (var d in destinos) File.Copy(origenes[0], d);
+        foreach (var o in origenes) File.Delete(o);
+
+        await biblioteca.ScanAsync();
+
+        Assert.True(motor.Applied.Contains(origenes[0]));
+        Assert.All(destinos, d => Assert.False(motor.Applied.Contains(d)));
+    }
+
+    // Mismo nombre, pero otro archivo: otra versión (tamaño) u otra fecha.
+    [Theory]
+    [InlineData(26, 0)]
+    [InlineData(25, 1)]
+    public async Task Otro_archivo_con_el_mismo_nombre_no_es_la_movida(int marcos, int segundosDespues)
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        var fecha = File.GetLastWriteTimeUtc(a);
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, a);
+        File.Delete(a);
+        var b = Cancion("Pop", "Tema.mp3", marcos);
+        File.SetLastWriteTimeUtc(b, fecha.AddSeconds(segundosDespues));
+
+        await biblioteca.ScanAsync();
+
+        Assert.True(motor.Applied.Contains(a));
+        Assert.False(motor.Applied.Contains(b));
+    }
+
+    // El disco externo sin conectar y su copia de seguridad recién añadida a la biblioteca: cuando vuelva,
+    // sus canciones tienen que seguir con lo suyo. También si se llega a él por un enlace de la biblioteca.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Lo_de_un_disco_desconectado_no_se_da_por_movido(bool porEnlace)
+    {
+        var usb = Directory.CreateDirectory(Path.Combine(_dir, "USB")).FullName;
+        var u = Path.Combine(usb, "Tema.mp3");
+        Mp3Fixture.WriteMinMp3(u);
+        if (porEnlace) LibraryScannerTests.EnlazarCarpeta(Path.Combine(_musica, "Externo"), usb);
+        var a = porEnlace ? Path.Combine(_musica, "Externo", "Tema.mp3") : u;
+        var biblioteca = porEnlace ? Biblioteca() : Biblioteca(null, _musica, usb);
+        await biblioteca.ScanAsync();
+        Assert.Equal(a, Assert.Single(biblioteca.Tracks).FilePath);
+        var motor = Motor(biblioteca, a);
+        var b = Destino("Copia", "Tema.mp3");
+        File.Copy(u, b);
+        Directory.Move(usb, usb + "_desenchufado");
+
+        await biblioteca.ScanAsync();
+        Assert.True(motor.Applied.Contains(a));
+        Assert.False(motor.Applied.Contains(b));
+
+        Directory.Move(usb + "_desenchufado", usb);
+        await biblioteca.ScanAsync();
+        Comprobar(motor, a, true);
+    }
+
+    // Las carpetas cambian a mitad de un escaneo y lo leído se descarta: la segunda vuelta ya encuentra la
+    // caché al día, así que las parejas de la primera no se pueden perder con ella.
+    [Fact]
+    public async Task Un_escaneo_descartado_a_mitad_no_pierde_las_movidas()
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        var otra = Directory.CreateDirectory(Path.Combine(_dir, "Otra")).FullName;
+        LibraryStore biblioteca = null!;
+        var cambiar = false;
+        CarpetaRecorrida Recorrer(string r)
+        {
+            if (cambiar) { cambiar = false; biblioteca.AddFolder(otra); }
+            return LibraryScanner.Recorrer(r);
+        }
+        biblioteca = Biblioteca(Recorrer);
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, a);
+        var b = Destino("Pop", "Tema.mp3");
+        File.Move(a, b);
+
+        cambiar = true;
+        await biblioteca.ScanAsync();
+        await motor.GuardadoDeMovidas;
+
+        Comprobar(motor, b, true);
+        Comprobar(motor, a, false);
+    }
+
+    // La aplicación se cierra a la fuerza justo después de escanear, sin haber guardado lo que las sigue: la
+    // caché de escaneo tampoco se ha guardado, y el siguiente arranque las vuelve a emparejar.
+    [Fact]
+    public async Task Si_se_cierra_sin_guardar_el_siguiente_arranque_las_encuentra_otra_vez()
+    {
+        var a = Cancion("Descargas", "Tema.mp3");
+        await Biblioteca().ScanAsync();
+        var b = Destino("Pop", "Tema.mp3");
+        File.Move(a, b);
+        var cortada = Biblioteca();
+        cortada.AlEscanear = _ => { };   // no llega a guardar nada
+        await cortada.ScanAsync();
+
+        var biblioteca = Biblioteca();
+        var motor = Motor(biblioteca, b);   // solo para conectarlo: lo de «a» se pone ahora
+        motor.Applied.Remove(b);
+        motor.Applied.Add(a);
+        await biblioteca.ScanAsync();
+
+        Assert.True(motor.Applied.Contains(b));
+        Assert.False(motor.Applied.Contains(a));
+    }
+}
