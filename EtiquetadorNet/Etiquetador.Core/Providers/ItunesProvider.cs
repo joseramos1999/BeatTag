@@ -64,13 +64,15 @@ public sealed class ItunesProvider
             var rn = TextUtils.Nk(J.S(J.P(x, "trackName")));
             if (anx.Length > 0 && rn.StartsWith(anx) && nt.Length > 0 && !nt.StartsWith(anx)) continue;
             var artistOk = Matching.ArtistMatch(na, anx);
-            var titleOk = nt.Length > 0 && (rn.Contains(nt) || nt.Contains(rn));
+            var titleOk = nt.Length > 0 && rn.Length > 0 && (rn.Contains(nt) || nt.Contains(rn));
             if (!(artistOk && titleOk)) continue;
 
             int sc = 0;
             if (rn == nt) sc += 10;
             if (!wantVer && (Regex.IsMatch(J.S(J.P(x, "trackName")), BadRe, IC) || Regex.IsMatch(J.S(J.P(x, "collectionName")), BadRe, IC))) sc -= 8;
             else if (!pideHerramienta && ReglasCatalogo.EsHerramienta(J.S(J.P(x, "trackName")))) sc -= 9;
+            var remixNoPedido = !wantRemix && Regex.IsMatch(J.S(J.P(x, "trackName")), DeezerProvider.RemixRe, IC);
+            if (remixNoPedido) sc -= 6;
             var ms = J.I(J.P(x, "trackTimeMillis"));
             if (localDur > 0 && ms > 0)
             {
@@ -79,6 +81,10 @@ public sealed class ItunesProvider
                 if (dd <= 2) sc += 5; else if (dd <= 5) sc += 2;
                 else if (!isEdit) { if (dd > 20) sc -= 5; else if (dd > 10) sc -= 2; }
             }
+            // Un remix ajeno de otra duración no se propone ni como dudoso: con un resultado de iTunes ya
+            // no se pregunta a Spotify ni a MusicBrainz. El corte es solo para remixes, no general como en
+            // Deezer: aquí también resta el nombre del disco, y la canción buena de uno «Deluxe» baja de −8.
+            if (remixNoPedido && sc <= -8) continue;
             if (sc > bestSc) { bestSc = sc; pick = x; }
         }
 

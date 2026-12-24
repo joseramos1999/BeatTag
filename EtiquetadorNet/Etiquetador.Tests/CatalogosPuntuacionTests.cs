@@ -136,6 +136,26 @@ public class CatalogosPuntuacionTests
     public void Titulo_verificado(string archivo, string catalogo, bool casa)
         => Assert.Equal(casa, ReglasCatalogo.TituloVerificado(archivo, catalogo, out _));
 
+    // Un lanzamiento sin fecha ordenaba antes que cualquiera: se perdían el año y el álbum original.
+    [Fact]
+    public void MusicBrainz_elige_el_lanzamiento_mas_antiguo_entre_los_que_tienen_fecha()
+    {
+        static JsonNode Grabacion(params (string Disco, string Fecha)[] lanzamientos)
+        {
+            var r = Mb((100, "Gasolina", new[] { "Daddy Yankee" }));
+            r["recordings"]![0]!["releases"] = new JsonArray(lanzamientos
+                .Select(l => (JsonNode)new JsonObject { ["title"] = l.Disco, ["date"] = l.Fecha }).ToArray());
+            return r;
+        }
+
+        var conFechas = MusicBrainzProvider.PickBest(
+            Grabacion(("Recopilatorio", ""), ("Now 50", "2005"), ("Barrio Fino", "2004-07-13"), ("Otro recopilatorio", "")), "Daddy Yankee", "Gasolina");
+        Assert.Equal(("Barrio Fino", "2004"), (conFechas!.Album, conFechas.Year));
+
+        var sinFechas = MusicBrainzProvider.PickBest(Grabacion(("Uno", ""), ("Dos", "")), "Daddy Yankee", "Gasolina");
+        Assert.Equal(("Uno", ""), (sinFechas!.Album, sinFechas.Year));
+    }
+
     // ------------------------------------------------------------------ C2 · instrumental / acapella
 
     [Fact]
@@ -282,5 +302,49 @@ public class CatalogosPuntuacionTests
         var res = Itunes(("Bad Bunny", "Titi Me Pregunto (Remix)", 0));
         Assert.Null(ItunesProvider.SelectBest(res, "Bad Buny", "Titi Me Pregunto", 0, false, out _));
         Assert.NotNull(ItunesProvider.SelectBest(res, "Bad Buny", "Titi Me Pregunto", 0, false, out _, wantRemix: true));
+    }
+
+    // Con la original en el archivo y solo el remix en iTunes, salía con confianza 5 y marcado para
+    // aplicar. En Deezer y Spotify el mismo candidato ya quedaba por debajo del umbral de revisión.
+    [Fact]
+    public void Itunes_un_remix_no_pedido_sale_para_revisar_y_el_pedido_no()
+    {
+        var res = Itunes(("Quevedo", "Columbia (Tiësto Remix)", 200_000));
+
+        Assert.NotNull(ItunesProvider.SelectBest(res, "Quevedo", "Columbia", 200, false, out var sc));
+        Assert.True(sc < UmbralRevision, $"iTunes: {sc}");
+        ItunesProvider.SelectBest(res, "Quevedo", "Columbia", 200, false, out var pedido, wantRemix: true);
+        Assert.True(pedido >= UmbralRevision, $"iTunes, remix pedido: {pedido}");
+    }
+
+    // Otro remix, de otra duración: si se propone, ya no se pregunta a Spotify ni a MusicBrainz.
+    [Fact]
+    public void Itunes_un_remix_no_pedido_de_otra_duracion_no_se_propone()
+        => Assert.Null(ItunesProvider.SelectBest(Itunes(("Quevedo", "Columbia (Tiësto Remix)", 230_000)),
+                                                 "Quevedo", "Columbia", 200, false, out _));
+
+    // El descarte es solo del remix: la canción buena en un disco «Deluxe» también suma −8 o menos.
+    [Fact]
+    public void Itunes_la_original_de_un_disco_Deluxe_se_sigue_proponiendo()
+    {
+        var res = Itunes(("Quevedo", "Columbia (feat. Alguien)", 215_000));
+        res[0]!["collectionName"] = "Donde Quiero Estar (Deluxe Edition)";
+
+        Assert.NotNull(ItunesProvider.SelectBest(res, "Quevedo", "Columbia", 200, false, out _));
+    }
+
+    // ------------------------------------------------------------------ Títulos sin letras latinas
+
+    // Normalizados quedan vacíos, y un texto vacío está «contenido» en cualquier título: con el mismo
+    // artista y casi la misma duración, el archivo tomaba el nombre de otra canción con confianza 5.
+    [Theory]
+    [InlineData("Золото")]
+    [InlineData("???")]
+    [InlineData("夜曲")]
+    public void Un_titulo_de_catalogo_sin_letras_latinas_no_casa_con_cualquiera(string catalogo)
+    {
+        Assert.Null(DeezerProvider.SelectBest(Deezer(("Kartashow", catalogo, 200)), "Kartashow", "Leto Forever", false, false, 201, false, out _));
+        Assert.Null(ItunesProvider.SelectBest(Itunes(("Kartashow", catalogo, 200_000)), "Kartashow", "Leto Forever", 201, false, out _));
+        Assert.Null(SpotifyProvider.SelectBest(Spotify(("Kartashow", catalogo, 200_000)), "Kartashow", "Leto Forever", false, false, 201, false, out _));
     }
 }

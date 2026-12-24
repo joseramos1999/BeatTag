@@ -212,7 +212,7 @@ public sealed class SpotifyProvider
             var a0 = artistsArr is { Count: > 0 } ? TextUtils.Nk(J.S(J.P(artistsArr[0], "name"))) : "";
             var artistOk = na.Length > 0 && (TextUtils.Nk(arts).Contains(na) || (a0.Length > 0 && na.Contains(a0)));
             var rn = TextUtils.Nk(J.S(J.P(x, "name")));
-            var titleOk = nt.Length > 0 && (rn.Contains(nt) || nt.Contains(rn));
+            var titleOk = nt.Length > 0 && rn.Length > 0 && (rn.Contains(nt) || nt.Contains(rn));
             if (!(artistOk && titleOk)) continue;
 
             var rt = J.S(J.P(x, "name"));

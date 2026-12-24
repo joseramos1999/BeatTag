@@ -199,7 +199,8 @@ public sealed class DeezerProvider
             // Que quede constancia: aceptar por alias es una decisión que conviene poder revisar en el log.
             if (aok && an != na && ArtistAliases.Current.SameArtist(na, an))
                 trace?.Invoke($"alias: '{J.S(J.P(x, "artist", "name"))}' se considera el mismo artista");
-            var tok2 = nt.Length > 0 && (tn.Contains(nt) || nt.Contains(tn));
+            // Un título sin letras latinas («Золото», «???») se queda vacío, y todo texto contiene el vacío.
+            var tok2 = nt.Length > 0 && tn.Length > 0 && (tn.Contains(nt) || nt.Contains(tn));
             if (!(aok && tok2))
             {
                 trace?.Invoke($"descartado '{J.S(J.P(x, "artist", "name"))} - {J.S(J.P(x, "title"))}' "
