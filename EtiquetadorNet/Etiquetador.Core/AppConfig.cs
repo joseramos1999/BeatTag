@@ -225,7 +225,7 @@ public sealed class AppConfig
     // («"Cache": true,» antes del «}»), y antes eso solo bastaba para que el archivo entero se diera
     // por ilegible -y el rescate tampoco lo entendía, así que se perdían todos los ajustes-. Al
     // guardar se escribe JSON estricto, así que la siguiente vez ya sale limpio.
-    private static readonly JsonSerializerOptions JsonLectura = new()
+    internal static readonly JsonSerializerOptions JsonLectura = new()
     {
         AllowTrailingCommas = true,
         ReadCommentHandling = JsonCommentHandling.Skip,

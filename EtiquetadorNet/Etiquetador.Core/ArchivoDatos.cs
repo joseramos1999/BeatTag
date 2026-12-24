@@ -158,6 +158,35 @@ public static class ArchivoDatos
     }
 
     /// <summary>
+    /// Lee una lista que el usuario edita a mano (alias y grafías de artista); si no existe, la crea con
+    /// <paramref name="deFabrica"/>. Nunca lanza: si no se entiende devuelve default y, en
+    /// <paramref name="aviso"/>, en qué línea está el error. Se toleran la coma final y los comentarios,
+    /// como en la configuración.
+    ///
+    /// NO se aparta como en <see cref="LeerJson"/>: el usuario la está editando, y el siguiente arranque
+    /// pondría en su lugar una de fábrica.
+    /// </summary>
+    internal static T? LeerEditable<T>(string archivo, T deFabrica, out string aviso)
+    {
+        const string mientras = "Mientras tanto solo se usan los nombres de fábrica.";
+        var nombre = Path.GetFileName(archivo);
+        aviso = "";
+        try
+        {
+            if (File.Exists(archivo)) return JsonSerializer.Deserialize<T>(File.ReadAllText(archivo, Encoding.UTF8), AppConfig.JsonLectura);
+            EscribirJson(archivo, deFabrica, new JsonSerializerOptions { WriteIndented = true });
+        }
+        catch (JsonException e)
+        {
+            var linea = e.LineNumber is { } n ? $" cerca de la línea {n + 1}" : "";
+            aviso = $"{nombre} tiene un error{linea} y no se ha podido leer (suele ser una coma o unas comillas que faltan). "
+                  + $"{mientras} Corrígelo y vuelve a abrir BeatTag.";
+        }
+        catch (Exception e) { aviso = $"No se ha podido leer {nombre} ({e.Message}). {mientras}"; }
+        return default;
+    }
+
+    /// <summary>
     /// Aparta un archivo que no se puede leer, con el sufijo «.ilegible_fecha» (el mismo que usa
     /// Dj/ArchivoJson). Devuelve la ruta nueva, o "" si no se pudo moverlo.
     /// </summary>

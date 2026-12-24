@@ -89,4 +89,39 @@ public class ArtistAliasesTests
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
+
+    // La lista solo se puede ampliar editando el archivo a mano: la coma final y los comentarios son lo
+    // más normal, y antes anulaban la lista entera sin decir nada.
+    [Fact]
+    public void Una_coma_final_o_un_comentario_no_anulan_la_lista()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        var json = Path.Combine(dir, "ArtistAliases.json");
+        try
+        {
+            File.WriteAllText(json, "[\n  // los míos\n  [\"Kiko Rivera\", \"DJ Kiko\"],\n]");
+            var a = ArtistAliases.Load(json);
+            Assert.Equal("Kiko Rivera", a.Canonical(K("DJ Kiko")));
+            Assert.Equal("", a.AvisoCarga);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Una_errata_se_avisa_con_su_linea_y_el_archivo_se_queda_como_estaba()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        var json = Path.Combine(dir, "ArtistAliases.json");
+        const string texto = "[\n  [\"Kiko Rivera\", \"DJ Kiko\"]\n  [\"Cruz Cafuné\", \"Cruzzi\"]\n]";   // falta la coma de la línea 2
+        try
+        {
+            File.WriteAllText(json, texto);
+            var a = ArtistAliases.Load(json);
+            Assert.StartsWith("ArtistAliases.json tiene un error cerca de la línea 3 ", a.AvisoCarga);
+            Assert.True(a.SameArtist(K("Cruz Cafuné"), K("Cruzzi")));   // los de fábrica
+            Assert.Equal(texto, File.ReadAllText(json));
+            Assert.Equal(json, Assert.Single(Directory.GetFiles(dir)));   // ni apartado ni sustituido
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
 }

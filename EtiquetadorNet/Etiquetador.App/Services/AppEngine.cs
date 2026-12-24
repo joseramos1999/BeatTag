@@ -230,6 +230,7 @@ public sealed class AppEngine
                      ("fichas", Fichas.AvisoCarga), ("colecciones", Colecciones.AvisoCarga), ("bandeja", Bandeja.AvisoCarga),
                      ("analisis", Analysis.AvisoCarga), ("descartadas", Ignored.AvisoCarga), ("aplicadas", Applied.AvisoCarga),
                      ("marcas", Marks.AvisoCarga), ("audio-aceptadas", AudioAceptadas.AvisoCarga), ("escaneo", Library.AvisoCache),
+                     ("alias", ArtistAliases.Current.AvisoCarga), ("grafias", ArtistExc.AvisoCarga),
                  })
         {
             if (aviso.Length == 0) continue;
