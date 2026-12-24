@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Etiquetador.App.Services;
 using Etiquetador.Core;
 
 namespace Etiquetador.App.ViewModels;
@@ -313,6 +314,27 @@ public static class AjusteVolumenSeleccion
                + "de una en una, así que algunas pueden quedar con un aumento parcial o sin ninguno, y el ajuste tardará más. "
                + "Analizar lo mide de antemano.",
         };
+
+    /// <summary>
+    /// Al terminar de analizar, las que no están en la tabla y por qué: antes solo se veía «Analizadas
+    /// 95 de 100». Los formatos que este sistema no lee se dicen aparte: volver a analizar no los
+    /// arregla. "" si están todas.
+    /// </summary>
+    /// <param name="sinMedir">Las que se intentaron medir y no se pudo.</param>
+    /// <param name="noAdmitidas">Las de un formato que este sistema no lee.</param>
+    public static string TextoSinMedir(int sinMedir, int noAdmitidas)
+        => sinMedir switch
+           {
+               <= 0 => "",
+               1 => " 1 no se ha podido medir: está en silencio, dañada o en un formato que no se puede leer (ver el registro).",
+               _ => $" {sinMedir} no se han podido medir: están en silencio, dañadas o en un formato que no se puede leer (ver el registro).",
+           }
+         + noAdmitidas switch
+           {
+               0 => "",
+               1 => $" En este sistema solo se miden archivos {AudioSamples.FormatosFueraDeWindows}: 1 archivo de otro formato queda sin medir.",
+               _ => $" En este sistema solo se miden archivos {AudioSamples.FormatosFueraDeWindows}: {noAdmitidas} archivos de otros formatos quedan sin medir.",
+           };
 
     /// <summary>Al terminar de analizar, si hubo que volver a medir grabaciones mono.</summary>
     public static string TextoMonoMedidas(int n)

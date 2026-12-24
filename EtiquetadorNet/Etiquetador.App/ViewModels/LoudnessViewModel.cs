@@ -452,7 +452,10 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
             AplicarFiltro();
             Resumir();
             Progress = 100;
-            Status = $"Analizadas {Rows.Count} de {tracks.Count} en {TextUtils.FormatEta(sw.Elapsed.TotalSeconds)}. {Resumen}"
+            var noAdmitidas = rutas.Count(r => !EspectroScanner.Analizable(r));
+            Status = $"Analizadas {Rows.Count} de {tracks.Count} en {TextUtils.FormatEta(sw.Elapsed.TotalSeconds)}."
+                   + (Resumen.Length > 0 ? " " + Resumen : "")
+                   + AjusteVolumenSeleccion.TextoSinMedir(tracks.Count - Rows.Count - noAdmitidas, noAdmitidas)
                    + (mono is { Count: > 0 } ? " " + AjusteVolumenSeleccion.TextoMonoMedidas(mono.Count) : "");
             _engine.Logger.Sum($"Volumen: {Rows.Count} medidas · referencia {Target:0.0} LUFS · {Resumen}");
         }

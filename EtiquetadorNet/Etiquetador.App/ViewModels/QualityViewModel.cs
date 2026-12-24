@@ -407,7 +407,7 @@ public partial class QualityViewModel : ScanViewModelBase, IPaginaVisible, IProg
     /// <summary>
     /// Resumen del análisis del espectro, con el número bien puesto. Los que no se pudieron leer y los
     /// que este sistema no sabe decodificar se dicen aparte: no es lo mismo un archivo dañado que un
-    /// FLAC en macOS.
+    /// WMA en macOS.
     /// </summary>
     internal static string TextoResumenEspectro(int analizados, int sospechosos, int dudosos, int sinLeer, int noAnalizables)
     {
@@ -421,8 +421,8 @@ public partial class QualityViewModel : ScanViewModelBase, IPaginaVisible, IProg
         var texto = string.Join(" · ", partes) + ".";
         if (noAnalizables > 0)
             texto += noAnalizables == 1
-                ? " En este sistema solo se analizan archivos MP3, WAV y AIFF: 1 archivo de otro formato queda sin analizar."
-                : $" En este sistema solo se analizan archivos MP3, WAV y AIFF: {noAnalizables} archivos de otros formatos quedan sin analizar.";
+                ? $" En este sistema solo se analizan archivos {AudioSamples.FormatosFueraDeWindows}: 1 archivo de otro formato queda sin analizar."
+                : $" En este sistema solo se analizan archivos {AudioSamples.FormatosFueraDeWindows}: {noAnalizables} archivos de otros formatos quedan sin analizar.";
         return texto;
     }
 }

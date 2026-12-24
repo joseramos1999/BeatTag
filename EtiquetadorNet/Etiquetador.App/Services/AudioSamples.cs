@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Threading;
@@ -28,9 +29,10 @@ namespace Etiquetador.App.Services;
 ///   macOS  .wav    WaveFileReader de NAudio, que ya era código gestionado.
 ///   los dos .aif(f) AiffFileReader de NAudio, también gestionado, y el lector propio para los AIFF-C
 ///                  de macOS (M15; ver <see cref="AbrirAiff"/>).
+///   macOS  .flac, .m4a y .aac   afconvert, que viene con el sistema (ver <see cref="AbrirConvertido"/>).
 ///   macOS  resto   no soportado, y se dice claramente.
-/// Para recortar (<see cref="AbrirComoWaveStream"/>), MP3, WAV y AIFF igual en los dos sistemas, y el
-/// resto, en Windows, con Media Foundation.
+/// Para recortar (<see cref="AbrirComoWaveStream(string, CancellationToken)"/>), MP3, WAV y AIFF igual en
+/// los dos sistemas, y el resto, en Windows, con Media Foundation.
 ///
 /// No se pierde nada respecto a antes: en macOS no funcionaba NADA, y en Windows sigue funcionando
 /// exactamente lo mismo, con el mismo decodificador y por tanto los mismos números. Verificado no
@@ -44,7 +46,7 @@ public static class AudioSamples
     /// que hay que liberar. Lanza excepción si el formato no se puede decodificar en este sistema;
     /// quien llama ya la trata.
     /// </summary>
-    public static ISampleProvider Abrir(string path, out IDisposable recurso)
+    public static ISampleProvider Abrir(string path, out IDisposable recurso, CancellationToken ct = default)
     {
         // En Windows NO se cambia nada. El decodificador del sistema es el que produjo las medidas
         // que el usuario ya tiene guardadas, y el margen de seguridad del ajuste de volumen está
@@ -62,7 +64,7 @@ public static class AudioSamples
             return win;
         }
 
-        var stream = AbrirComoWaveStream(path);
+        var stream = AbrirComoWaveStream(path, ct);
         recurso = stream;
         return Path.GetExtension(path).Equals(".mp3", StringComparison.OrdinalIgnoreCase)
             ? new Recortado(stream.ToSampleProvider())
@@ -81,9 +83,17 @@ public static class AudioSamples
     /// sistema, igual que ya hacía la vista previa. Antes se rechazaban en TODOS los sistemas con
     /// «Fuera de Windows solo se pueden leer MP3 y WAV», también en Windows: «Comprobar audio» daba
     /// por fallida cada canción de una biblioteca en FLAC o M4A, y con el motor de pago activo cada
-    /// una se contaba como consulta de pago aunque no se enviara nada.
+    /// una se contaba como consulta de pago aunque no se enviara nada. En macOS, FLAC, M4A y AAC se
+    /// convierten antes a WAV; <paramref name="ct"/> detiene esa conversión.
     /// </summary>
-    public static WaveStream AbrirComoWaveStream(string path)
+    public static WaveStream AbrirComoWaveStream(string path, CancellationToken ct = default)
+        => AbrirComoWaveStream(path, OperatingSystem.IsWindows() ? null : Afconvert, ct);
+
+    /// <param name="conversor">
+    /// Cómo se convierte a WAV (origen, destino) lo que no se lee con código gestionado, o null para
+    /// usar el decodificador de Windows. Aparte para probar el camino de macOS en cualquier sistema.
+    /// </param>
+    internal static WaveStream AbrirComoWaveStream(string path, Func<string, string, ProcessStartInfo>? conversor, CancellationToken ct)
     {
         var ext = Path.GetExtension(path).ToLowerInvariant();
 
@@ -100,9 +110,52 @@ public static class AudioSamples
         // «dañado o falta el códec».
         if (EsAiff(path)) return AbrirAiff(path);
 
-        if (OperatingSystem.IsWindows()) return AbrirConMediaFoundation(path, ext);
+        if (conversor == null && OperatingSystem.IsWindows()) return AbrirConMediaFoundation(path, ext);
 
-        throw new NotSupportedException($"En este sistema solo se pueden leer archivos MP3, WAV y AIFF (este es {ext}).");
+        if (conversor != null && SeLeeFueraDeWindows(path)) return AbrirConvertido(path, ext, conversor, ct);
+
+        throw new NotSupportedException(TextoNoSeLeeFueraDeWindows(path));
+    }
+
+    /// <summary>Los formatos de <see cref="SeLeeFueraDeWindows"/>, para los textos de la aplicación.</summary>
+    internal const string FormatosFueraDeWindows = "MP3, WAV, AIFF, FLAC, M4A y AAC";
+
+    internal static bool SeLeeFueraDeWindows(string path)
+        => EsAiff(path) || Path.GetExtension(path).ToLowerInvariant() is ".mp3" or ".wav" or ".flac" or ".m4a" or ".aac";
+
+    internal static string TextoNoSeLeeFueraDeWindows(string path)
+        => $"En este sistema solo se pueden leer archivos {FormatosFueraDeWindows} (este es {Path.GetExtension(path).ToLowerInvariant()}).";
+
+    /// <summary>La conversión de macOS: WAV de 16 bits, como decodifica Windows, con su frecuencia y sus canales.</summary>
+    internal static ProcessStartInfo Afconvert(string origen, string destino)
+        => new("afconvert") { ArgumentList = { "-f", "WAVE", "-d", "LEI16", origen, destino } };
+
+    /// <summary>Tope para que una conversión colgada no pare el análisis. Convertir una canción lleva segundos.</summary>
+    private static readonly TimeSpan PlazoConversion = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Convierte el archivo a un WAV temporal y lo abre. El temporal se borra nada más abrirlo (en
+    /// macOS su contenido sigue disponible hasta cerrarlo), así que no queda ninguno pase lo que pase:
+    /// ni al cancelar, ni si falla, ni si la aplicación se cierra a la fuerza mientras lo lee.
+    /// </summary>
+    private static WaveStream AbrirConvertido(string path, string ext, Func<string, string, ProcessStartInfo> conversor, CancellationToken ct)
+    {
+        using (File.OpenRead(path)) { }   // que falte o no se pueda leer se dice como en los demás formatos
+        var tmp = Path.Combine(Path.GetTempPath(), "beattag_audio_" + Guid.NewGuid().ToString("N") + ".wav");
+        FileStream? fs = null;
+        try
+        {
+            var r = Fingerprint.EjecutarConLimiteAsync(conversor(path, tmp), PlazoConversion, ct).GetAwaiter().GetResult();
+            if (r is not { Codigo: 0 })
+                throw new NotSupportedException(r is { Colgado: true }
+                    ? $"La lectura de este archivo {ext} se ha detenido porque tardaba demasiado."
+                    : $"El sistema no ha podido decodificar este archivo {ext}: está dañado o su formato no se admite"
+                      + (r?.Errores.Trim() is { Length: > 0 } detalle ? $" ({detalle})." : "."));
+            fs = new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return ConFormatoNormal(new WaveFileReader(fs), fs);
+        }
+        catch { fs?.Dispose(); throw; }
+        finally { try { File.Delete(tmp); } catch { } }
     }
 
     /// <summary>
@@ -145,16 +198,18 @@ public static class AudioSamples
     /// siempre, pero NAudio no convierte ese formato: Volumen y Calidad no podían medir el archivo y
     /// solo lo decía el registro, en inglés. Los demás WAV se devuelven tal cual.
     /// </summary>
-    private static WaveStream ConFormatoNormal(WaveFileReader wav)
+    /// <param name="wav">El WAV ya abierto.</param>
+    /// <param name="archivo">Lo que haya que cerrar con él, si el lector no lo cierra solo.</param>
+    private static WaveStream ConFormatoNormal(WaveFileReader wav, IDisposable? archivo = null)
     {
         var f = wav.WaveFormat;
-        if (f.Encoding != WaveFormatEncoding.Extensible) return wav;
+        if (f.Encoding != WaveFormatEncoding.Extensible) return archivo == null ? wav : new FlujoWav(wav, f, archivo);
 
         // Tras los bits válidos (2 bytes) y la posición de los canales (4) va el GUID del formato de
         // verdad, que empieza por su número de siempre.
         var tipo = f is WaveFormatExtraData x ? (WaveFormatEncoding)BitConverter.ToUInt16(x.ExtraData, 6) : f.Encoding;
         if (tipo is WaveFormatEncoding.Pcm or WaveFormatEncoding.IeeeFloat)
-            return new FlujoWav(wav, WaveFormat.CreateCustomFormat(tipo, f.SampleRate, f.Channels, f.AverageBytesPerSecond, f.BlockAlign, f.BitsPerSample));
+            return new FlujoWav(wav, WaveFormat.CreateCustomFormat(tipo, f.SampleRate, f.Channels, f.AverageBytesPerSecond, f.BlockAlign, f.BitsPerSample), archivo);
 
         wav.Dispose();
         throw new NotSupportedException(
@@ -172,12 +227,12 @@ public static class AudioSamples
         catch { return false; }   // por qué no se puede abrir lo dice quien lo lee de verdad
     }
 
-    /// <summary>El audio de un WAV con otro formato declarado. RawSourceWaveStream no cierra lo que envuelve, y el archivo se quedaría abierto.</summary>
-    private sealed class FlujoWav(WaveStream wav, WaveFormat formato) : RawSourceWaveStream(wav, formato)
+    /// <summary>El audio de un WAV con el formato que se le diga. RawSourceWaveStream no cierra lo que envuelve, y el archivo se quedaría abierto.</summary>
+    private sealed class FlujoWav(WaveStream wav, WaveFormat formato, IDisposable? archivo) : RawSourceWaveStream(wav, formato)
     {
         protected override void Dispose(bool disposing)
         {
-            if (disposing) wav.Dispose();
+            if (disposing) { wav.Dispose(); archivo?.Dispose(); }
             base.Dispose(disposing);
         }
     }
@@ -372,7 +427,7 @@ public static class AudioSamples
     public static Recorte EscribirRecorteWav(string path, double inicioFraccion, double? segundos,
                                              CancellationToken ct = default)
     {
-        using var stream = AbrirComoWaveStream(path);
+        using var stream = AbrirComoWaveStream(path, ct);
         var duracionOriginal = stream.TotalTime.TotalSeconds;
         try { stream.CurrentTime = TimeSpan.FromSeconds(duracionOriginal * inicioFraccion); } catch { }
 

@@ -41,10 +41,10 @@ public class AudioSamplesTests
         var dir = Mp3Fixture.NewTempDir();
         try
         {
-            var flac = Path.Combine(dir, "a.flac");
-            File.WriteAllBytes(flac, new byte[] { 0x66, 0x4C, 0x61, 0x43, 0, 0, 0, 0 });
+            var ogg = Path.Combine(dir, "a.ogg");
+            File.WriteAllBytes(ogg, new byte[] { 0x4F, 0x67, 0x67, 0x53, 0, 0, 0, 0 });
 
-            var ex = Record.Exception(() => AudioSamples.Abrir(flac, out _));
+            var ex = Record.Exception(() => AudioSamples.Abrir(ogg, out _));
 
             // En Windows lo intenta el codec del sistema (falle o no); fuera, se avisa explicitamente.
             if (!OperatingSystem.IsWindows())

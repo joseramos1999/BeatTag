@@ -379,7 +379,7 @@ public sealed class LoudnessScanner
             // Decodifica a float -1..1. Va por AudioSamples y no por AudioFileReader directamente
             // para que también funcione fuera de Windows: NAudio decodifica MP3 con códecs del
             // sistema, y en macOS no los hay.
-            var reader = AudioSamples.Abrir(path, out var recurso);
+            var reader = AudioSamples.Abrir(path, out var recurso, ct);
             using var _ = recurso;
             var fmt = reader.WaveFormat;
             var meter = new LoudnessMeter(fmt.SampleRate, fmt.Channels);

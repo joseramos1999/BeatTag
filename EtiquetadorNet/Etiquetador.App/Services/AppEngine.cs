@@ -98,7 +98,7 @@ public sealed class AppEngine
     public void AvisarFichasCambiadas() => FichasCambiadas?.Invoke();
 
     /// <summary>Reproductor de vista previa (uno a la vez), compartido entre pestañas.</summary>
-    public AudioPreview Preview { get; } = new();
+    public AudioPreview Preview { get; }
 
     /// <summary>Petición de "editar esta canción" desde otras pestañas (lo atiende el shell).</summary>
     public event Action<string>? EditRequested;
@@ -167,6 +167,7 @@ public sealed class AppEngine
                 else Logger.Err("Configuración: no se pudo guardar lo rescatado: " + errRescate);
             }
         }
+        Preview = new AudioPreview(Logger);
         Api = new ApiClient(Paths) { CacheOn = Config.Cache, Log = Logger };
         Logger.Detail($"Config: caché={Config.Cache} · fuentes: deezer={Config.UseDeezer} itunes={Config.UseItunes} "
                     + $"spotify={Config.UseSpotify} discogs={Config.UseDiscogs} mb={Config.UseMusicBrainz} "
