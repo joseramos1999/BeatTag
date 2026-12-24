@@ -138,6 +138,78 @@ public class BandejaRevisionTests : IDisposable
         Assert.All(Revisar(new[] { clean, otra }), f => Assert.False(RevisionBandeja.TieneAvisoDeDuplicado(f.Avisos)));
     }
 
+    // Cada pool y cada editor escribe la versión a su manera. Sin conocer la duración decide el nombre.
+    [Theory]
+    [InlineData("Fisher - Losing It Clean", "Fisher - Losing It Dirty")]
+    [InlineData("fisher_losing_it_clean", "fisher_losing_it_dirty")]
+    [InlineData("fisher-losing-it-clean", "fisher-losing-it-dirty")]
+    [InlineData("Losing It", "Losing It (Acap)")]
+    [InlineData("Losing It", "Losing It (In Acp)")]
+    [InlineData("Losing It", "Losing_It_Acapella")]
+    [InlineData("Losing It", "Losing It (Inst)")]
+    [InlineData("Losing It", "Losing It (Karaoke)")]
+    [InlineData("Losing It", "Losing It (Live)")]
+    [InlineData("Losing It", "Losing It (Spanish Version)")]
+    [InlineData("Losing It (Extended)", "Losing It (Radio Edit)")]
+    [InlineData("Losing It (Intro)", "Losing It (Hype Intro)")]
+    [InlineData("Losing It (DJ X Remix)", "Losing It (DJ Y Remix)")]
+    [InlineData("Fisher - Losing It DJ X Remix", "Fisher - Losing It DJ Y Remix")]
+    public void Si_el_nombre_dice_otra_version_no_es_una_copia(string una, string otra)
+    {
+        var (a, b) = (Tema(una + ".mp3", 128, segundos: 0), Tema(otra + ".mp3", segundos: 0));
+        Assert.DoesNotContain(Assert.Single(Revisar(new[] { b }, a)).Avisos, x => x.Tipo == TipoAviso.YaEnBiblioteca);
+        Assert.Contains(Assert.Single(Revisar(new[] { a }, b)).Avisos, x => x.Tipo == TipoAviso.OtraVersion);
+        var filas = Revisar(new[] { a, b });
+        Assert.All(filas, f => Assert.False(RevisionBandeja.TieneAvisoDeDuplicado(f.Avisos)));
+        Assert.Empty(Planear(filas, filas).Conservar);   // cada una es distinta: ninguna sobra por la otra
+    }
+
+    // Y al revés: la misma versión escrita de dos maneras, o lo que no describe ninguna versión.
+    [Theory]
+    [InlineData("fisher_losing_it_clean", "Fisher - Losing It (Clean) (1)")]
+    [InlineData("Losing It (Acap)", "Fisher - Losing It (Acapella)")]
+    [InlineData("Losing It (Explicit)", "Losing It [Dirty] - copia")]
+    [InlineData("Losing It (Extended)", "Losing It (Extended Mix) 8A 124 Bpm")]
+    [InlineData("Losing It (Intro Clean)", "Losing It (Clean Intro)")]
+    [InlineData("Losing It (DJ X Remix)", "Fisher & Otro - Losing It DJ X Remix")]
+    [InlineData("Losing It", "Losing It (Original Mix)")]
+    [InlineData("Losing It", "01 Fisher - Losing It (Official Video) [www.pool.com]")]
+    public void La_misma_version_escrita_de_otra_manera_es_una_copia(string una, string otra)
+        => Assert.Contains(Assert.Single(Revisar(new[] { Tema(otra + ".mp3") }, Tema(una + ".mp3"))).Avisos, x => x.Tipo == TipoAviso.YaEnBiblioteca);
+
+    // Una palabra de versión que es del artista o del título no describe la versión de ese archivo.
+    [Theory]
+    [InlineData("Clean Bandit", "Rockabye", "Clean Bandit - Rockabye", "descarga", true)]
+    [InlineData("Clean Bandit", "Rockabye", "Clean Bandit - Rockabye", "Rockabye (Clean)", false)]
+    [InlineData("Jason Derulo", "Talk Dirty", "Talk Dirty", "descarga", true)]
+    [InlineData("Jason Derulo", "Talk Dirty", "Talk Dirty", "Talk Dirty (Dirty)", false)]
+    [InlineData("Jason Derulo", "Talk Dirty (DJ X Remix)", "Talk Dirty - DJ X Remix", "descarga", true)]
+    public void Las_palabras_del_artista_y_del_titulo_no_cuentan_como_version(string artista, string titulo, string una, string otra, bool copia)
+    {
+        var avisos = Assert.Single(Revisar(new[] { Tema(otra + ".mp3", 320, artista, titulo) }, Tema(una + ".mp3", 320, artista, titulo))).Avisos;
+        Assert.Equal(copia, RevisionBandeja.TieneAvisoDeDuplicado(avisos));
+    }
+
+    // Con la acapella guardada en su carpeta, sin decirlo en el nombre, se proponía sustituirla por el tema cantado.
+    [Theory]
+    [InlineData("Acapellas", "Acapella")]
+    [InlineData("Instrumentales", "Instrumental")]
+    public void La_carpeta_de_la_biblioteca_tambien_dice_la_version(string carpeta, string version)
+    {
+        var enBiblioteca = new Track { FilePath = Ruta("Musica", carpeta, "Fisher - Losing It.mp3"), Artist = "Fisher", Title = "Losing It", Bitrate = 128, DurationSeconds = 200 };
+        var cantada = Tema("Fisher - Losing It.mp3");
+
+        Assert.Contains(Assert.Single(Revisar(new[] { cantada }, enBiblioteca)).Avisos, a => a.Tipo == TipoAviso.OtraVersion);
+        Assert.Null(SustitucionBandeja.Proponer(cantada, new IndiceCanciones(new[] { enBiblioteca })));
+        Assert.NotNull(SustitucionBandeja.Proponer(Tema($"Fisher - Losing It ({version}).mp3"), new IndiceCanciones(new[] { enBiblioteca })));
+    }
+
+    // Al quitar la versión de un título como «Intro» no queda nada: se quedaba sin ningún aviso.
+    [Fact]
+    public void Si_el_titulo_es_una_palabra_de_version_tambien_avisa()
+        => Assert.Contains(Assert.Single(Revisar(new[] { Tema("Intro (Dirty).mp3", titulo: "Intro") }, Tema("Intro (Clean).mp3", titulo: "Intro"))).Avisos,
+                           a => a.Tipo == TipoAviso.OtraVersion);
+
     // La versión puede ir en la etiqueta y no en el nombre del archivo: sigue siendo la misma.
     [Theory]
     [InlineData("Losing It (Instrumental)")]

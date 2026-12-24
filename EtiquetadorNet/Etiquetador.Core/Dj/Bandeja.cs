@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Etiquetador.Core.Analysis;
 using Etiquetador.Core.Pipeline;
 
@@ -24,7 +25,7 @@ public enum EstadoBandeja
 
 public enum TipoAviso
 {
-    /// <summary>La misma grabación (ver <see cref="RevisionBandeja.MismaGrabacion"/>) ya está en la biblioteca.</summary>
+    /// <summary>La misma grabación (ver <see cref="RevisionBandeja.GrabacionDe"/>) ya está en la biblioteca.</summary>
     YaEnBiblioteca,
     /// <summary>En la biblioteca hay otra versión de la canción (extended, remix…).</summary>
     OtraVersion,
@@ -41,12 +42,27 @@ public sealed record AvisoBandeja(TipoAviso Tipo, string Texto);
 /// <summary>Lo que se descarta de una selección de la bandeja y lo que se conserva para no perder la canción (X15).</summary>
 public sealed record PlanDescarte<T>(IReadOnlyList<T> Descartar, IReadOnlyList<T> Conservar);
 
+/// <summary>
+/// Lo que distingue dos grabaciones con el mismo artista y título: cuánto dura y qué versión dice el
+/// archivo que es (ver <see cref="RevisionBandeja.GrabacionDe"/>).
+/// </summary>
+public readonly record struct Grabacion(int Segundos, string Version)
+{
+    /// <summary>La duración solo cuenta si se conocen las dos.</summary>
+    public bool EsLaMisma(Grabacion otra)
+        => Version == otra.Version
+           && (Segundos <= 0 || otra.Segundos <= 0 || Math.Abs(Segundos - otra.Segundos) <= SustitucionBandeja.ToleranciaDuracionSeg);
+}
+
 /// <summary>Canciones agrupadas por clave, para buscar coincidencias sin recorrer la biblioteca entera cada vez.</summary>
 public sealed class IndiceCanciones
 {
     private readonly Dictionary<string, List<Track>> _exacta = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<Track>> _cancion = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<Track>> _recortada = new(StringComparer.Ordinal);
+
+    // Se calculan la primera vez que hacen falta: solo las de canciones que comparten etiquetas con otra.
+    private readonly Dictionary<Track, Grabacion> _grabaciones = new(ReferenceEqualityComparer.Instance);
 
     public static readonly IndiceCanciones Vacio = new(Array.Empty<Track>());
 
@@ -70,6 +86,21 @@ public sealed class IndiceCanciones
 
     /// <summary>Las que tienen la misma clave exacta, sin contar el propio archivo.</summary>
     public IReadOnlyList<Track> MismaExacta(Track t) => Otras(_exacta, RevisionBandeja.ClaveExacta(t), t);
+
+    /// <summary>De las de la misma clave exacta, las que son la misma grabación.</summary>
+    public IReadOnlyList<Track> MismaGrabacion(Track t)
+    {
+        var exactas = MismaExacta(t);
+        if (exactas.Count == 0) return exactas;
+        var esta = RevisionBandeja.GrabacionDe(t);
+        return exactas.Where(x => esta.EsLaMisma(GrabacionDe(x))).ToList();
+    }
+
+    private Grabacion GrabacionDe(Track t)
+    {
+        if (!_grabaciones.TryGetValue(t, out var g)) _grabaciones[t] = g = RevisionBandeja.GrabacionDe(t);
+        return g;
+    }
 
     /// <summary>
     /// Las que son la misma canción en cualquier versión, sin contar el propio archivo. Con el título
@@ -104,24 +135,76 @@ public static class RevisionBandeja
     }
 
     /// <summary>
-    /// ¿Son la MISMA grabación dos canciones con la misma <see cref="ClaveExacta"/>? Los pools publican la
-    /// clean, la dirty, la extended, la acapella y la instrumental con el mismo artista y título en las
-    /// etiquetas, y no son intercambiables: dar una por copia de otra acaba con ella en la papelera. Las
-    /// distingue la duración, si se conocen las dos, y lo que diga el nombre (o el título).
+    /// Qué grabación es, para comparar dos canciones con la misma <see cref="ClaveExacta"/>. Los pools
+    /// publican la clean, la dirty, la extended, la acapella, la instrumental y los remixes de cada uno con
+    /// el mismo artista y título en las etiquetas, muchas con la misma duración, y no son intercambiables:
+    /// dar una por copia de otra acaba con ella en la papelera.
+    ///
+    /// La versión son las palabras que el nombre del archivo añade a las etiquetas donde describe una: entre
+    /// paréntesis o fuera, y con quien la firma («clean», «dj x remix»). Si una canción la nombra y la otra
+    /// no, puede ser la misma, pero no se afirma: sale como «Otra versión».
     /// </summary>
-    public static bool MismaGrabacion(Track a, Track b)
+    public static Grabacion GrabacionDe(Track t)
     {
-        if (a.DurationSeconds > 0 && b.DurationSeconds > 0
-            && Math.Abs(a.DurationSeconds - b.DurationSeconds) > SustitucionBandeja.ToleranciaDuracionSeg) return false;
-        // Por el nombre: lo que diga el catálogo de una no dice nada de qué versión es la otra.
-        if (ExplicitDetector.DelNombre(a) != ExplicitDetector.DelNombre(b)) return false;
-        // La acapella y la instrumental duran lo mismo que la canción.
-        var (de, dea) = (NombreYTitulo(a), NombreYTitulo(b));
-        return Identificacion.MencionaAcapella(de) == Identificacion.MencionaAcapella(dea)
-               && IndiceVersiones.Instrumental.IsMatch(de) == IndiceVersiones.Instrumental.IsMatch(dea);
+        var artista = Palabras(MismasPalabras(t.Artist));
+        var titulo = Palabras(MismasPalabras(t.Title));
+        var nombre = MismasPalabras(Path.GetFileNameWithoutExtension(t.FileName).Replace('_', ' '));
+        var version = new SortedSet<string>(StringComparer.Ordinal);
 
-        static string NombreYTitulo(Track t) => Path.GetFileNameWithoutExtension(t.FileName) + " " + t.Title;
+        void Mirar(string zona, bool entreParentesis)
+        {
+            var palabras = Palabras(zona);
+            // Cada palabra del artista y del título se descuenta una vez: en «Talk Dirty (Dirty)» sobra una.
+            if (!entreParentesis) palabras.RemoveAll(artista.Remove);
+            var describeUnaVersion = PalabraDeVersion.IsMatch(string.Join(' ', palabras));
+            palabras.RemoveAll(titulo.Remove);
+            if (describeUnaVersion) version.UnionWith(palabras.Where(p => !NoDistingue.IsMatch(p)));
+        }
+        foreach (var zona in TextUtils.Rx("[-–—]").Split(Parentesis.Replace(nombre, " - "))) Mirar(zona, false);
+        foreach (Match m in Parentesis.Matches(nombre)) Mirar(m.Groups[1].Value, true);
+
+        // Muchas bibliotecas guardan las acapellas en su carpeta sin decirlo en el nombre.
+        if (!SoloVozOSoloBase.IsMatch(nombre + " " + MismasPalabras(t.Title)))
+        {
+            if (Identificacion.EsAcapella(t.FilePath)) version.Add("acapella");
+            else if (IndiceVersiones.Instrumental.IsMatch(Path.GetFileName(Path.GetDirectoryName(t.FilePath) ?? ""))) version.Add("instrumental");
+        }
+        return new Grabacion(t.DurationSeconds, string.Join(' ', version));
     }
+
+    private const RegexOptions IC = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+
+    private static readonly Regex Parentesis = new(@"[\(\[]([^()\[\]]*)[\)\]]?");
+
+    /// <summary>Lo que dice que ahí se describe una versión.</summary>
+    private static readonly Regex PalabraDeVersion = new(
+        Descriptors.DescRe + @"|\b(?:mix|refix|karaoke|acoustic|acustic[oa]|unplugged|vivo|directo)\b", IC);
+
+    /// <summary>Lo que acompaña a una versión sin distinguirla: «Original Mix», «Album Version», «8A 128 Bpm», « - copia».</summary>
+    private static readonly Regex NoDistingue = new(
+        @"^(?:original|mix|version|album|single|main|official|oficial|by|bpm|copia|copy|\d+(?:bpm|[ab])?)$", IC);
+
+    private static readonly Regex SoloVozOSoloBase = new(@"\b(?:percapella|acapella|instrumental)\b", IC);
+
+    /// <summary>Las formas de escribir lo mismo, para que «(Acap)» sea «(Acapella)» y «(Explicit)», «(Dirty)».</summary>
+    private static readonly (Regex De, string A)[] Sinonimos =
+    {
+        (new(@"\b(?:a\s*c{1,2}a+p{1,2}e+l{1,2}a+s?\b|aca(?=\s*(?:in|out)?\b))", IC), "acapella "),
+        (new(@"\binst(?:r|rumental(?:es|s))?\b", IC), "instrumental"),
+        (new(@"\b(?:explicit|explicita|uncensored|sucia)\b", IC), "dirty"),
+        (new(@"\b(?:censored|censurada|limpia)\b", IC), "clean"),
+        (new(Descriptors.PoolRe, IC), " "),
+    };
+
+    private static string MismasPalabras(string? s)
+    {
+        var r = TextUtils.RemoveDiacritics(s);
+        foreach (var (de, a) in Sinonimos) r = de.Replace(r, a);
+        return TextUtils.Rx(Descriptors.DescRe).Replace(r, m => Descriptors.NormalizeDescriptor(m.Value));   // «In Acp», «rmx»
+    }
+
+    private static List<string> Palabras(string s)
+        => TextUtils.Rx(@"[^\p{L}\p{N}]+").Split(s.ToLowerInvariant()).Where(p => p.Length > 0).ToList();
 
     /// <summary>
     /// La canción sin su versión: sin «Extended», «Remix», invitados ni BPM. Sirve para avisar de que
@@ -152,19 +235,21 @@ public static class RevisionBandeja
     {
         var avisos = new List<AvisoBandeja>();
 
-        var exactas = biblioteca.MismaExacta(t).Where(x => MismaGrabacion(x, t)).ToList();
-        if (exactas.Count > 0)
-            avisos.Add(new AvisoBandeja(TipoAviso.YaEnBiblioteca, "Ya está en la biblioteca: " + Enumerar(exactas)));
+        var copias = biblioteca.MismaGrabacion(t);
+        if (copias.Count > 0)
+            avisos.Add(new AvisoBandeja(TipoAviso.YaEnBiblioteca, "Ya está en la biblioteca: " + Enumerar(copias)));
         else
         {
-            // Solo si no hay una exacta: avisar de las dos cosas a la vez sería repetir lo mismo.
+            // Solo si no hay una copia: avisar de las dos cosas a la vez sería repetir lo mismo.
             var versiones = biblioteca.MismaCancion(t);
+            // De un título como «Intro» no queda nada al quitar la versión: se reconoce por el título entero.
+            if (versiones.Count == 0) versiones = biblioteca.MismaExacta(t);
             if (versiones.Count > 0)
                 avisos.Add(new AvisoBandeja(TipoAviso.OtraVersion,
                     "Otra versión en la biblioteca: " + Enumerar(versiones, conVersion: true)));
         }
 
-        var repetidas = bandeja.MismaExacta(t).Where(x => MismaGrabacion(x, t)).ToList();
+        var repetidas = bandeja.MismaGrabacion(t);
         if (repetidas.Count > 0)
             avisos.Add(new AvisoBandeja(TipoAviso.RepetidaEnBandeja, "Repetida en la bandeja: " + Enumerar(repetidas)));
 
@@ -258,7 +343,7 @@ public static class RevisionBandeja
     /// <summary>
     /// Qué se descarta de verdad de una selección de la bandeja y qué se conserva.
     ///
-    /// Una canción repetida en la bandeja (dos copias o más de la <see cref="MismaGrabacion"/>) que NO
+    /// Una canción repetida en la bandeja (dos copias o más de la misma <see cref="Grabacion"/>) que NO
     /// está en la biblioteca, y con TODAS sus copias de la bandeja seleccionadas, conserva la mejor (ver
     /// <see cref="DeMejorAPeor{T}"/>); el resto se descarta. Si alguna de sus copias se queda fuera de la
     /// selección, la canción sigue en la bandeja y no hace falta conservar nada. Una canción que ya está
@@ -279,16 +364,15 @@ public static class RevisionBandeja
         var conservar = new List<T>();
         foreach (var grupo in bandeja.GroupBy(x => ClaveExacta(cancion(x)), StringComparer.Ordinal))
         {
-            if (grupo.Key.Length == 0) continue;
-            var copias = grupo.ToList();
-            foreach (var x in DeMejorAPeor(copias, cancion))
+            if (grupo.Key.Length == 0 || !grupo.Skip(1).Any()) continue;
+            var copias = grupo.Select(x => (Elemento: x, Track: cancion(x), Grabacion: GrabacionDe(cancion(x)))).ToList();
+            foreach (var c in DeMejorAPeor(copias, x => x.Track))
             {
-                var t = cancion(x);
-                if (!fuera.Contains(t.FilePath) || enBiblioteca(x)) continue;
-                var iguales = copias.Select(cancion).Where(o => !ReferenceEquals(o, t) && MismaGrabacion(o, t)).ToList();
-                if (iguales.Count == 0 || !iguales.All(o => fuera.Contains(o.FilePath))) continue;
-                conservar.Add(x);
-                fuera.Remove(t.FilePath);
+                if (!fuera.Contains(c.Track.FilePath) || enBiblioteca(c.Elemento)) continue;
+                var iguales = copias.Where(o => !ReferenceEquals(o.Track, c.Track) && o.Grabacion.EsLaMisma(c.Grabacion)).ToList();
+                if (iguales.Count == 0 || !iguales.All(o => fuera.Contains(o.Track.FilePath))) continue;
+                conservar.Add(c.Elemento);
+                fuera.Remove(c.Track.FilePath);
             }
         }
         return new PlanDescarte<T>(seleccion.Where(x => fuera.Contains(cancion(x).FilePath)).ToList(), conservar);
@@ -500,7 +584,7 @@ public static class SustitucionBandeja
     ///     de saber cuál sustituir, y eso es trabajo para Duplicados;
     ///   · la misma duración (± <see cref="ToleranciaDuracionSeg"/> s) y las dos conocidas: si no, puede
     ///     ser otra edición con las mismas etiquetas;
-    ///   · que el nombre no diga que es otra versión (ver <see cref="RevisionBandeja.MismaGrabacion"/>);
+    ///   · que el nombre no diga que es otra versión (ver <see cref="RevisionBandeja.GrabacionDe"/>);
     ///   · que la descarga sea de mejor calidad (ver <see cref="EsMejor"/>).
     /// </summary>
     public static PropuestaSustitucion? Proponer(Track nueva, IndiceCanciones biblioteca)
@@ -509,8 +593,8 @@ public static class SustitucionBandeja
         if (exactas.Count != 1) return null;
         var vieja = exactas[0];
         if (nueva.DurationSeconds <= 0 || vieja.DurationSeconds <= 0) return null;
-        if (!RevisionBandeja.MismaGrabacion(nueva, vieja)) return null;
         if (!EsMejor(nueva, vieja)) return null;
+        if (!RevisionBandeja.GrabacionDe(nueva).EsLaMisma(RevisionBandeja.GrabacionDe(vieja))) return null;
         return new PropuestaSustitucion(vieja, $"{Calidad(nueva)} frente a {Calidad(vieja)}");
     }
 
