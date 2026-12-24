@@ -149,6 +149,23 @@ public class AsistenteCancelarTests : IDisposable
         Assert.StartsWith("Cancelado: ", vm.Status);
     }
 
+    [Fact]
+    public async Task Cancelar_sin_ninguna_propuesta_no_dice_que_no_haya_nada_que_unificar()
+    {
+        Cancion("a.mp3", "A", "Uno", "Latijnse muziek");
+        AsistenteViewModel vm = null!;
+        vm = await AsistenteAsync(new OllamaFalso(async (_, ct) =>
+        {
+            vm.CancelarCommand.Execute(null);
+            await Task.Delay(Timeout.Infinite, ct);
+            return "";
+        }));
+
+        await UnSoloHilo.Ejecutar(() => vm.Generos.AnalizarCommand.ExecuteAsync(null));
+
+        Assert.Equal("Cancelado: queda 1 género sin consultar a la IA. De momento no hay ninguna propuesta.", vm.Status);
+    }
+
     // Sin historial para deshacer no se escribe nada («No se ha tocado ningún archivo»), pero la tabla
     // se vaciaba igual y había que volver a analizar y a revisar.
     [Fact]

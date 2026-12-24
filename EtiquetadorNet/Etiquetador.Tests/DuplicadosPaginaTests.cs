@@ -239,6 +239,8 @@ public class DuplicadosPaginaTests : IDisposable
             store.RemoveTracks(new[] { store.Tracks[0].FilePath });   // otra pestaña: la tabla queda desfasada
             Assert.True(vm.Desactualizada);
 
+            // Sin los archivos quedan huellas pendientes, pero no se llega a lanzar el fpcalc de mentira.
+            foreach (var t in store.Tracks) File.Delete(t.FilePath);
             var analisis = vm.ScanFingerprintsCommand.ExecuteAsync(null);
             vm.CancelFingerprintsCommand.Execute(null);
             await analisis;

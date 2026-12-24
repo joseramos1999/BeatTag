@@ -1046,7 +1046,7 @@ public sealed partial class GenerosIaViewModel : ObservableObject
                      : sinConsultar == 1 ? "Cancelado: queda 1 género sin consultar a la IA. "
                      : $"Cancelado: quedan {sinConsultar} géneros sin consultar a la IA. ")
                   + (Filas.Count == 0
-                      ? "No hay nada que unificar."
+                      ? sinConsultar > 0 ? "De momento no hay ninguna propuesta." : "No hay nada que unificar."
                       : $"{Resumen}. Las de la IA salen desmarcadas: revísalas antes de marcarlas.");
     });
 
