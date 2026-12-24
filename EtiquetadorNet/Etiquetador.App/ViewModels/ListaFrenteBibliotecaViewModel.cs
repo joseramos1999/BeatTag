@@ -987,7 +987,7 @@ public sealed class IndiceBiblioteca
             claves.Clear();
             var remixes = new List<string>();
             // Un remix entra también con la clave del título entero, para una lista que escriba
-            // «X Remix» sin paréntesis ni guion.
+            // «X Remix» sin paréntesis ni guion, y para preferirlo si la lista nombra justo ese.
             void Indexar(string artistas, string titulo, List<string> deEste)
             {
                 claves.UnionWith(ConArtistas(artistas, titulo));
@@ -998,21 +998,31 @@ public sealed class IndiceBiblioteca
             if (!string.IsNullOrEmpty(t.Artist) && !string.IsNullOrEmpty(t.Title))
             {
                 var titulo = VersionEntreParentesis(t.Title);
-                Indexar(t.Artist, ClaveLimpia(titulo), RemixesDe(titulo));
+                Indexar(t.Artist, ClaveLimpia(titulo), RemixesDe(titulo, t.Artist));
             }
             var orden = PrioridadVersion.OrdenDe(t.FileName);
-            var nombre = Path.GetFileNameWithoutExtension(t.FileName);
-            var delNombre = orden == OrdenRemix ? RemixesDe(VersionEntreParentesis(nombre)) : new List<string>();
             var pr = Core.Pipeline.FileNameParser.Parse(t.FileName);
+            var delNombre = new List<string>();
+            if (orden == OrdenRemix || MezclaOEdicion.IsMatch(t.FileName))
+            {
+                // Sin la marca del pool: «[DJ Tools VIP]» no dice que sea la versión VIP.
+                var nombre = TextUtils.Rx(Descriptors.PoolRe).Replace(Path.GetFileNameWithoutExtension(t.FileName), " ");
+                delNombre = RemixesDe(VersionEntreParentesis(nombre), pr.FnArtist);
+                // El remix va suelto entre otras palabras («… Tiesto Remix [pool]»): el autor es alguna de ellas.
+                if (orden == OrdenRemix && !delNombre.Any(EsRemix))
+                    remixes.AddRange(RemixesDe("(" + TextUtils.Rx(@"[()\[\]]").Replace(nombre, " ") + ")", pr.FnArtist));
+            }
             if (pr.FnArtist.Length > 0 && pr.QTitle.Length > 0)
+            {
                 Indexar(pr.FnArtist, ClaveTitulo(pr.QTitle), delNombre);
+                // Y el título tal cual, si QTitle se ha llevado algo más que un paréntesis: de «Loca Remix»
+                // y «Dirty Diana» solo deja «Loca» y «Diana».
+                if (TextUtils.Rx(@"\s*\([^)]*\)").Replace(pr.FnTitle, "") != pr.QTitle)
+                    claves.UnionWith(ConArtistas(pr.FnArtist, ClaveTitulo(pr.FnTitle)));
+            }
             if (claves.Count == 0) continue;
 
-            // El remix va suelto entre otras palabras («… Tiesto Remix [pool]»): el autor es alguna de ellas.
-            if (orden == OrdenRemix && delNombre.Count == 0)
-                remixes.AddRange(RemixesDe("(" + TextUtils.Rx(@"[()\[\]]").Replace(nombre, " ") + ")"));
-
-            var copia = new Copia(t.FilePath, remixes.Count > 0 ? OrdenRemix : orden, remixes);
+            var copia = new Copia(t.FilePath, remixes.Any(EsRemix) ? OrdenRemix : orden, remixes);
             foreach (var clave in claves)
             {
                 if (!copias.TryGetValue(clave, out var lista)) copias[clave] = lista = new List<Copia>(1);
@@ -1029,8 +1039,9 @@ public sealed class IndiceBiblioteca
     /// casa con cualquiera de ellos, y entre las copias que encuentre se queda con la mejor versión.
     ///
     /// Si el título nombra un remix, entre paréntesis o tras un guion, solo vale una copia que sea ese
-    /// remix (ver <see cref="EsEseRemix"/>): teniendo solo la original, el remix falta. Al revés no: a
-    /// una lista que pide la canción le vale un remix, y se prefiere la original si también está.
+    /// remix (ver <see cref="EsEseRemix"/>), y entre varias, la que se llama igual: teniendo solo la
+    /// original, el remix falta. Al revés no: a una lista que pide la canción le vale un remix, y se
+    /// prefiere la original si también está.
     /// </summary>
     public string Buscar(string? artistas, string? titulo) => Buscar(artistas, titulo, Array.Empty<string>());
 
@@ -1039,7 +1050,7 @@ public sealed class IndiceBiblioteca
     {
         var t = VersionEntreParentesis(titulo);
         var clave = ClaveLimpia(t);
-        var remixes = RemixesDe(t);
+        var remixes = RemixesDe(t, artistas);
         Copia? mejor = null;
         void Mirar(string claveTitulo, Func<Copia, bool> vale)
         {
@@ -1048,14 +1059,14 @@ public sealed class IndiceBiblioteca
                     && lista.Find(c => vale(c) && !excluidas.Contains(c.Ruta, StringComparer.OrdinalIgnoreCase)) is { } c
                     && (mejor == null || c.Orden < mejor.Orden)) mejor = c;
         }
-        Mirar(clave, c => remixes.All(r => EsEseRemix(c, r)));
-        // La misma versión escrita sin paréntesis ni guion en la etiqueta: «X Remix».
+        // Primero, ese mismo: con «Remix» a secas vale cualquiera, pero si está «(Remix)» es ese el que se
+        // pide. Encuentra también «X Remix», escrito sin paréntesis ni guion en la etiqueta.
         if (remixes.Count > 0) Mirar(ClaveEntera(clave, remixes), _ => true);
+        Mirar(clave, c => remixes.All(r => EsEseRemix(c, r)));
         return mejor?.Ruta ?? "";
     }
 
-    private static readonly Regex Invitados = new(@"\b(?:feat|ft|featuring|with|con)\b.*$", RegexOptions.CultureInvariant);
-    private static readonly string[] Conectores = { "x", "y", "and", "vs", "by" };
+    private static bool EsRemix(string version) => PrioridadVersion.De(version) == TipoVersion.Remix;
 
     /// <summary>
     /// ¿Es esa copia el remix que pide la lista? «Remix» a secas vale con cualquiera: exigir lo mismo
@@ -1064,17 +1075,63 @@ public sealed class IndiceBiblioteca
     /// </summary>
     private static bool EsEseRemix(Copia copia, string pedido)
     {
-        if (copia.Orden != OrdenRemix) return false;
-        static bool EsClase(string p) => PrioridadVersion.De(p) == TipoVersion.Remix;
-        var exigidas = Invitados.Replace(pedido, "").Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Where(p => !RemixParser.EsGenerica(p) && !EsClase(p) && !Conectores.Contains(p)).ToHashSet();
-        if (exigidas.Count == 0) exigidas = pedido.Split(' ').Where(p => p is not ("remix" or "rmx") && EsClase(p)).ToHashSet();
-        return exigidas.Count == 0 || copia.Remixes.Any(r => exigidas.IsSubsetOf(r.Split(' ')));
+        var exigidas = Autor(pedido).ToHashSet();
+        if (exigidas.Count == 0)
+        {
+            if (copia.Orden != OrdenRemix) return false;
+            exigidas = pedido.Split(' ').Where(p => p is not ("remix" or "rmx") && EsRemix(p)).ToHashSet();
+        }
+        return exigidas.Count == 0
+            || copia.Remixes.Any(r => (EsRemix(r) || !EsRemix(pedido)) && exigidas.IsSubsetOf(r.Split(' ')));
     }
 
-    /// <summary>Los remixes que nombra un título ya preparado: «No Te Hagas (Tiësto Remix)» → «tiesto remix».</summary>
-    private static List<string> RemixesDe(string titulo)
-        => NovedadesDeezer.VersionesDelTitulo(titulo).Where(v => PrioridadVersion.De(v) == TipoVersion.Remix).ToList();
+    private static readonly Regex Invitados = new(@"\b(?:feat|ft|featuring|with|con)\b.*$", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Lo que acompaña a «Remix», «Mix» o «Edit» sin decir de quién es, además de las genéricas de
+    /// <see cref="RemixParser"/>. Los géneros son los que nombran una edición, como «Club Mix». MEDIDO en
+    /// 8.983 títulos de listas públicas: 578 llevan un «… Mix» o «… Edit» con palabras propias, y en 95 de
+    /// ellos no hay más que estas.
+    /// </summary>
+    private static readonly HashSet<string> NoSonElAutor = new(StringComparer.Ordinal)
+    {
+        "x", "y", "n", "and", "vs", "by", "de", "del", "el", "la", "los", "las", "s", "re",
+        "oficial", "extendido", "extendida", "deluxe", "mixed", "cut", "full", "long", "length", "maxi", "inch",
+        "video", "vocal", "airplay", "alternate", "classic",
+        "dance", "house", "disco", "techno", "trance", "deep", "tribal", "party",
+    };
+
+    /// <summary>
+    /// Las palabras que dicen de quién es una versión: «tiesto extended remix» → «tiesto». Un número suelto
+    /// no lo dice: es el año, el BPM o las pulgadas.
+    /// </summary>
+    private static IEnumerable<string> Autor(string version)
+        => Invitados.Replace(version, "").Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(p => !RemixParser.EsGenerica(p) && !NoSonElAutor.Contains(p) && !EsRemix(p) && !p.All(char.IsDigit));
+
+    private static readonly Regex MezclaOEdicion = new(@"\b(?:mix|edit|remixed)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // «Axwell Radio Edit» es la edición de Axwell. VersionesDelTitulo quita «Radio Edit», que a secas no
+    // cambia la canción, y con ello se iba el autor.
+    private static readonly Regex EdicionConAutor = new(
+        @"(?<!\b(?:remix|rmx)\s+)\b(?:radio|album|single|main|original)\s+(?=(?:mix|edit)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Los remixes que nombra un título ya preparado: «No Te Hagas (Tiësto Remix)» → «tiesto remix».
+    /// También «(Boris Dlugosch Mix)» y «(Axwell Radio Edit)», si las firma alguien que no es el artista de
+    /// la canción: «(Extended Mix)», «(Vocal Mix)» o la «(Klaas Radio Edit)» de Klaas no son un remix.
+    /// </summary>
+    private static List<string> RemixesDe(string titulo, string? artistas)
+    {
+        if (titulo.IndexOfAny(new[] { '(', '[' }) < 0) return new List<string>();
+        return NovedadesDeezer.VersionesDelTitulo(EdicionConAutor.Replace(titulo, "")).Where(v =>
+        {
+            if (EsRemix(v)) return true;
+            if (!MezclaOEdicion.IsMatch(v)) return false;
+            var propios = string.Concat(ClavesArtista(artistas));
+            return Autor(v).Any(p => !propios.Contains(p, StringComparison.Ordinal));
+        }).ToList();
+    }
 
     /// <summary>
     /// Las claves «artista|título» de un crédito, una por artista: con las que Pendientes sabe si dos
@@ -1084,7 +1141,7 @@ public sealed class IndiceBiblioteca
     internal static IReadOnlyList<string> ClavesDe(string? artistas, string? titulo)
     {
         var t = VersionEntreParentesis(titulo);
-        return ConArtistas(artistas, ClaveEntera(ClaveLimpia(t), RemixesDe(t)));
+        return ConArtistas(artistas, ClaveEntera(ClaveLimpia(t), RemixesDe(t, artistas)));
     }
 
     /// <summary>La clave del título con el remix que nombra, que ya viene normalizado.</summary>
@@ -1133,7 +1190,7 @@ public sealed class IndiceBiblioteca
     private static string VersionEntreParentesis(string? titulo)
     {
         if (string.IsNullOrWhiteSpace(titulo)) return "";
-        var t = PegarNumeroDeSerie(titulo);
+        var t = TextUtils.Rx(@"\bremixed\b", RegexOptions.IgnoreCase).Replace(PegarNumeroDeSerie(titulo), "Remix");   // «Remixed by X»
         var una = Descriptors.CleanDbTitle(t, t);
         return una == t ? una : Descriptors.CleanDbTitle(una, t);
     }

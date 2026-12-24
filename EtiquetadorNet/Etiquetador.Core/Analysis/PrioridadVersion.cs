@@ -56,9 +56,21 @@ public static class PrioridadVersion
         var s = Path.GetFileNameWithoutExtension(nombreArchivo ?? "");
         if (s.Length == 0) return TipoVersion.Original;
 
-        if (EsRemix.IsMatch(s)) return TipoVersion.Remix;
+        if (EsRemix.IsMatch(s) && EsRemix.IsMatch(SinMarcaNiArtista(s, nombreArchivo!))) return TipoVersion.Remix;
         if (EsExtendida.IsMatch(s)) return TipoVersion.Extendida;
         return TipoVersion.Original;
+    }
+
+    /// <summary>
+    /// Ni la marca del pool ni el artista dicen qué versión es: «Monaco [DJ Tools VIP]», «Dub Inc -
+    /// Rudeboy» y «Lil Flip - Game Over» son la original, y salían como remix.
+    /// </summary>
+    private static string SinMarcaNiArtista(string nombre, string nombreArchivo)
+    {
+        var s = TextUtils.Rx(Descriptors.PoolRe).Replace(nombre, " ");
+        // De las palabras de EsRemix, solo estas son también nombres, y dentro de un paréntesis no lo son.
+        if (!TextUtils.Rx(@"^[^(\[]*\b(?:vip|dub|flip)\b", IC).IsMatch(s)) return s;
+        return Descriptors.SinArtistas(s, new[] { Pipeline.FileNameParser.Parse(nombreArchivo).FnArtist }, soloDebiles: true);
     }
 
     /// <summary>Para ordenar: cuanto MENOR, antes se quiere.</summary>

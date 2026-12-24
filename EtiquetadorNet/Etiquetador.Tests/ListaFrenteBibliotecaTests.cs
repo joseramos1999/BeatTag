@@ -81,6 +81,10 @@ public class ListaFrenteBibliotecaTests
 
         Assert.Equal(extendida.FilePath, Indice(remix, original, extendida).Buscar("Bad Bunny", "Monaco"));
         Assert.Equal(original.FilePath, Indice(remix, original).Buscar("Bad Bunny", "Monaco"));
+
+        // La edición firmada de un pool no es un remix: si es la larga, sigue yendo delante.
+        var edicion = Archivo("Bad Bunny - Monaco (DJ Nev Extended Edit).mp3");
+        Assert.Equal(edicion.FilePath, Indice(original, edicion).Buscar("Bad Bunny", "Monaco"));
     }
 
     // --- La versión que nombra la lista: tras un guion vale lo mismo que entre paréntesis ---
@@ -145,6 +149,23 @@ public class ListaFrenteBibliotecaTests
     [InlineData("No Te Hagas (VIP Mix)", "No Te Hagas (Remix)", false)]
     [InlineData("No Te Hagas (VIP Mix)", "No Te Hagas (VIP)", true)]
     [InlineData("No Te Hagas (RMX)", "No Te Hagas (Ozuna Remix)", true)]
+    [InlineData("No Te Hagas (Mora x Ozuna Remix)", "No Te Hagas (Ozuna & Mora Remix)", true)]
+    [InlineData("No Te Hagas (Tiësto Remix feat. Mora)", "No Te Hagas (TIESTO Club Remix)", true)]
+    // Lo que no dice de quién es no se exige: vale cualquier remix.
+    [InlineData("No Te Hagas (Remix Oficial)", "No Te Hagas (Remix)", true)]
+    [InlineData("No Te Hagas (Remix 2024)", "No Te Hagas (Remix)", true)]
+    [InlineData("No Te Hagas (El Remix)", "No Te Hagas (Remix)", true)]
+    [InlineData("No Te Hagas (Remix Extendido)", "No Te Hagas (Ozuna Remix)", true)]
+    [InlineData("No Te Hagas (Remix Deluxe)", "No Te Hagas (Remix)", true)]
+    [InlineData("No Te Hagas - Tiësto's Remix", "No Te Hagas (Tiesto Remix)", true)]
+    [InlineData("No Te Hagas - Remixed by Tiësto", "No Te Hagas (Tiesto Remix)", true)]
+    [InlineData("No Te Hagas (Tiësto Remix)", "No Te Hagas (Remixed by Tiesto)", true)]
+    // Una mezcla o una edición firmada por otro es de quien la firma.
+    [InlineData("No Te Hagas - Tiësto Mix", "No Te Hagas (Extended Mix)", false)]
+    [InlineData("No Te Hagas - Tiësto Mix", "No Te Hagas (Tiësto Mix)", true)]
+    [InlineData("No Te Hagas - Tiësto Radio Edit", "No Te Hagas (Ozuna Radio Edit)", false)]
+    [InlineData("No Te Hagas - Tiësto Radio Edit", "No Te Hagas (Tiësto Extended Mix)", true)]
+    [InlineData("No Te Hagas (Tiësto Remix)", "No Te Hagas (Tiësto Edit)", false)]
     public void Si_la_lista_nombra_un_remix_solo_cuenta_ese_remix(string enLaLista, string elTuyo, bool loTienes)
     {
         var original = Archivo("Bad Bunny - No Te Hagas.mp3");
@@ -153,6 +174,60 @@ public class ListaFrenteBibliotecaTests
 
         var porNombre = Archivo($"Bad Bunny - {elTuyo} [pool.com].mp3");
         Assert.Equal(loTienes ? porNombre.FilePath : "", Indice(original, porNombre).Buscar("Bad Bunny", enLaLista));
+    }
+
+    // Una edición que no firma nadie, o que firma el propio artista, no exige nada: vale la original.
+    [Theory]
+    [InlineData("No Te Hagas (Club Mix)")]
+    [InlineData("No Te Hagas (Vocal Mix)")]
+    [InlineData("No Te Hagas - Extended Dance Mix")]
+    [InlineData("No Te Hagas (12\" Mix)")]
+    [InlineData("No Te Hagas (Video Edit)")]
+    [InlineData("No Te Hagas (Bad Bunny Radio Edit)")]
+    public void Una_edicion_sin_otro_autor_no_exige_nada(string enLaLista)
+    {
+        var original = Archivo("Bad Bunny - No Te Hagas.mp3");
+        Assert.Equal(original.FilePath, Indice(original).Buscar("Bad Bunny", enLaLista));
+    }
+
+    // Que con «Remix» a secas valga cualquiera decide si se tiene, no cuál va al M3U8: estando el que se
+    // pide, es ese, aunque otro salga antes en el escaneo.
+    [Theory]
+    [InlineData("No Te Hagas - Remix", "No Te Hagas (Acme Bootleg)", "No Te Hagas (Remix)")]
+    [InlineData("No Te Hagas - Remix", "No Te Hagas (Acme Redrum)", "No Te Hagas (Remix)")]
+    [InlineData("No Te Hagas - Remix", "No Te Hagas (Acme Remix)", "No Te Hagas (Remix)")]
+    [InlineData("No Te Hagas - Tiësto Mix", "No Te Hagas (Extended)", "No Te Hagas (Tiësto Mix)")]
+    public void Entre_varias_se_elige_la_version_que_nombra_la_lista(string enLaLista, string otra, string pedida)
+    {
+        var (a, b) = (Archivo($"Bad Bunny - {otra}.mp3"), Archivo($"Bad Bunny - {pedida}.mp3"));
+        Assert.Equal(b.FilePath, Indice(a, b).Buscar("Bad Bunny", enLaLista));
+    }
+
+    // La marca del pool y el artista no hacen de la original un remix: teniendo el de verdad, gana ese.
+    [Theory]
+    [InlineData("Bad Bunny", "Monaco", " [DJ Tools VIP]")]
+    [InlineData("Bad Bunny", "Monaco", " [Remix Planet]")]
+    [InlineData("Dub Inc", "Rudeboy", "")]
+    [InlineData("Lil Flip", "Game Over", "")]
+    public void La_marca_del_pool_y_el_artista_no_cuentan_como_remix(string artista, string titulo, string marca)
+    {
+        var original = Archivo($"{artista} - {titulo}{marca}.mp3");
+        var remix = Archivo($"{artista} - {titulo} (Ozuna Remix){marca}.mp3");
+        Assert.Equal("", Indice(original).Buscar(artista, titulo + " (Remix)"));
+        var suelto = Archivo($"{artista} - {titulo} Ozuna Remix{marca}.mp3", artista, titulo);
+        Assert.Equal("", Indice(original, remix, suelto).Buscar(artista, titulo + " (VIP Mix)"));
+        Assert.Equal(remix.FilePath, Indice(original, remix).Buscar(artista, titulo + " (Remix)"));
+    }
+
+    // Sin etiquetas, el título del nombre pierde palabras como «Remix» o «Dirty» aunque sean suyas.
+    [Theory]
+    [InlineData("KHEA", "Loca Remix")]
+    [InlineData("Ozuna", "Nadie (feat. Sech) Remix")]
+    [InlineData("Michael Jackson", "Dirty Diana")]
+    public void Un_archivo_sin_etiquetas_casa_con_el_titulo_igual_que_su_nombre(string artista, string titulo)
+    {
+        var t = Archivo($"{artista} - {titulo}.mp3");
+        Assert.Equal(t.FilePath, Indice(t).Buscar(artista, titulo));
     }
 
     // Al revés, como siempre: tener un remix cuenta como tener la canción, y si también está la original,
@@ -165,6 +240,10 @@ public class ListaFrenteBibliotecaTests
 
         var sinParentesis = Archivo("03.mp3", "Bad Bunny", "No Te Hagas Tiësto Remix");
         Assert.Equal(sinParentesis.FilePath, Indice(remix, original, sinParentesis).Buscar("Bad Bunny", "No Te Hagas - Tiësto Remix"));
+
+        // El remix, suelto en el nombre y junto a otra edición entre paréntesis.
+        var conEdicion = Archivo("Bad Bunny - No Te Hagas Ozuna Club Remix (DJ Nev Edit).mp3", "Bad Bunny", "No Te Hagas");
+        Assert.Equal(conEdicion.FilePath, Indice(original, conEdicion).Buscar("Bad Bunny", "No Te Hagas - Ozuna Remix"));
 
         Assert.Equal(remix.FilePath, Indice(remix).Buscar("Bad Bunny", "No Te Hagas"));
         Assert.Equal(original.FilePath, Indice(remix, original).Buscar("Bad Bunny", "No Te Hagas"));
