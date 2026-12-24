@@ -19,7 +19,7 @@ public sealed class AcoustIdProvider
         if (string.IsNullOrEmpty(fp) || string.IsNullOrEmpty(key) || dur <= 0) return (null, "", false);
 
         var cacheKey = "acoustid|" + fp;
-        var r = ApiClient.ParseJson(_api.ReadCache(cacheKey));
+        var r = ApiClient.ParseJson(_api.ReadCache(cacheKey, catalogo: true));
         // Una entrada ilegible (escritura cortada), o un error guardado como si fuera la respuesta,
         // cuentan como ausentes: se vuelve a preguntar en vez de dar la huella por «no encontrada»
         // durante un mes.

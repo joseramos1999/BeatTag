@@ -18,13 +18,17 @@ public class ReanalisisTests : IDisposable
 {
     private readonly MontajeApi _m = new(cache: true);
     private readonly AppEngine _motor;
-    private readonly string _cancion;
+    private string _cancion;
+    private Func<HttpRequestMessage, string> _deezer = _ => SinResultados;
+
+    private const string SinResultados = """{"data":[]}""";
+    private static readonly string ConLaCancion = CatalogoFalso.DeezerBusqueda(1, "KAROL G", "Bichota", 180).ToJsonString();
 
     public ReanalisisTests()
     {
+        _m.Red.Cuando("api.deezer.com/search", (_, req, _) => Task.FromResult(RedFalsa.Respuesta(req, _deezer(req))));
         _m.Paths.EnsureDirectories();
-        _cancion = Path.Combine(_m.Dir, "bichota karol g dvj zoe 95.mp3");
-        Mp3Fixture.WriteMinMp3(_cancion);
+        _cancion = Cancion("KAROL G - Bichota.mp3");
 
         _motor = MotorDePrueba.Crear(_m.Dir, new Logger());
         var ia = new OllamaClient(_m.Api, http: _m.Http);
@@ -40,6 +44,13 @@ public class ReanalisisTests : IDisposable
     private void Poner(string propiedad, object valor)
         => typeof(AppEngine).GetField($"<{propiedad}>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_motor, valor);
 
+    private string Cancion(string nombre)
+    {
+        var f = Path.Combine(_m.Dir, nombre);
+        Mp3Fixture.WriteMinMp3(f);
+        return f;
+    }
+
     private Task<ProcessResult> Analizar(ProcessOptions o, bool force = false)
     {
         // Lo que hace cada tirada al empezar: dar otra oportunidad a la IA.
@@ -49,14 +60,6 @@ public class ReanalisisTests : IDisposable
 
     // ---------- La IA local no estaba ----------
 
-    /// <summary>Deezer solo conoce la canción por su nombre limpio, el que propone la IA.</summary>
-    private void DeezerConoceLoQueProponeLaIa()
-        => _m.Red.Cuando("api.deezer.com/search", (_, req, _) =>
-        {
-            var q = Uri.UnescapeDataString(req.RequestUri!.Query);
-            return Task.FromResult(RedFalsa.Respuesta(req, q.Contains("zoe", StringComparison.OrdinalIgnoreCase)
-                ? """{"data":[]}""" : CatalogoFalso.DeezerBusqueda(1, "KAROL G", "Bichota", 180).ToJsonString()));
-        });
 
     private static readonly string PropuestaIa = JsonSerializer.Serialize(new
     { response = """{"artist":"Karol G","title":"Bichota","version":"","is_mashup":false,"confidence":0.9}""" });
@@ -69,7 +72,9 @@ public class ReanalisisTests : IDisposable
     [InlineData("da error")]
     public async Task Las_que_la_ia_no_pudo_mirar_se_vuelven_a_analizar_cuando_funciona(string ollama)
     {
-        DeezerConoceLoQueProponeLaIa();
+        // Deezer solo conoce la canción por su nombre limpio, el que propone la IA.
+        _cancion = Cancion("bichota karol g dvj zoe 95.mp3");
+        _deezer = req => req.RequestUri!.Query.Contains("zoe", StringComparison.OrdinalIgnoreCase) ? SinResultados : ConLaCancion;
         var funciona = false;
         HttpResponseMessage Falla(HttpRequestMessage req) => ollama switch
         {
@@ -96,8 +101,7 @@ public class ReanalisisTests : IDisposable
     [Fact]
     public async Task Si_no_hay_nada_nuevo_que_preguntar_sale_de_la_cache()
     {
-        _m.Red.Responde("api.deezer.com/search", """{"data":[]}""")
-              .Responde("/api/tags", """{"models":[{"name":"llama3.2:latest"}]}""")
+        _m.Red.Responde("/api/tags", """{"models":[{"name":"llama3.2:latest"}]}""")
               .Secuencia("/api/generate", (HttpStatusCode.NotFound, ""), (HttpStatusCode.OK, """{"response":"{\"artist\":\"\",\"title\":\"\"}"}"""));
         var o = new ProcessOptions { Ai = true };
         await Analizar(o);
@@ -108,5 +112,115 @@ public class ReanalisisTests : IDisposable
         await Analizar(o);
 
         Assert.Equal(2, _m.Red.Cuantas("/api/generate"));
+    }
+
+    // ---------- La canción se publicó después ----------
+
+    /// <summary>Analiza la canción sin resultado y deja las respuestas guardadas como si fueran de hace unos días.</summary>
+    private async Task NoEncontradaHace(double dias, ProcessOptions o)
+    {
+        Assert.False((await Analizar(o)).Found);
+        PasanDias(dias);
+    }
+
+    private void PasanDias(double dias)
+    {
+        foreach (var f in Directory.EnumerateFiles(_m.Paths.CacheDir, "*", SearchOption.AllDirectories))
+            File.SetLastWriteTime(f, DateTime.Now.AddDays(-dias));
+    }
+
+    private int PedidasADeezer => _m.Red.Cuantas("api.deezer.com/search");
+
+    [Fact]
+    public async Task Al_reanalizar_se_vuelve_a_preguntar_por_la_que_no_se_encontro_dias_atras()
+    {
+        _m.Red.Responde("/api/tags", """{"models":[{"name":"llama3.2:latest"}]}""")
+              .Responde("/api/generate", PropuestaIa);
+        var o = new ProcessOptions { Ai = true };
+        await NoEncontradaHace(2, o);
+        _deezer = _ => ConLaCancion;
+        var pedidas = PedidasADeezer;
+
+        // El análisis normal no la repite, ni siquiera sin su resultado guardado (al cambiar una opción).
+        _motor.Analysis.Clear();
+        Assert.False((await Analizar(o)).Found);
+        Assert.Equal(pedidas, PedidasADeezer);
+
+        Assert.True((await Analizar(o, force: true)).Found);
+        Assert.True(_motor.Analysis.Get(_cancion, o.Signature())!.Found);
+        Assert.Equal(1, _m.Red.Cuantas("/api/generate"));   // la IA no es un catálogo: no se le repite la pregunta
+    }
+
+    [Fact]
+    public async Task Lo_preguntado_hoy_no_se_repite_ni_tampoco_lo_ya_encontrado()
+    {
+        var o = new ProcessOptions();
+        await NoEncontradaHace(0.5, o);
+        var pedidas = PedidasADeezer;
+        Assert.False((await Analizar(o, force: true)).Found);
+        Assert.Equal(pedidas, PedidasADeezer);
+
+        PasanDias(2);
+        _deezer = _ => ConLaCancion;
+        Assert.True((await Analizar(o, force: true)).Found);
+        PasanDias(2);
+        pedidas = PedidasADeezer;
+        Assert.True((await Analizar(o, force: true)).Found);
+        Assert.Equal(pedidas, PedidasADeezer);
+    }
+
+    // Con miles sin encontrar, volver a preguntar por todas añadiría horas a la tirada.
+    [Fact]
+    public async Task La_tirada_deja_de_volver_a_preguntar_cuando_agota_su_tiempo()
+    {
+        var o = new ProcessOptions();
+        await NoEncontradaHace(2, o);
+        _deezer = _ => ConLaCancion;
+        var pedidas = PedidasADeezer;
+
+        var tiempo = new TiempoParaPreguntar { Queda = TimeSpan.Zero };
+        Assert.False((await _motor.AnalyzeCachedAsync(_cancion, o, o.Signature(), force: true, tiempo: tiempo)).Found);
+        Assert.Equal(pedidas, PedidasADeezer);
+
+        tiempo.Queda = TimeSpan.FromHours(1);
+        Assert.True((await _motor.AnalyzeCachedAsync(_cancion, o, o.Signature(), force: true, tiempo: tiempo)).Found);
+        Assert.True(tiempo.Queda < TimeSpan.FromHours(1));   // lo que tarda se descuenta
+    }
+
+    [Fact]
+    public async Task Sin_conexion_al_repetir_se_conserva_lo_que_se_sabia()
+    {
+        var o = new ProcessOptions();
+        await NoEncontradaHace(2, o);
+        _deezer = _ => throw new HttpRequestException("sin conexión");
+        var pedidas = PedidasADeezer;
+
+        var r = await Analizar(o, force: true);
+
+        Assert.True(PedidasADeezer > pedidas);
+        Assert.False(r.IncompletoPorLaRed);
+        Assert.NotNull(_motor.Analysis.Get(_cancion, o.Signature()));
+    }
+
+    [Fact]
+    public async Task La_lista_de_coincidencias_y_AcoustID_tambien_vuelven_a_preguntar()
+    {
+        _m.Red.Responde("api.acoustid.org", """{"status":"ok","results":[]}""");
+        var acoustId = new AcoustIdProvider(_m.Api);
+        Poner("Candidates", new CandidateFinder(_m.Api));
+        Assert.Empty(await _motor.FindCandidatesAsync("KAROL G", "Bichota"));
+        await acoustId.LookupAsync(200, "AQAAHUELLA", "clave-de-prueba");
+        PasanDias(2);
+        _deezer = _ => ConLaCancion;
+
+        Assert.Single(await _motor.FindCandidatesAsync("KAROL G", "Bichota"));
+
+        using var respuestas = _m.Api.VigilarCache();
+        await acoustId.LookupAsync(200, "AQAAHUELLA", "clave-de-prueba");
+        Assert.True(respuestas.HuboViejas);
+        Assert.Equal(1, _m.Red.Cuantas("api.acoustid.org"));
+        respuestas.SoloRecientes = true;
+        await acoustId.LookupAsync(200, "AQAAHUELLA", "clave-de-prueba");
+        Assert.Equal(2, _m.Red.Cuantas("api.acoustid.org"));
     }
 }

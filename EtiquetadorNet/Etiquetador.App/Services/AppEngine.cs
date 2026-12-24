@@ -1282,21 +1282,56 @@ public sealed class AppEngine
         return r is { Found: false, SinIa: true } && opts.Ai && !Ai.AiBlocked ? null : r;
     }
 
-    /// <summary>Procesa un archivo usando la caché de análisis (si <paramref name="force"/>, la ignora y recalcula).</summary>
-    public async Task<ProcessResult> AnalyzeCachedAsync(string filePath, ProcessOptions opts, string sig, bool force, CancellationToken ct = default)
+    /// <summary>
+    /// Analiza de nuevo una canción porque el usuario lo ha pedido. Las respuestas de los catálogos
+    /// guardadas valen 30 días, también las que no traen nada: si con ellas la canción sale no
+    /// encontrada, se vuelve a preguntar lo que tenga más de un día, por si se ha publicado después.
+    ///
+    /// Repetirlas todas alargaría «Reanalizar todo» en una biblioteca grande. Medido con el limitador
+    /// de ApiClient: cada no encontrada son de 3 a 5 peticiones a Deezer (45 cada 5 s, unos 0,5 s por
+    /// canción) y, si está marcado, otras tantas a iTunes (20 por minuto, de 9 a 15 s). Con 3.000
+    /// serían unos 25 minutos, o de 7 a 12 horas; por eso las tiradas pasan un
+    /// <paramref name="tiempo"/> y las canciones sueltas no.
+    /// </summary>
+    public async Task<ProcessResult> ReanalizarAsync(string filePath, ProcessOptions opts, TiempoParaPreguntar? tiempo = null, CancellationToken ct = default)
+    {
+        using var respuestas = Api.VigilarCache();
+        var r = await Processor.ProcessAsync(filePath, isAcapella: false, opts, ct).ConfigureAwait(false);
+        if (r.Found || r.Skip || r.CleanOnly || !respuestas.HuboViejas || tiempo?.Queda <= TimeSpan.Zero) return r;
+
+        Logger.Detail($"    {Path.GetFileName(filePath)}: no encontrada con respuestas guardadas hace más de un día; se vuelve a preguntar.");
+        respuestas.SoloRecientes = true;
+        var inicio = System.Diagnostics.Stopwatch.GetTimestamp();
+        var otra = await Processor.ProcessAsync(filePath, isAcapella: false, opts, ct).ConfigureAwait(false);
+        if (tiempo != null)
+        {
+            // shortcut: el tiempo se lo llevan las primeras de la lista; repetir la tirada el mismo día
+            // sigue por las siguientes. Si no basta, ordenar antes por las añadidas hace poco.
+            tiempo.Queda -= System.Diagnostics.Stopwatch.GetElapsedTime(inicio);
+            if (tiempo.Queda <= TimeSpan.Zero)
+                Logger.Detail("    Se ha agotado el tiempo de esta tirada para volver a preguntar por las no encontradas; las demás usan las respuestas guardadas.");
+        }
+        // Si la red falla en la repetición, vale lo que se sabía.
+        return otra.Found || !otra.IncompletoPorLaRed ? otra : r;
+    }
+
+    /// <summary>
+    /// Procesa un archivo usando la caché de análisis (si <paramref name="force"/>, la ignora y
+    /// recalcula; ver <see cref="ReanalizarAsync"/>, que explica <paramref name="tiempo"/>).
+    /// </summary>
+    public async Task<ProcessResult> AnalyzeCachedAsync(string filePath, ProcessOptions opts, string sig, bool force, CancellationToken ct = default, TiempoParaPreguntar? tiempo = null)
     {
         if (!force)
         {
             var cached = DeLaCache(filePath, opts, sig);
             if (cached != null) return cached;
         }
-        // Se cuentan los fallos de red de ESTA canción (va por flujo asíncrono, así que vale también
-        // con varias en paralelo).
-        using var medicion = Api.MedirFallos();
-        var r = await Processor.ProcessAsync(filePath, isAcapella: false, opts, ct).ConfigureAwait(false);
-        if (!SeGuardaEnCache(r, medicion.Fallos))
+        var r = force
+            ? await ReanalizarAsync(filePath, opts, tiempo, ct).ConfigureAwait(false)
+            : await Processor.ProcessAsync(filePath, isAcapella: false, opts, ct).ConfigureAwait(false);
+        if (!SeGuardaEnCache(r, r.FallosDeRed))
         {
-            Logger.Detail($"    {Path.GetFileName(filePath)}: no encontrada con {medicion.Fallos} fallo(s) de red; no se guarda, se volverá a buscar.");
+            Logger.Detail($"    {Path.GetFileName(filePath)}: no encontrada con {r.FallosDeRed} fallo(s) de red; no se guarda, se volverá a buscar.");
             return r;
         }
         Analysis.Set(filePath, sig, r);
@@ -1327,11 +1362,13 @@ public sealed class AppEngine
     // --- Servicios del diálogo "Reanalizar…" (los usan Enriquecer y No encontradas por igual) ---
 
     /// <summary>Coincidencias del catálogo para que el usuario elija a mano.</summary>
-    public Task<IReadOnlyList<Candidate>> FindCandidatesAsync(string artist, string title)
+    public async Task<IReadOnlyList<Candidate>> FindCandidatesAsync(string artist, string title)
     {
         // Si el usuario tiene ambas fuentes apagadas se usa Deezer (no necesita clave) para poder listar.
         var dz = Config.UseDeezer || !Config.UseItunes;
-        return Candidates.FindAsync(artist, title, dz, Config.UseItunes);
+        using var respuestas = Api.VigilarCache();
+        respuestas.SoloRecientes = true;   // busca una canción concreta: que salga también lo publicado hace poco
+        return await Candidates.FindAsync(artist, title, dz, Config.UseItunes);
     }
 
     /// <summary>Resuelve un enlace de Deezer/Spotify/Apple Music a la canción concreta.</summary>
@@ -1649,4 +1686,14 @@ public sealed class AppEngine
             finally { lock (_cerrojoEspectro) _espectroEnCola--; }
         });
     }
+}
+
+/// <summary>
+/// Lo que le queda a un «Reanalizar todo» para volver a preguntar a los catálogos por las canciones que
+/// siguen sin encontrarse (ver <see cref="AppEngine.ReanalizarAsync"/>).
+/// </summary>
+public sealed class TiempoParaPreguntar
+{
+    public const int Minutos = 5;
+    public TimeSpan Queda { get; set; } = TimeSpan.FromMinutes(Minutos);
 }

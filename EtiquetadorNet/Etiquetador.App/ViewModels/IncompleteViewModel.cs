@@ -127,7 +127,7 @@ public partial class IncompleteViewModel : ScanViewModelBase
         try
         {
             var opts = _engine.BuildOptions();
-            var r = await Task.Run(() => _engine.Processor.ProcessAsync(row.FilePath, isAcapella: false, opts));
+            var r = await Task.Run(() => _engine.ReanalizarAsync(row.FilePath, opts));
             if (r.Skip || !r.Found) { Status = "No se encontró nada nuevo para " + row.FileName; return; }
             if (r.Revisar.Length > 0)
             {
