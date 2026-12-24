@@ -71,6 +71,30 @@ public class ColeccionesTests
         Assert.False(FiltroColeccion.Cumple(c, Tema(), Ficha(etiquetas: "boda")));
     }
 
+    // Una condición que no se podía leer se saltaba, y la colección era la biblioteca entera.
+    [Theory]
+    [InlineData("Русский рэп", "Pop", false)]
+    [InlineData("Русский рэп", "Русский рэп", true)]
+    [InlineData("рэп", "Русский рэп; Pop", true)]      // por palabras, como los demás
+    [InlineData("Русский рок", "Русский рэп", false)]
+    [InlineData(",", "Pop", false)]
+    [InlineData("-", "Pop", false)]
+    public void El_genero_en_otro_alfabeto_tambien_filtra(string pedido, string genero, bool entra)
+        => Assert.Equal(entra, FiltroColeccion.Cumple(new ColeccionInteligente { Genero = pedido }, Tema(genero: genero), null));
+
+    [Theory]
+    [InlineData("日本語", "", false)]
+    [InlineData("日本語", "日本語", true)]
+    [InlineData("日本語", "한국어", false)]
+    [InlineData("?", "", false)]
+    public void El_idioma_en_otro_alfabeto_tambien_filtra(string pedido, string idioma, bool entra)
+        => Assert.Equal(entra, FiltroColeccion.Cumple(new ColeccionInteligente { Idioma = pedido }, Tema(), new FichaDj { Energia = 5, Idioma = idioma }));
+
+    // Una etiqueta en otro alfabeto se descartaba sin avisar al guardar la ficha.
+    [Fact]
+    public void Las_etiquetas_de_la_ficha_admiten_cualquier_alfabeto()
+        => Assert.Equal(new[] { "boda", "東京", "DJ 東京" }, Fichas.PartirLista("🔥, boda, 東京, DJ 東京, 東京"));
+
     // Sin BPM conocido no se puede afirmar que esté dentro del margen.
     [Fact]
     public void Sin_bpm_no_cumple_un_margen_de_tempo()

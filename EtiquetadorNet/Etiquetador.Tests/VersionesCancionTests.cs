@@ -70,6 +70,53 @@ public class VersionesCancionTests
         Assert.Equal(desdeOriginal, desdeAcapella);
     }
 
+    // Como lo escriben Spotify y Deezer: «Cold Heart - PNAU Remix» daba «Cold Heart PNAU».
+    [Fact]
+    public void La_version_tras_un_guion_tambien_es_de_la_cancion()
+    {
+        var original = T("Elton John - Cold Heart.mp3", "Elton John", "Cold Heart");
+        var bib = new List<Track>
+        {
+            original,
+            T("Elton John - Cold Heart PNAU.mp3", "Elton John", "Cold Heart - PNAU Remix"),
+            T("Elton John - Cold Heart 2021.mp3", "Elton John", "Cold Heart - 2021 Remaster"),
+            T("Elton John - Rocket Man.mp3", "Elton John", "Elton John - Rocket Man Remix"),   // el artista, dentro del título
+            T("Elton John - Sacrifice.mp3", null, "Elton John - Sacrifice Remix"),
+        };
+        var indice = new IndiceVersiones(bib);
+
+        Assert.Equal(3, indice.De(original).Count);
+        Assert.Equal(3, indice.De(bib[1]).Count);   // desde cualquiera, el mismo grupo
+        Assert.Single(indice.De(bib[3]));
+        Assert.Single(indice.De(bib[4]));
+
+        // Desde un mashup, la columna «Canción» también la enseña sin el remezclador.
+        var mashup = T("Mashups/Cold Heart x Titanium (DJ Mashup).mp3", null, "Cold Heart - PNAU Remix x Titanium");
+        Assert.Contains(new IndiceVersiones(bib).De(mashup), p => p.Cancion == "Cold Heart");
+    }
+
+    // Un editor que firma sus ediciones y deja al artista en el título: lo de delante del guion no es la canción.
+    [Fact]
+    public void Las_ediciones_de_un_editor_sobre_el_mismo_artista_son_canciones_distintas()
+    {
+        var bib = new List<Track>
+        {
+            T("a.mp3", "El Editor", "Bad Bunny - Monaco Edit"),
+            T("b.mp3", "El Editor", "Bad Bunny - Diles Edit"),
+            T("Mashups/Bad Bunny x Daddy Yankee - Rompe x Diles (DJ Mashup).mp3"),   // «Bad Bunny» parece una de sus canciones
+        };
+        var indice = new IndiceVersiones(bib);
+        Assert.Single(indice.De(bib[0]));
+        Assert.Single(indice.De(bib[2]));
+    }
+
+    [Fact]
+    public void Dos_artistas_en_otro_alfabeto_con_las_mismas_letras_latinas_son_distintos()
+    {
+        var bib = new List<Track> { T("a.mp3", "MC Хованский", "Батя в здании"), T("b.mp3", "MC Сенечка", "Батя в здании"), T("c.mp3", "Хованский, MC Хованский", "Батя в здании (Remix)") };
+        Assert.Equal(new[] { "a.mp3", "c.mp3" }, Nombres(new IndiceVersiones(bib).De(bib[0])));
+    }
+
     [Fact]
     public void Un_titulo_corto_solo_agrupa_si_coincide_algun_artista()
     {

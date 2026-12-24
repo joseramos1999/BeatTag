@@ -327,6 +327,20 @@ public class MezclaCompatiblesTests
         Assert.Equal(new[] { "Karol G - Tusa.mp3" }, r.Canciones.Select(c => c.Track.FileName));
     }
 
+    // Con la versión tras un guion («Cold Heart - PNAU Remix») sigue siendo la misma canción; con el artista
+    // delante del guion («Anuel AA - China Remix»), cada una es la suya.
+    [Theory]
+    [InlineData("Elton John", "Cold Heart", "Cold Heart - PNAU Remix", false)]
+    [InlineData("Elton John", "Cold Heart - PNAU Remix", "Cold Heart", false)]
+    [InlineData("Anuel AA", "Anuel AA - Bubalu Remix", "Anuel AA - China Remix", true)]
+    [InlineData("DJ Scuff", "Anuel AA - Bubalu Remix", "Anuel AA - China Remix", true)]
+    public void Tras_un_guion_solo_se_descarta_otra_version_de_la_misma_cancion(string artista, string suena, string otra, bool sePropone)
+    {
+        var x = T("a.mp3", "8A", 96, artista, suena);
+        var r = Compatibles.Buscar(x, new[] { x, T("b.mp3", "8A", 96, artista, otra) });
+        Assert.Equal(sePropone ? 1 : 0, r.Canciones.Count);
+    }
+
     [Fact]
     public void Desde_un_mashup_no_propone_las_canciones_que_ya_lleva_dentro()
     {

@@ -174,7 +174,7 @@ public static class EstiloDeVersion
     private static readonly Regex VersionYAdjetivo = new($@"{Version}\s+(?<adjetivo>{Adjetivo})\s*$", IC | RegexOptions.Compiled);
 
     // (c) El fragmento entero es el estilo.
-    private static readonly Regex SoloEstilo = new($@"^\s*(?<estilo>{Estilo})\s*$", IC | RegexOptions.Compiled);
+    internal static readonly Regex SoloEstilo = new($@"^\s*(?<estilo>{Estilo})\s*$", IC | RegexOptions.Compiled);
 
     // Lo que acompaña a la versión sin describirla: el BPM, la clave Camelot, un número suelto, la
     // duración de la intro, Extended, Clean, Dirty.

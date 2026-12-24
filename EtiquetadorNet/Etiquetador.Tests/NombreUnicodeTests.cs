@@ -30,6 +30,7 @@ public class NombreUnicodeTests
     [InlineData("Ε. Signaler", true)]
     [InlineData("Rosalía Ñu Bjørk", false)]
     [InlineData("Işık", false)]      // la «ı» turca tiene equivalente
+    [InlineData("Donʼt Stop, Hawaiʻi", false)]   // letras modificadoras que hacen de apóstrofo
     [InlineData("♥ Love ♥", false)]  // un símbolo no es una letra
     public void Sabe_cuando_el_ascii_borra_letras(string texto, bool pierde)
         => Assert.Equal(pierde, TextUtils.PierdeLetrasEnAscii(texto));

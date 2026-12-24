@@ -178,14 +178,15 @@ public partial class FichasViewModel : ScanViewModelBase, IPaginaVisible
 
     /// <summary>
     /// Energía con el teclado: con varias seleccionadas, pulsar un número la pone en todas. Fichar
-    /// una biblioteca grande a golpe de ratón no es realista; así se hace con una mano.
+    /// una biblioteca grande a golpe de ratón no es realista; así se hace con una mano. Lo escrito en el
+    /// panel se guarda a la vez: al releer la ficha se perdería.
     /// </summary>
     public async void PonerEnergiaRapida(int energia)
     {
-        var cuantas = Seleccion.Count;
+        var cuantas = Seleccion.Count;   // con un filtro puesto, guardar puede sacarlas de la tabla y de la selección
         if (cuantas == 0) return;
         var guardado = _engine.GuardarFichasEnSegundoPlano(Seleccion.Select(r => r.FilePath).ToList(),
-            new CambiosFicha { Energia = Math.Clamp(energia, 0, Fichas.EnergiaMaxima) });
+            Editor.Cambios() with { Energia = Math.Clamp(energia, 0, Fichas.EnergiaMaxima) });
         MostrarCambiadas();
         Status = TextoGuardada(await guardado, cuantas);
     }
@@ -195,10 +196,11 @@ public partial class FichasViewModel : ScanViewModelBase, IPaginaVisible
         if (Seleccion.Count == 0) return;
         if (!cambios.HayAlguno) { Status = "No hay cambios que guardar."; return; }
 
+        var cuantas = Seleccion.Count;   // con un filtro puesto, guardar puede sacarlas de la tabla y de la selección
         var err = _engine.GuardarFichas(Seleccion.Select(r => r.FilePath).ToList(), cambios);
         _errorAlGuardar = err;
         MostrarCambiadas();
-        Status = TextoGuardada(err, Seleccion.Count);
+        Status = TextoGuardada(err, cuantas);
     }
 
     private void MostrarCambiadas()
@@ -215,12 +217,13 @@ public partial class FichasViewModel : ScanViewModelBase, IPaginaVisible
     /// <summary>Borra la ficha de las seleccionadas. La confirmación la pide la vista.</summary>
     public void BorrarSeleccion()
     {
-        if (Seleccion.Count == 0) return;
+        var cuantas = Seleccion.Count;
+        if (cuantas == 0) return;
         var err = _engine.BorrarFichas(Seleccion.Select(r => r.FilePath).ToList());
         Releer(Seleccion);
         _sel.Recargar();
         AvisarSinEco();
-        Status = err.Length > 0 ? $"⚠ No se pudo guardar en disco: {err}" : $"Ficha borrada en {Seleccion.Count} canción(es).";
+        Status = err.Length > 0 ? $"⚠ No se pudo guardar en disco: {err}" : $"Ficha borrada en {cuantas} canción(es).";
     }
 
     /// <summary>Copia la ficha de las seleccionadas a su comentario. La confirmación la pide la vista.</summary>
@@ -228,6 +231,8 @@ public partial class FichasViewModel : ScanViewModelBase, IPaginaVisible
     {
         if (IsBusy || Seleccion.Count == 0) return;
         var rutas = Seleccion.Select(r => r.FilePath).ToList();
+        // Después de tomar las rutas: con un filtro puesto, guardar puede vaciar la selección.
+        GuardarLoEscrito("antes de escribir el comentario");
         using var cts = new CancellationTokenSource();
         _cts = cts;
         IsBusy = true;
@@ -271,13 +276,15 @@ public partial class FichasViewModel : ScanViewModelBase, IPaginaVisible
 
     /// <summary>
     /// Otra página ha cambiado fichas: se releen todas las filas, sin rehacer la tabla, así que la
-    /// selección y la posición se conservan.
+    /// selección y la posición se conservan. Lo escrito en el panel se guarda antes: se pone encima de lo
+    /// que cambió la otra página, solo en los campos tocados.
     /// </summary>
     private void RefrescarFichas()
     {
+        var guardado = GuardarLoEscrito("antes de actualizar las fichas");
         Releer(Rows);
         _sel.Recargar();
-        ActualizarEstado();
+        if (!guardado) ActualizarEstado();
         if (Filtro != "Todas") AplicarFiltro();
     }
 

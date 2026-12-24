@@ -516,8 +516,9 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
     public async void PonerEnergiaRapida(int energia)
     {
         if (Seleccion.Count == 0) return;
+        // Con lo escrito en el panel, que al releer la ficha se perdería.
         var guardado = _engine.GuardarFichasEnSegundoPlano(Seleccion.Select(r => r.FilePath).ToList(),
-            new CambiosFicha { Energia = Math.Clamp(energia, 0, Fichas.EnergiaMaxima) });
+            Editor.Cambios() with { Energia = Math.Clamp(energia, 0, Fichas.EnergiaMaxima) });
         MostrarCambiadas();
         Status = TextoGuardada(await guardado);
     }
@@ -545,6 +546,7 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
 
     private void RefrescarFichas()
     {
+        GuardarLoEscrito("antes de actualizar las fichas");
         foreach (var r in Rows) r.Actualizar(_engine.Fichas.Obtener(r.FilePath));
         _sel.Recargar();
     }
@@ -553,6 +555,7 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
     {
         if (IsBusy || Seleccion.Count == 0) return;
         var rutas = Seleccion.Select(r => r.FilePath).ToList();
+        GuardarLoEscrito("antes de escribir el comentario");
         using var cts = new CancellationTokenSource();
         _pasoCts = cts;
         IsBusy = true;
