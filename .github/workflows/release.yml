@@ -259,4 +259,6 @@ jobs:
             open BeatTag.app
             ```
 
-            O bien: clic derecho sobre `BeatTag.app` → **Abrir** → *Abrir* en el aviso.
+            O, sin el Terminal: intenta abrirla una vez y después ve a **Ajustes del Sistema → Privacidad y
+            seguridad → Abrir igualmente**. En macOS 14 o anterior también sirve clic derecho sobre
+            `BeatTag.app` → **Abrir**.

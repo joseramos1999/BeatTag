@@ -128,7 +128,9 @@ xattr -dr com.apple.quarantine BeatTag.app
 open BeatTag.app
 ```
 
-O, sin tocar el Terminal: clic derecho sobre `BeatTag.app` → **Abrir** → *Abrir* en el aviso.
+O, sin el Terminal: intentar abrirla una vez y después ir a **Ajustes del Sistema → Privacidad y
+seguridad → Abrir igualmente**. En macOS 14 o anterior también sirve clic derecho sobre `BeatTag.app`
+→ **Abrir**; desde macOS 15, Apple ya no deja saltarse el aviso por ahí.
 
 Conviene avisar de esto a quien lo reciba: si no, el aviso de macOS parece que la aplicación está
 rota o es peligrosa.
@@ -144,8 +146,8 @@ Se queda fuera:
 - que **Finder** mueva el archivo a la papelera, incluido el permiso que macOS pide la primera vez,
 - que `brew install ollama` termine bien,
 - que la descarga de fpcalc se extraiga y **arranque** con el permiso de ejecución que se le pone,
-- que Gatekeeper deje abrir el `.app` sin firmar — dirá *«Apple no puede comprobarlo»* y habrá que
-  abrirlo con clic derecho la primera vez,
+- que Gatekeeper deje abrir el `.app` sin notarizar — dirá *«Apple no puede comprobarlo»* y habrá que
+  autorizarlo la primera vez en Ajustes del Sistema → Privacidad y seguridad,
 - firmar y notarizar de verdad, que exige cuenta de desarrollador de Apple y un Mac.
 
 Para eso hace falta un Mac delante **una vez, al final**. No para desarrollar, solo para el repaso.
