@@ -513,10 +513,13 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
 
     private void GuardarFicha() => AplicarFicha(Editor.Cambios());
 
-    public void PonerEnergiaRapida(int energia)
+    public async void PonerEnergiaRapida(int energia)
     {
         if (Seleccion.Count == 0) return;
-        AplicarFicha(new CambiosFicha { Energia = Math.Clamp(energia, 0, Fichas.EnergiaMaxima) });
+        var guardado = _engine.GuardarFichasEnSegundoPlano(Seleccion.Select(r => r.FilePath).ToList(),
+            new CambiosFicha { Energia = Math.Clamp(energia, 0, Fichas.EnergiaMaxima) });
+        MostrarCambiadas();
+        Status = TextoGuardada(await guardado);
     }
 
     private void AplicarFicha(CambiosFicha cambios)
@@ -525,13 +528,20 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
         if (!cambios.HayAlguno) { Status = "No hay cambios que guardar."; return; }
         var err = _engine.GuardarFichas(Seleccion.Select(r => r.FilePath).ToList(), cambios);
         _errorAlGuardar = err;
+        MostrarCambiadas();
+        Status = TextoGuardada(err);
+    }
+
+    private void MostrarCambiadas()
+    {
         foreach (var r in Seleccion) r.Actualizar(_engine.Fichas.Obtener(r.FilePath));
         _sel.Recargar();
         _guardando = true;
         try { _engine.AvisarFichasCambiadas(); }
         finally { _guardando = false; }
-        Status = err.Length > 0 ? $"⚠ No se pudo guardar en disco: {err}" : "Ficha guardada.";
     }
+
+    private static string TextoGuardada(string err) => err.Length > 0 ? $"⚠ No se pudo guardar en disco: {err}" : "Ficha guardada.";
 
     private void RefrescarFichas()
     {

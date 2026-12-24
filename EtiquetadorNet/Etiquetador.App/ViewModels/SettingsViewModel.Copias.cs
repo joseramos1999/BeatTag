@@ -61,7 +61,8 @@ public partial class SettingsViewModel
     /// <summary>
     /// «Copia de seguridad…»: guarda el ZIP en <paramref name="destino"/>. Antes pone en disco lo que
     /// entra en la copia y solo vive en memoria (casillas «Aplicar», aplicadas, descartadas, avisos
-    /// aceptados e identificaciones): la copia tiene que llevar lo que el usuario ve ahora.
+    /// aceptados, identificaciones y las fichas que aún no hayan llegado al disco): la copia tiene que
+    /// llevar lo que el usuario ve ahora.
     /// </summary>
     public async Task HacerCopiaAsync(string destino)
     {
@@ -85,6 +86,8 @@ public partial class SettingsViewModel
             var r = await Task.Run(() =>
             {
                 _engine.Identificacion.Save();   // la guarda también el temporizador, desde otro hilo
+                var error = _engine.Fichas.SinGuardar ? _engine.GuardarFichas() : "";
+                if (error.Length > 0) fallos.Add($"las fichas de DJ ({error})");
                 return CopiaSeguridad.Crear(paths, destino, "manual", DateTime.Now);
             });
             Status = TextosCopia.CopiaHecha(r)

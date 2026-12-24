@@ -302,6 +302,7 @@ public sealed class AppEngine
             try { error = guardar(); }
             catch (Exception e) { error = e.Message; }
             if (error.Length > 0) fallos.Add($"{que}: {error}");
+            else Avisos.Quitar("guardar:" + que);   // el que dejara Registrar al fallar antes
         }
 
         Uno("el análisis", Analysis.Save);
@@ -906,6 +907,18 @@ public sealed class AppEngine
     {
         foreach (var r in rutas) Fichas.Poner(r, cambios.AplicarA(Fichas.Obtener(r)));
         return GuardarFichas();
+    }
+
+    /// <summary>
+    /// Lo mismo, pero escribe en segundo plano: al volver, las fichas ya están cambiadas en memoria. Es
+    /// para la energía con el teclado, que guarda con cada pulsación: en un disco duro ocupado, cada una
+    /// podía detener la ventana unas décimas de segundo. Si se cierra antes de que termine,
+    /// <see cref="GuardarTodo"/> lo espera.
+    /// </summary>
+    public Task<string> GuardarFichasEnSegundoPlano(IReadOnlyList<string> rutas, CambiosFicha cambios)
+    {
+        foreach (var r in rutas) Fichas.Poner(r, cambios.AplicarA(Fichas.Obtener(r)));
+        return Task.Run(GuardarFichas);
     }
 
     /// <summary>

@@ -1,7 +1,9 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Etiquetador.App.Services;
 using Etiquetador.App.ViewModels;
 using Etiquetador.Core;
+using Etiquetador.Core.Copias;
 using Etiquetador.Core.Dj;
 using Etiquetador.Core.Pipeline;
 
@@ -74,6 +76,75 @@ public class GuardadoDeFichasTests : IDisposable
 
         Assert.Equal(8, new AlmacenFichas(_paths.FichasDjPath).Obtener("a.mp3")!.Energia);
         Assert.False(motor.Fichas.SinGuardar);
+        Assert.Empty(motor.Avisos.Textos);   // se puede cancelar el cierre, y el aviso ya no es cierto
+    }
+
+    // La energía con el teclado guarda con cada pulsación: esperar al disco detenía la ventana. El aviso del
+    // fallo se retiene para que el guardado no pueda terminar hasta que la prueba lo diga.
+    [Theory]
+    [InlineData("Ficha DJ")]
+    [InlineData("Bandeja")]
+    public async Task La_energia_con_el_teclado_no_espera_al_disco(string pagina)
+    {
+        var motor = Motor(noSePuedeEscribir: _paths.FichasDjPath);
+        using var disco = new ManualResetEventSlim();
+        motor.Avisos.Cambiado += () => disco.Wait(TimeSpan.FromSeconds(30));
+        var tema = new Track { FilePath = Path.Combine(_dir, "a.mp3") };
+        ViewModelBase vm;
+        Func<string> estado;
+        Action<int> pulsar;
+        if (pagina == "Bandeja")
+        {
+            var b = new BandejaViewModel(motor);
+            b.Seleccionar(new[] { new BandejaRow(tema, null, new EntradaBandeja()) });
+            (vm, estado, pulsar) = (b, () => b.Status, b.PonerEnergiaRapida);
+        }
+        else
+        {
+            var f = new FichasViewModel(motor);
+            f.Seleccionar(new[] { new FichaRow(tema, null) });
+            (vm, estado, pulsar) = (f, () => f.Status, f.PonerEnergiaRapida);
+        }
+        var avisado = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.PropertyChanged += (_, _) => { if (estado().StartsWith("⚠ No se pudo guardar en disco")) avisado.TrySetResult(); };
+
+        pulsar(8);
+
+        Assert.Equal(8, motor.Fichas.Obtener(tema.FilePath)!.Energia);   // la página ya la enseña
+        Assert.False(avisado.Task.IsCompleted);
+        disco.Set();
+        await avisado.Task;
+        Assert.Contains("fichas de DJ", Assert.Single(motor.Avisos.Textos));
+    }
+
+    [Fact]
+    public void Sin_cambios_desde_el_ultimo_guardado_no_se_vuelve_a_escribir()
+    {
+        var almacen = new AlmacenFichas(_paths.FichasDjPath);
+        almacen.Poner("a.mp3", new FichaDj { Energia = 5 });
+        Assert.Equal("", almacen.Guardar());
+        File.WriteAllText(_paths.FichasDjPath, "intacto");
+
+        Assert.Equal("", almacen.Guardar());
+
+        Assert.Equal("intacto", File.ReadAllText(_paths.FichasDjPath));
+    }
+
+    [Fact]
+    public async Task La_copia_de_seguridad_lleva_las_fichas_que_no_se_pudieron_guardar()
+    {
+        var motor = Motor(noSePuedeEscribir: _paths.FichasDjPath);
+        Assert.NotEqual("", motor.GuardarFichas(new[] { "a.mp3" }, Energia8));
+        Directory.Delete(_paths.FichasDjPath);
+        var ajustes = (SettingsViewModel)RuntimeHelpers.GetUninitializedObject(typeof(SettingsViewModel));
+        typeof(SettingsViewModel).GetField("_engine", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(ajustes, motor);
+        var zip = Path.Combine(_dir, "copia.zip");
+
+        await ajustes.HacerCopiaAsync(zip);
+
+        var copia = CopiaSeguridad.Leer(zip, _paths, out var error);
+        Assert.True(copia != null, error);
+        Assert.Contains("a.mp3", RutasJson.Texto(copia!.Archivos["fichas-dj.json"]));
     }
 
     // Cada forma de cambiar las fichas cuenta como pendiente, y nada más: sin cambios no se reescribe.
@@ -108,10 +179,29 @@ public class GuardadoDeFichasTests : IDisposable
 
         var lector = new FileStream(_paths.FichasDjPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         ArchivoJson.TrasIntentoFallido = (_, _) => { almacen.Poner("b.mp3", new FichaDj { Energia = 9 }); lector.Dispose(); };
+        almacen.Poner("a.mp3", new FichaDj { Energia = 6 });
         try { Assert.Equal("", almacen.Guardar()); }   // a mitad de este guardado llega la ficha de b
         finally { ArchivoJson.TrasIntentoFallido = null; lector.Dispose(); }
 
         Assert.True(almacen.SinGuardar);
+    }
+
+    // Quien cierra en ese momento tiene que ver que falta algo y esperar: si no, el proceso termina antes
+    // que el guardado.
+    [WindowsFact]
+    public void Mientras_se_escribe_sigue_contando_como_pendiente()
+    {
+        var almacen = new AlmacenFichas(_paths.FichasDjPath);
+        almacen.Poner("a.mp3", new FichaDj { Energia = 5 });
+        File.WriteAllText(_paths.FichasDjPath, "{}");
+        var pendiente = false;
+        var lector = new FileStream(_paths.FichasDjPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        ArchivoJson.TrasIntentoFallido = (_, _) => { pendiente = almacen.SinGuardar; lector.Dispose(); };
+        try { Assert.Equal("", almacen.Guardar()); }
+        finally { ArchivoJson.TrasIntentoFallido = null; lector.Dispose(); }
+
+        Assert.True(pendiente);
+        Assert.False(almacen.SinGuardar);
     }
 
     // El que recoloca las fichas ponía su aviso con una clave que ningún guardado correcto quitaba.

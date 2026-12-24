@@ -179,10 +179,14 @@ public partial class FichasViewModel : ScanViewModelBase, IPaginaVisible
     /// Energía con el teclado: con varias seleccionadas, pulsar un número la pone en todas. Fichar
     /// una biblioteca grande a golpe de ratón no es realista; así se hace con una mano.
     /// </summary>
-    public void PonerEnergiaRapida(int energia)
+    public async void PonerEnergiaRapida(int energia)
     {
-        if (Seleccion.Count == 0) return;
-        Aplicar(new CambiosFicha { Energia = Math.Clamp(energia, 0, Fichas.EnergiaMaxima) });
+        var cuantas = Seleccion.Count;
+        if (cuantas == 0) return;
+        var guardado = _engine.GuardarFichasEnSegundoPlano(Seleccion.Select(r => r.FilePath).ToList(),
+            new CambiosFicha { Energia = Math.Clamp(energia, 0, Fichas.EnergiaMaxima) });
+        MostrarCambiadas();
+        Status = TextoGuardada(await guardado, cuantas);
     }
 
     private void Aplicar(CambiosFicha cambios)
@@ -192,14 +196,20 @@ public partial class FichasViewModel : ScanViewModelBase, IPaginaVisible
 
         var err = _engine.GuardarFichas(Seleccion.Select(r => r.FilePath).ToList(), cambios);
         _errorAlGuardar = err;
+        MostrarCambiadas();
+        Status = TextoGuardada(err, Seleccion.Count);
+    }
+
+    private void MostrarCambiadas()
+    {
         Releer(Seleccion);
         _sel.Recargar();
         AvisarSinEco();
-
-        Status = err.Length > 0
-            ? $"⚠ No se pudo guardar en disco: {err}"
-            : Seleccion.Count == 1 ? "Ficha guardada." : $"Ficha guardada en {Seleccion.Count} canciones.";
     }
+
+    private static string TextoGuardada(string err, int cuantas)
+        => err.Length > 0 ? $"⚠ No se pudo guardar en disco: {err}"
+         : cuantas == 1 ? "Ficha guardada." : $"Ficha guardada en {cuantas} canciones.";
 
     /// <summary>Borra la ficha de las seleccionadas. La confirmación la pide la vista.</summary>
     public void BorrarSeleccion()

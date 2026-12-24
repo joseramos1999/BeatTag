@@ -56,7 +56,8 @@ public static class ArchivoDatos
     ///
     ///   · Se vuelca ANTES de intercambiar: si se va la luz justo después, NTFS puede haber guardado el
     ///     renombrado y no los datos, y el archivo quedaría sin contenido (como en Mp3Gain.Apply).
-    ///     MEDIDO por guardado: en un SSD añade menos de 1 ms; en un disco duro, entre 25 y 90.
+    ///     MEDIDO por guardado: en un SSD añade entre 0 y 2 ms; en un disco duro, entre 25 y 90, y más de
+    ///     300 si está ocupado con otra cosa.
     ///   · El intercambio se reintenta un par de veces: un antivirus o un programa de sincronización que
     ///     está leyendo el archivo lo impide, y suele ser cosa de un momento. Solo ante IOException: sin
     ///     permiso o de solo lectura (UnauthorizedAccessException) esperar no arregla nada.

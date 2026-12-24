@@ -14,13 +14,16 @@ public sealed class AlmacenFichas
     private readonly string _archivo;
     private readonly object _cerrojo = new();
     private Dictionary<string, FichaDj> _fichas;
-    private bool _sinGuardar;
+
+    // Cuántos cambios ha habido, y hasta cuál está en el disco.
+    private long _cambios, _guardados;
 
     /// <summary>
-    /// Hay cambios que no han llegado al disco (el último guardado falló, o aún no se ha guardado). Al
-    /// cerrar se vuelve a intentar: antes, un fallo de un momento sin más cambios después perdía la ficha.
+    /// Hay cambios que no han llegado al disco: el último guardado falló, aún no se ha guardado o se está
+    /// escribiendo ahora. Al cerrar se vuelve a intentar: antes, un fallo de un momento sin más cambios
+    /// después perdía la ficha.
     /// </summary>
-    public bool SinGuardar { get { lock (_cerrojo) return _sinGuardar; } }
+    public bool SinGuardar { get { lock (_cerrojo) return _cambios != _guardados; } }
 
     /// <summary>Si al abrir no se pudo leer el archivo, el motivo. Vacío si fue bien.</summary>
     public string AvisoCarga { get; }
@@ -58,13 +61,13 @@ public sealed class AlmacenFichas
         {
             if (ficha.EstaVacia) _fichas.Remove(ruta);
             else _fichas[ruta] = ficha.Copia();
-            _sinGuardar = true;
+            _cambios++;
         }
     }
 
     public void Quitar(string ruta)
     {
-        lock (_cerrojo) _sinGuardar |= _fichas.Remove(ruta);
+        lock (_cerrojo) if (_fichas.Remove(ruta)) _cambios++;
     }
 
     /// <summary>
@@ -90,7 +93,7 @@ public sealed class AlmacenFichas
         {
             if (!_fichas.Remove(de, out var f)) return;
             _fichas[a] = f;
-            _sinGuardar = true;
+            _cambios++;
         }
     }
 
@@ -124,7 +127,7 @@ public sealed class AlmacenFichas
 
                 _fichas[destino] = _fichas[ruta];
                 _fichas.Remove(ruta);
-                _sinGuardar = true;
+                _cambios++;
                 movidas++;
             }
         }
@@ -146,7 +149,8 @@ public sealed class AlmacenFichas
     /// Con cerrojo propio, como <see cref="AlmacenSustituciones.Guardar"/>: se guarda desde la interfaz
     /// y desde el hilo que recoloca las fichas tras un renombrado, y dos guardados a la vez chocaban en
     /// el mismo temporal. La foto se toma DENTRO del turno, para que el último en escribir lleve
-    /// siempre lo más reciente.
+    /// siempre lo más reciente. Y si el anterior ya se llevó lo suyo, no escribe otra vez: con la energía
+    /// por teclado se piden varios guardados seguidos.
     /// </summary>
     public string Guardar()
     {
@@ -154,13 +158,16 @@ public sealed class AlmacenFichas
         lock (_cerrojoGuardado)
         {
             Dictionary<string, FichaDj> copia;
+            long hasta;
             lock (_cerrojo)
             {
+                hasta = _cambios;
+                if (hasta == _guardados && File.Exists(_archivo)) return "";
                 copia = new Dictionary<string, FichaDj>(_fichas, StringComparer.OrdinalIgnoreCase);
-                _sinGuardar = false;   // con la foto: lo que cambie mientras se escribe la vuelve a poner
             }
             var error = ArchivoJson.Escribir(_archivo, copia);
-            if (error.Length > 0) lock (_cerrojo) _sinGuardar = true;
+            // Solo al terminar bien: quien cierra mientras se escribe tiene que esperar su turno.
+            if (error.Length == 0) lock (_cerrojo) _guardados = hasta;
             return error;
         }
     }
