@@ -16,6 +16,16 @@ public static class ErroresDeArchivo
         catch { return false; }
     }
 
+    /// <summary>
+    /// Lanza si el archivo es de solo lectura. TagLib lo abre sin protestar y falla al guardar, así que se
+    /// llama cuando ya se sabe que hay algo que escribir y antes de anotarlo para deshacer. No al abrirlo:
+    /// uno protegido que no necesita ningún cambio no es un fallo.
+    /// </summary>
+    public static void ExigirEscribible(string ruta)
+    {
+        if (EsSoloLectura(ruta)) throw new UnauthorizedAccessException(SoloLectura);
+    }
+
     /// <summary>El sistema no lo deja usar porque otro programa lo tiene abierto (en Windows; macOS sí lo deja).</summary>
     public static bool EsArchivoAbierto(IOException e) => (e.HResult & 0xFFFF) is 32 or 33;   // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
 

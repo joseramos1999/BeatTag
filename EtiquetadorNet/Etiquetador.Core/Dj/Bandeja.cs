@@ -664,6 +664,7 @@ public static class SustitucionBandeja
             }
             if (cambios.Count == 0) return (0, "el formato de la descarga no admite esas etiquetas.");
 
+            ErroresDeArchivo.ExigirEscribible(destino);
             string anotado;
             try
             {

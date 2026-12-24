@@ -189,6 +189,25 @@ public class RevisionTanda4Tests : IDisposable
         Assert.DoesNotContain("..", estado);
     }
 
+    // Repetir la importación con una canción de solo lectura que ya tiene sus datos no es un fallo; si hay
+    // que escribirlos, se dice por qué no se puede y no queda anotado un cambio que no se hizo.
+    [Fact]
+    public void Importar_en_una_cancion_de_solo_lectura_solo_falla_si_hay_algo_que_escribir()
+    {
+        var (xml, canciones) = ColeccionDe(1);
+        TagEditor.WriteBpmKey(canciones[0].Ruta, 124, "8A", overwrite: true);
+        var historial = new HistorialQueFalla(fallaEn: 9);
+        File.SetAttributes(canciones[0].Ruta, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.Empty(LibraryViewModel.ImportarBpmYTonalidad(xml, canciones, overwrite: false, historial, "", (_, _) => { }).Fallos);
+            Assert.Equal("Tema 1.mp3: " + ErroresDeArchivo.SoloLectura,
+                         Assert.Single(LibraryViewModel.ImportarBpmYTonalidad(xml, canciones, overwrite: true, historial, "", (_, _) => { }).Fallos));
+            Assert.Empty(historial.Anotados);
+        }
+        finally { File.SetAttributes(canciones[0].Ruta, FileAttributes.Normal); }
+    }
+
     // Lo que sí se escribió antes de la parada queda anotado en el manifiesto de verdad y se deshace.
     [Fact]
     public void Lo_importado_antes_de_la_parada_se_puede_deshacer()

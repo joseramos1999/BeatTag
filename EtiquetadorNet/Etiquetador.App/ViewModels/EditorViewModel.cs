@@ -373,6 +373,7 @@ public static class EdicionManual
             }
 
             if (cambios.Count == 0) return cambios;
+            ErroresDeArchivo.ExigirEscribible(ruta);
             tf.Save();
         }
 

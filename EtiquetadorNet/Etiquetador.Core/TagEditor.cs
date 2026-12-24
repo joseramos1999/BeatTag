@@ -29,6 +29,7 @@ public static class TagEditor
     public static void Write(string path, string? title, string? artist, string? album,
         string? genre, uint year, uint bpm, string? comment)
     {
+        ErroresDeArchivo.ExigirEscribible(path);
         using var f = Pipeline.Tagging.AbrirParaEscribir(path);   // TagLib no escribe AIFF-C: así el motivo sale en español
         f.Tag.Title = string.IsNullOrEmpty(title) ? null : title;
         f.Tag.Performers = SplitArtists(artist);
@@ -55,7 +56,9 @@ public static class TagEditor
     {
         using var f = Pipeline.Tagging.AbrirParaEscribir(path);
         var log = PonerBpmKey(f, bpm, key, overwrite);
-        if (log.Count > 0) f.Save();
+        if (log.Count == 0) return log;
+        ErroresDeArchivo.ExigirEscribible(path);
+        f.Save();
         return log;
     }
 

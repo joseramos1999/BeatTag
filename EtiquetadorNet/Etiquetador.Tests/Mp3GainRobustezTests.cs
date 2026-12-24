@@ -67,7 +67,7 @@ public class Mp3GainRobustezTests
             Assert.Empty(Directory.GetFiles(dir, "*.beattag.tmp"));
             Assert.Equal(original, File.ReadAllBytes(p));
 
-            var e = Assert.Throws<UnauthorizedAccessException>(() => Etiquetador.Core.Pipeline.Tagging.AbrirParaEscribir(p));
+            var e = Assert.Throws<UnauthorizedAccessException>(() => TagEditor.Write(p, "Columbia", "Quevedo", "", "", 0, 0, ""));
             Assert.Equal(r.Error, e.Message);
         });
     }

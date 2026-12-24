@@ -983,6 +983,7 @@ public sealed class AppEngine
                     if (antes.SequenceEqual(despues, StringComparer.Ordinal) || antes.SequenceEqual(previstos, StringComparer.Ordinal)) sinCambio++;
                     else
                     {
+                        ErroresDeArchivo.ExigirEscribible(ruta);
                         // Se anota ANTES de tocar el archivo: si el historial ya no se puede escribir,
                         // este archivo y los siguientes se quedan como estaban. Que quede anotado un
                         // cambio que luego falle no estorba: deshacer solo devuelve un campo si sigue
@@ -1203,6 +1204,7 @@ public sealed class AppEngine
                     if (despues == antes) sinCambio++;
                     else
                     {
+                        ErroresDeArchivo.ExigirEscribible(ruta);
                         // Antes de tocar el archivo, como en los géneros.
                         var anotado = historial.Anotar(new UndoRecord
                         {

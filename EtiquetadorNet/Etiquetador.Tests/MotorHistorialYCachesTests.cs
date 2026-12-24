@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Etiquetador.App.Services;
+using Etiquetador.App.ViewModels;
 using Etiquetador.Core;
 using Etiquetador.Core.Dj;
 using Etiquetador.Core.Pipeline;
@@ -127,6 +128,82 @@ public class MotorHistorialYCachesTests : IDisposable
         Assert.NotEqual("", res.Detenido);
         using var f = TagLib.File.Create(a);
         Assert.True(string.IsNullOrEmpty(f.Tag.Comment));
+    }
+
+    // --- Canciones de solo lectura ---
+
+    // Una canción protegida que ya tiene lo que se le iba a poner no es un fallo: no hay nada que
+    // escribir. Si sí lo hay, se dice por qué no se puede y no queda anotado un cambio que no se hizo.
+    [Fact]
+    public void Una_cancion_de_solo_lectura_solo_falla_si_hay_algo_que_escribir()
+    {
+        var a = Mp3("a.mp3");
+        PonerGenero(a, "House");
+        TagEditor.WriteBpmKey(a, 124, "8A", overwrite: true);
+        AppEngine.VolcarComentarios(new[] { a }, _ => new FichaDj { Energia = 8 }, new HistorialQueFalla(), "", null, null);
+        var cargado = TagEditor.Read(a);
+        var historial = new HistorialQueFalla();
+        var antes = File.ReadAllBytes(a);
+        File.SetAttributes(a, FileAttributes.ReadOnly);
+        try
+        {
+            IReadOnlyList<string>[] Escribir(string genero, int energia, string titulo) => new[]
+            {
+                AppEngine.EscribirGeneros(new[] { (a, genero) }, historial, "", null, null, null, CancellationToken.None).Fallos,
+                AppEngine.VolcarComentarios(new[] { a }, _ => new FichaDj { Energia = energia }, historial, "", null, null).Fallos,
+                EscrituraPorReglas.Escribir(new[] { new CambioEtiquetas(a) { GeneroVisto = "House", GeneroNuevo = genero } },
+                                            historial, "", null, null, null, CancellationToken.None, "prueba").Fallos,
+                Motivo(() => EdicionManual.EscribirCambios(a, cargado, new FormularioEditor("a.mp3", titulo, "", "", "House", "", "124", cargado.Comment), 0, 124)),
+                Motivo(() => TagEditor.ImportBpmKey(a, 128, "9A", overwrite: titulo.Length > 0)),
+            };
+            static IReadOnlyList<string> Motivo(Action escribir)
+            {
+                try { escribir(); return Array.Empty<string>(); }
+                catch (UnauthorizedAccessException e) { return new[] { e.Message }; }
+            }
+
+            Assert.All(Escribir("House", 8, ""), Assert.Empty);
+            Assert.All(Escribir("Techno", 5, "Otro"), f => Assert.EndsWith(ErroresDeArchivo.SoloLectura, Assert.Single(f)));
+            Assert.Equal(ErroresDeArchivo.SoloLectura,
+                SustitucionBandeja.CopiarEtiquetasDj(a, new EtiquetasDj("de la vieja", "", 0), historial.Anotar).Error);
+
+            Assert.Equal(ErroresDeArchivo.SoloLectura, Assert.Throws<UnauthorizedAccessException>(
+                () => Tagging.ApplyTags(new ProcessResult { FilePath = a, Genre = "Techno" }, true, new FieldFlags(), null)).Message);
+
+            Assert.Empty(historial.Anotados);
+            Assert.Equal(antes, File.ReadAllBytes(a));
+        }
+        finally { File.SetAttributes(a, FileAttributes.Normal); }
+    }
+
+    // Lo mismo al deshacer: con las etiquetas cambiadas a mano después no hay nada que devolver, y dar
+    // error dejaba la ejecución pendiente y por delante de las anteriores. Si hay algo que devolver, sí
+    // queda pendiente, y el registro dice de qué canción se trata y por qué.
+    [Theory]
+    [InlineData("Disco", 1, 0)]   // cambiado a mano; la aplicación había escrito «House»
+    [InlineData("House", 0, 1)]
+    public void Deshacer_en_una_cancion_de_solo_lectura_solo_falla_si_hay_algo_que_devolver(string genero, int manual, int errores)
+    {
+        var a = Mp3("a.mp3");
+        PonerGenero(a, genero);
+        var paths = new AppPaths(Path.Combine(_dir, "datos"));
+        var manifiesto = paths.NuevoManifiesto();
+        using (var m = ManifiestoDeshacer.Abrir(manifiesto, out _))
+            m!.Anotar(new UndoRecord { OrigPath = a, FinalPath = a, Fields = new() { ["Genre"] = FieldChange.Arr(new[] { "Techno" }, new[] { "House" }) } });
+        var log = new Logger();
+        var anotado = new List<string>();
+        log.OnLog += e => anotado.Add(e.Message);
+        File.SetAttributes(a, FileAttributes.ReadOnly);
+        try
+        {
+            var r = new UndoEngine(paths, log).UndoLastRun(manifiesto);
+
+            Assert.Equal((manual, errores), (r.Manual, r.Errors));
+            Assert.Equal(errores > 0, File.Exists(manifiesto));   // resuelto, no vuelve a salir
+            Assert.Equal(errores > 0, anotado.Contains($"  deshacer ERROR [a.mp3]: {ErroresDeArchivo.SoloLectura}"));
+        }
+        finally { File.SetAttributes(a, FileAttributes.Normal); }
+        Assert.Equal(new[] { genero }, Generos(a));
     }
 
     [Fact]
