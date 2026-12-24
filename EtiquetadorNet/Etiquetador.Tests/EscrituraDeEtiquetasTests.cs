@@ -64,6 +64,14 @@ public class EscrituraDeEtiquetasTests : IDisposable
             Assert.Equal(antes, File.ReadAllBytes(p));   // ni la etiqueta ni el nombre
             Assert.False(File.Exists(man));
 
+            // Lo que solo cambia el nombre no necesita espacio.
+            var soloNombre = await AplicarAsync(new ProcessResult { FilePath = p, Old = "a.mp3", New = "c.mp3" }, over: true);
+            Assert.True(soloNombre.Res is { TagOk: true, DidRename: true });
+            File.Move(soloNombre.Res.FinalPath, p);
+
+            // Al importar, corregir o deshacer se comprueba al abrir el archivo.
+            Assert.Throws<IOException>(() => TagEditor.ImportBpmKey(p, 128, "8A", overwrite: true));
+
             // Una carátula más grande que el margen cuenta aparte.
             Tagging.EspacioLibre = r => r == p ? Tagging.MargenDeEspacio + 100 : deVerdad(r);
             var imagen = new TagLib.Picture(new TagLib.ByteVector(new byte[200]));

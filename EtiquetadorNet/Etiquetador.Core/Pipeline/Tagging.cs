@@ -26,7 +26,7 @@ public static class Tagging
             throw new FormatException($"No se ha escrito nada: el BPM «{info.Bpm}» no es válido. Escribe uno como 128 o 127,5, o deja la celda vacía.");
 
         // Con «using»: si algo falla a mitad, el archivo no se queda abierto (y bloqueado en Windows).
-        using var f = AbrirParaEscribir(info.FilePath, coverPic?.Data?.Count ?? 0);
+        using var f = AbrirParaEscribir(info.FilePath, conEspacio: false);
         var tag = f.Tag;
         var log = new Dictionary<string, FieldChange>();
         // Lo que el usuario ha escrito a mano en la tabla se escribe siempre: «Sobrescribir» decide
@@ -102,6 +102,8 @@ public static class Tagging
         EscribirIsrc(SinAgrupar(tag), info, fields, log);
         if (log.Count == 0) return log;   // nada que escribir: el archivo se queda como está
 
+        // Aquí y no al abrirlo: una propuesta que solo cambia el nombre no necesita espacio.
+        ComprobarEspacio(info.FilePath, coverPic?.Data?.Count ?? 0);
         f.Save();
         f.Dispose();
         AnotarLoReleido(info.FilePath, log);
@@ -135,25 +137,34 @@ public static class Tagging
     /// lista de Enriquecer el «File form type is not AIFF» de TagLib, en inglés y sin decir qué hacer.
     /// Lo demás lanza lo mismo que TagLib.
     ///
-    /// Con el disco casi lleno también se rechaza. TagLib hace sitio a la etiqueta moviendo el audio
-    /// dentro del propio archivo: si el disco se llena a mitad, el guardado falla y la canción pierde el
-    /// final sin copia de la que recuperarlo. MEDIDO en canciones de 60 s con una carátula de 200 KB y
-    /// el disco lleno (simulado): el MP3 se quedaba en 54,9 s, el FLAC en 56,9 y el OGG en 30,4.
+    /// Con el disco casi lleno también se rechaza (ver <see cref="ComprobarEspacio"/>).
     /// </summary>
-    /// <param name="crece">Bytes que se van a añadir y pueden pasar del margen (una carátula).</param>
-    public static TagLib.File AbrirParaEscribir(string ruta, long crece = 0)
+    /// <param name="conEspacio">false si quien llama comprueba el espacio por su cuenta antes de guardar.</param>
+    public static TagLib.File AbrirParaEscribir(string ruta, bool conEspacio = true)
     {
-        long libre;
-        try { libre = EspacioLibre(ruta); }
-        catch { libre = long.MaxValue; }   // no se puede consultar (una carpeta de red): se sigue
-        if (libre < MargenDeEspacio + crece)
-            throw new IOException($"No hay espacio suficiente en el disco (quedan {libre / (1024 * 1024)} MB libres). Las etiquetas no se han cambiado.");
+        if (conEspacio) ComprobarEspacio(ruta);
 
         try { return TagLib.File.Create(ruta); }
         catch (Exception e) when (e is not IOException and not UnauthorizedAccessException && LectorAiff.EsAifc(ruta))
         {
             throw new NotSupportedException(LectorAiff.TextoNoSeEscribe, e);
         }
+    }
+
+    /// <summary>
+    /// Falla si no queda sitio para guardar las etiquetas. TagLib se lo hace a la etiqueta moviendo el
+    /// audio dentro del propio archivo: si el disco se llena a mitad, el guardado falla y la canción pierde
+    /// el final sin copia de la que recuperarlo. MEDIDO en canciones de 60 s con una carátula de 200 KB y
+    /// el disco lleno (simulado): el MP3 se quedaba en 54,9 s, el FLAC en 56,9 y el OGG en 30,4.
+    /// </summary>
+    /// <param name="crece">Bytes que se van a añadir y pueden pasar del margen (una carátula).</param>
+    private static void ComprobarEspacio(string ruta, long crece = 0)
+    {
+        long libre;
+        try { libre = EspacioLibre(ruta); }
+        catch { return; }   // no se puede consultar (una carpeta de red): se sigue
+        if (libre < MargenDeEspacio + crece)
+            throw new IOException($"No hay espacio suficiente en el disco (quedan {libre / (1024 * 1024)} MB libres). Las etiquetas no se han cambiado.");
     }
 
     /// <summary>Lo que debe quedar libre para escribir: más de lo que crece cualquier etiqueta normal.</summary>
