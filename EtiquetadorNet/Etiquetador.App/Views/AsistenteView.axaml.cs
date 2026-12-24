@@ -22,6 +22,7 @@ public partial class AsistenteView : UserControl
             GridBehaviors.EnableWidthMemory(tabla, "Asistente" + tabla.Name);
             tabla.DoubleTapped += (s, e) => GridBehaviors.AutoFitOnHeaderDoubleTap(s, e);
         }
+        GridBehaviors.DesplazarSiNoCabe(GeneroScroll);
 
         // El mismo menú contextual que en el resto de pestañas, en las seis tablas. Cada herramienta
         // tiene su propio tipo de fila; el menú solo necesita saber si la fila es un archivo y si

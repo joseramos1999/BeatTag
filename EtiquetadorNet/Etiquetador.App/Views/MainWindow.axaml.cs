@@ -13,6 +13,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        GridBehaviors.DesplazarSiNoCabe(Hueco);
         Restaurar();
         Closing += AlCerrar;
         DataContextChanged += (_, _) => SeguirPaginaActiva();
@@ -125,6 +126,7 @@ public partial class MainWindow : Window
             Contenido.Children.Add(vista);
         }
         foreach (var (i, vista) in _creadas) vista.IsVisible = i == indice;
+        Hueco.Offset = default;   // cada página se abre por arriba
     }
 
     /// <summary>

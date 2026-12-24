@@ -46,6 +46,20 @@ public static class GridBehaviors
     }
 
     /// <summary>
+    /// El contenido de <paramref name="hueco"/> ocupa todo su alto y, si el hueco mide menos que el
+    /// Height que trae del XAML, se desplaza en vez de aplastarse (las tablas se quedaban a 0 píxeles).
+    /// En una ventana estrecha ese mínimo sube: los textos y las barras de botones ocupan más líneas.
+    /// El alto es siempre concreto, también en la primera medida: con MinHeight, el ScrollViewer daría
+    /// alto infinito a las tablas y crearían todas sus filas de golpe (3.000 filas, 5 s).
+    /// </summary>
+    public static void DesplazarSiNoCabe(ScrollViewer hueco)
+    {
+        var contenido = (Control)hueco.Content!;
+        var minimo = contenido.Height;
+        hueco.SizeChanged += (_, e) => contenido.Height = Math.Max(e.NewSize.Height, e.NewSize.Width < 700 ? minimo + 120 : minimo);
+    }
+
+    /// <summary>
     /// Activa la memoria de anchos en una tabla o en la primera de una vista (se llama en su
     /// constructor, tras InitializeComponent). La tabla se busca en el árbol lógico, que ya está
     /// completo: en AttachedToVisualTree el contenido de la vista aún no ha entrado en el visual, y en
