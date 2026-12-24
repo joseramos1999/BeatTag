@@ -251,7 +251,7 @@ public partial class IdentifyViewModel : ViewModelBase, IEstadoPagina, IProgreso
     /// <summary>
     /// Calcula, para el diálogo de confirmación, lo que se va a consultar. Mientras tanto se ve el
     /// aviso de «Preparando la lista…» y un segundo clic no empieza otra preparación. Devuelve null
-    /// si ya había algo en marcha.
+    /// si ya había algo en marcha, o si no se puede leer lo ya respondido (el estado lo dice).
     /// </summary>
     public async Task<List<string>?> PrepararComprobacionAsync(bool force)
     {
@@ -260,7 +260,11 @@ public partial class IdentifyViewModel : ViewModelBase, IEstadoPagina, IProgreso
         try
         {
             using (_avisoCargando.Mostrar())
+            {
+                var falta = await Task.Run(_engine.Identificacion.FaltaLoRespondido);
+                if (falta.Length > 0) { Status = $"No se ha empezado la comprobación: {falta}."; return null; }
                 return await PorConsultarAsync(force);
+            }
         }
         finally { _preparando = false; }
     }
@@ -474,6 +478,7 @@ public partial class IdentifyViewModel : ViewModelBase, IEstadoPagina, IProgreso
             // force: true porque «rutas» ya es exactamente lo que hay que consultar (filtrado aquí o
             // elegido por el usuario); sin él, el escáner volvería a mirar archivo por archivo.
             var r = await _engine.Identificacion.ScanAsync(rutas, opciones, force: true, prog, _cts.Token, otraParte);
+            var porAcoustId = r.SinAcoustId > 0 ? $" ({r.SinAcoustId} porque AcoustID no responde; inténtalo más tarde)" : "";
 
             await RecomponerAsync();
             // El informe describe una pasada sobre la biblioteca. Reanalizar cuatro filas desde el
@@ -487,7 +492,7 @@ public partial class IdentifyViewModel : ViewModelBase, IEstadoPagina, IProgreso
                 Status = r.Cancelada
                     ? $"Reanálisis cancelado. Lo ya consultado queda guardado."
                     : $"Reanalizadas {rutas.Count} con otro fragmento: {reconocidas} reconocidas"
-                      + (r.Fallidas > 0 ? $" · {r.Fallidas} sin respuesta" : "")
+                      + (r.Fallidas > 0 ? $" · {r.Fallidas} sin respuesta{porAcoustId}" : "")
                       + (r.Error.Length > 0 ? $" · {r.Error}" : "") + ".";
                 return;
             }
@@ -504,7 +509,7 @@ public partial class IdentifyViewModel : ViewModelBase, IEstadoPagina, IProgreso
                 : $"Comprobadas {r.Consultadas} en {TextUtils.FormatEta(crono.Elapsed.TotalSeconds)} · "
                   + $"{r.PorGratis} las identificó AcoustID sin coste"
                   + (r.PorPago > 0 ? $" y {r.PorPago} AudD ({r.ConsultasDePago} consultas de pago)" : "")
-                  + (r.Fallidas > 0 ? $" · {r.Fallidas} no se pudieron comprobar" : "")
+                  + (r.Fallidas > 0 ? $" · {r.Fallidas} no se pudieron comprobar{porAcoustId}" : "")
                   + $". {Resumen}";
         }
         catch (OperationCanceledException)

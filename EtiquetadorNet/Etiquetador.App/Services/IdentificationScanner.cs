@@ -65,9 +65,10 @@ public sealed class IdentificationScanner
     /// tampoco es un final normal: sin distinguirlo, pulsar Cancelar terminaba anunciando
     /// «Comprobadas N…» como si hubiera acabado sola.
     /// </param>
+    /// <param name="SinAcoustId">Cuántas de las fallidas lo son porque AcoustID no respondió.</param>
     public readonly record struct Resumen(
         int Consultadas, int PorGratis, int PorPago, int ConsultasDePago, int Fallidas, string Error,
-        bool Cancelada = false);
+        bool Cancelada = false, int SinAcoustId = 0);
 
     /// <summary>
     /// Segundos que se envían a AudD. Doce bastan de sobra para reconocer un tema -Shazam se
@@ -231,6 +232,8 @@ public sealed class IdentificationScanner
     {
         if (otraParte) force = true;   // pedir otro fragmento implica no hacer caso de lo guardado
 
+        if (await Task.Run(FaltaLoRespondido).ConfigureAwait(false) is { Length: > 0 } falta) return new Resumen(0, 0, 0, 0, 0, falta);
+
         var gratisOn = o.AcoustIdKey.Trim().Length > 0;
         var pagoOn = o.UsarPago && o.AuddToken.Trim().Length > 0 && o.MaxPago > 0;
 
@@ -278,7 +281,7 @@ public sealed class IdentificationScanner
                  + $" · gratuito={(gratisOn ? "AcoustID" : "no")}"
                  + $" · pago={(pagoOn ? $"AudD (máx. {o.MaxPago})" : "no")}");
 
-        int hechas = 0, porGratis = 0, porPago = 0, consultasPago = 0, fallidas = 0;
+        int hechas = 0, porGratis = 0, porPago = 0, consultasPago = 0, fallidas = 0, sinAcoustId = 0;
         var errorParada = "";
 
         using var parada = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -312,6 +315,7 @@ public sealed class IdentificationScanner
                             // lo hay. Si el que falla es AcoustID, no: se pagaría lo que reconocerá gratis
                             // en cuanto vuelva. La canción queda como estaba, para la próxima pasada.
                             _log?.Detail($"    {nombre} · gratis: {g.Error}");
+                            if (sinServicio) Interlocked.Increment(ref sinAcoustId);
                             if (!pagoOn || sinServicio)
                             {
                                 Interlocked.Increment(ref fallidas);
@@ -395,9 +399,10 @@ public sealed class IdentificationScanner
         var cancelada = ct.IsCancellationRequested;
 
         var res = new Resumen(hechas, porGratis, porPago, Math.Min(consultasPago, o.MaxPago), fallidas,
-                              errorParada, cancelada);
+                              errorParada, cancelada, sinAcoustId);
         _log?.Sum($"Identificación: {porGratis} por el gratuito · {porPago} por el de pago"
                 + $" · {res.ConsultasDePago} consultas de pago gastadas · {fallidas} con fallo"
+                + (sinAcoustId > 0 ? $" ({sinAcoustId} porque AcoustID no respondió)" : "")
                 + (cancelada ? " · CANCELADA por el usuario" : "")
                 + (errorParada.Length > 0 ? $" · detenida: {errorParada}" : ""));
         return res;
@@ -425,7 +430,7 @@ public sealed class IdentificationScanner
     /// fpcalc: el «duration» que emite es siempre el del archivo, aunque solo analice los primeros
     /// segundos. Mandar la del recorte describiría mal lo que se envía.
     ///
-    /// SinServicio: el error es de AcoustID (no contesta, o rechaza la clave), no de esta canción.
+    /// SinServicio: el error es que AcoustID no contesta, no de esta canción.
     /// </summary>
     private async Task<(RespuestaId Respuesta, bool SinServicio)> PorAcoustIdAsync(string ruta, string clave, double inicio, CancellationToken ct)
     {
@@ -444,7 +449,7 @@ public sealed class IdentificationScanner
 
             var (hit, error, detener) = await _acoustId.LookupAsync(recorte.Value.SegundosOriginal, f.Fingerprint, clave, ct)
                                                        .ConfigureAwait(false);
-            if (error.Length > 0) return (new RespuestaId(null, error, detener), true);
+            if (error.Length > 0) return (new RespuestaId(null, error, detener), error == AcoustIdProvider.NoResponde);
             if (hit == null) return (new RespuestaId(null), false);
 
             return (new RespuestaId(new Identificado(hit.Artist, hit.Title, hit.Album, "AcoustID")), false);
@@ -513,6 +518,15 @@ public sealed class IdentificationScanner
         {
             var fi = new FileInfo(ruta);
             if (!fi.Exists) return;
+            // Lo que ya respondió el de pago no lo borra un «no» del gratuito: a AudD solo le llega lo que
+            // AcoustID no conoce, y volver a saberlo costaría otra consulta. Solo se anota el punto, para
+            // que «otro fragmento» siga avanzando.
+            if (id == null && !pagoIntentado && Vigente(ruta) is { P: true } pagada)
+            {
+                pagada.O = inicio;
+                Interlocked.Exchange(ref _sucio, 1);
+                return;
+            }
             _cache[ruta] = new Entry
             {
                 M = fi.LastWriteTimeUtc.Ticks,
@@ -539,6 +553,20 @@ public sealed class IdentificationScanner
             foreach (var (ruta, e) in leido.Datos)
                 if (e != null && !_quitadas.ContainsKey(ruta)) _cache.TryAdd(ruta, e);
         _noSobrescribir = leido.NoSobrescribir;
+    }
+
+    /// <summary>
+    /// Por qué no se puede comprobar nada ahora, o "" si se puede: si lo ya respondido no se pudo leer al
+    /// arrancar ni se puede todavía, se volvería a preguntar, y a pagar, por todo, y lo nuevo tampoco se
+    /// podría guardar.
+    /// </summary>
+    public string FaltaLoRespondido()
+    {
+        if (_noSobrescribir) Save();   // vuelve a intentar leerlo
+        return _noSobrescribir
+            ? "no se pueden leer las respuestas ya guardadas, y sin ellas se volvería a consultar, y quizá a pagar, lo ya comprobado; "
+              + $"cierra el programa que tenga abierto el archivo «{Path.GetFileName(_cacheFile)}» e inténtalo de nuevo"
+            : "";
     }
 
     /// <summary>
@@ -591,7 +619,6 @@ public sealed class IdentificationScanner
         Interlocked.Exchange(ref _sucio, 1);
         Save();
     }
-
 
     // --- Seguir al archivo cuando lo cambia la propia aplicación (hallazgos X4 y A2) ---
     //

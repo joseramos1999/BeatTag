@@ -9,6 +9,9 @@ public sealed class AcoustIdProvider
     private readonly ApiClient _api;
     public AcoustIdProvider(ApiClient api) => _api = api;
 
+    /// <summary>El Error de <see cref="LookupAsync"/> cuando el que falla es el servicio, no esta huella.</summary>
+    public const string NoResponde = "AcoustID no responde en este momento; revisa la conexión o inténtalo de nuevo más tarde";
+
     /// <summary>
     /// Pregunta por una huella. Hit es null tanto si no la conoce como si no se pudo preguntar, y por
     /// eso hay que mirar Error: "" significa que contestó, y solo entonces es un dato de la canción.
@@ -61,11 +64,15 @@ public sealed class AcoustIdProvider
 
     private static bool HaContestado(JsonNode? r) => J.S(J.P(r, "status")) == "ok";
 
-    private static (ProviderResult?, string, bool) Fallo(string detalle)
+    // El error se enseña en pantalla: lo que ha contestado el servidor va solo al registro.
+    private (ProviderResult?, string, bool) Fallo(string detalle)
     {
+        var enUnaLinea = detalle.ReplaceLineEndings(" ");
+        _api.Log?.Detail("    AcoustID sin respuesta útil: " + (enUnaLinea.Length > 200 ? enUnaLinea[..200] + "…" : enUnaLinea));
         if (detalle.Contains("invalid api key", StringComparison.OrdinalIgnoreCase))
             return (null, "AcoustID no acepta la clave (revísala en la pestaña Ajustes)", true);
-        detalle = detalle.ReplaceLineEndings(" ");
-        return (null, $"AcoustID no ha podido responder ({(detalle.Length > 120 ? detalle[..120] + "…" : detalle)})", false);
+        if (detalle.Contains("invalid fingerprint", StringComparison.OrdinalIgnoreCase))
+            return (null, "AcoustID no admite la huella de esta canción", false);
+        return (null, NoResponde, false);
     }
 }

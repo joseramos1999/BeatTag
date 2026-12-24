@@ -84,7 +84,8 @@ public partial class SettingsViewModel
             var paths = _engine.Paths;
             var r = await Task.Run(() =>
             {
-                _engine.Identificacion.Save();   // la guarda también el temporizador, desde otro hilo
+                var error = _engine.Identificacion.Save();   // la guarda también el temporizador, desde otro hilo
+                if (error.Length > 0) fallos.Add($"las identificaciones por audio ({error})");
                 return CopiaSeguridad.Crear(paths, destino, "manual", DateTime.Now);
             });
             Status = TextosCopia.CopiaHecha(r)

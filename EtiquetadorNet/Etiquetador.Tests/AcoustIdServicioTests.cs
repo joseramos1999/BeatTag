@@ -1,6 +1,7 @@
 using System.Net;
 using System.Reflection;
 using Etiquetador.App.Services;
+using Etiquetador.App.ViewModels;
 using Etiquetador.Core;
 using Etiquetador.Core.Ai;
 using Etiquetador.Core.Pipeline;
@@ -104,6 +105,66 @@ public class AcoustIdServicioTests : IDisposable
         Assert.Equal("Gasolina", escaner.Get(cancion)?.Title);
     }
 
+    // Con AudD desactivado, repasar cambiaba lo que AudD ya había respondido por el «no» de AcoustID, que
+    // es el que había llevado la canción a AudD: se perdía la respuesta y luego se volvía a pagar.
+    [Theory]
+    [InlineData("""{"status":"success","result":{"artist":"Daddy Yankee","title":"Gasolina"}}""", "Gasolina")]
+    [InlineData(AuddNoLaConoce, null)]
+    public async Task Un_no_del_gratuito_no_borra_lo_que_respondio_el_de_pago(string audd, string? titulo)
+    {
+        _m.Red.Responde("api.acoustid.org", """{"status":"ok","results":[]}""").Responde("api.audd.io", audd);
+        var cancion = Cancion();
+        var escaner = Escaner();
+        await escaner.ScanAsync(new[] { cancion }, Motores(pago: true), force: false, progreso: null);
+
+        await escaner.ScanAsync(new[] { cancion }, Motores(pago: false), force: true, progreso: null);
+        await escaner.ScanAsync(new[] { cancion }, Motores(pago: false), force: true, progreso: null, otraParte: true);
+
+        Assert.Equal(3, _m.Red.Cuantas("api.acoustid.org"));
+        Assert.Equal(titulo, escaner.Get(cancion)?.Title);
+        Assert.True(escaner.Consultado(cancion, usarPago: true));
+    }
+
+    // AcoustID contesta, y lo que rechaza es la huella de esta canción: la próxima vez dirá lo mismo.
+    [Fact]
+    public async Task Una_huella_que_AcoustID_no_admite_pasa_al_motor_de_pago()
+    {
+        _m.Red.Responde("api.acoustid.org", """{"error":{"code":3,"message":"invalid fingerprint"},"status":"error"}""", HttpStatusCode.BadRequest)
+              .Responde("api.audd.io", AuddNoLaConoce);
+
+        var r = await Escaner().ScanAsync(new[] { Cancion() }, Motores(pago: true), force: false, progreso: null);
+
+        Assert.Equal((1, 0, 0), (r.ConsultasDePago, r.Fallidas, r.SinAcoustId));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task El_estado_de_la_pasada_dice_que_AcoustID_no_responde(bool otroFragmento)
+        => await UnSoloHilo.Ejecutar(async () =>
+        {
+            AcoustIdFalla("caído", () => true);
+            var cancion = Cancion();
+            var config = new AppConfig { Folders = new() { Path.GetDirectoryName(cancion)! } };
+            var motor = MotorDePrueba.Crear(_m.Dir, new Logger(),
+                new LibraryStore(config, () => { }, new ScanCache(Path.Combine(_m.Dir, "escaneo.json"))));
+            motor.Config.AcoustIdKey = "clave-de-prueba";
+            Poner(motor, ("Identificacion", Escaner()));
+            var vm = new IdentifyViewModel(motor);
+
+            await (otroFragmento
+                ? vm.ReanalizarOtroFragmentoAsync(new[] { new IdentifyRow { FilePath = cancion } })
+                : vm.RunAsync(force: false));
+
+            Assert.Contains("(1 porque AcoustID no responde", vm.Status);
+        });
+
+    private static void Poner(AppEngine motor, params (string Nombre, object Valor)[] piezas)
+    {
+        foreach (var (nombre, valor) in piezas)
+            typeof(AppEngine).GetField($"<{nombre}>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(motor, valor);
+    }
+
     // Que esta canción no dé huella no dice nada del servicio: ahí sí decide el motor de pago.
     [Fact]
     public async Task Si_lo_que_falla_es_la_huella_se_pregunta_al_motor_de_pago()
@@ -171,20 +232,21 @@ public class AcoustIdServicioTests : IDisposable
         Assert.Contains("huella: calculada, pero AcoustID", registro);
     }
 
-    // El diálogo «Reanalizar…» decía «La huella no coincide con ninguna canción conocida» sin red.
+    // El diálogo «Reanalizar…» decía «La huella no coincide con ninguna canción conocida» sin red. Lo que
+    // conteste el servidor, que puede ser una página entera, va al registro y no a la pantalla.
     [Fact]
     public async Task Identificar_una_cancion_dice_que_AcoustID_no_contesto()
     {
-        AcoustIdFalla("caído", () => true);
+        _m.Red.Responde("api.acoustid.org", "<html><title>503 Service Unavailable</title></html>", HttpStatusCode.ServiceUnavailable);
+        var registro = Path.Combine(_m.Dir, "registro.txt");
+        _m.Api.Log = new Logger { LogFile = registro };
         var motor = MotorDePrueba.Crear(_m.Dir, new Logger());
         motor.Config.AcoustIdKey = "clave-de-prueba";
-        foreach (var (nombre, valor) in new (string, object)[]
-                 { ("Fingerprint", Huellas()), ("Http", _m.Http), ("AcoustId", new AcoustIdProvider(_m.Api)) })
-            typeof(AppEngine).GetField($"<{nombre}>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(motor, valor);
+        Poner(motor, ("Fingerprint", Huellas()), ("Http", _m.Http), ("AcoustId", new AcoustIdProvider(_m.Api)));
 
         var r = await motor.IdentifyByFingerprintAsync(Cancion());
 
-        Assert.Contains("AcoustID", r.Error);
-        Assert.DoesNotContain("no coincide", r.Error);
+        Assert.Equal(AcoustIdProvider.NoResponde + ".", r.Error);
+        Assert.Contains("HTTP 503 <html>", File.ReadAllText(registro));
     }
 }
