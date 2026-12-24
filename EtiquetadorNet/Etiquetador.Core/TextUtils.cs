@@ -133,6 +133,24 @@ public static class TextUtils
         return sb.ToString();
     }
 
+    /// <summary>
+    /// Clave para decidir si dos textos son EL MISMO: <see cref="Nk"/>, salvo que el texto pierda letras
+    /// al quedarse en ASCII (ver <see cref="PierdeLetrasEnAscii"/>); entonces conserva todas las letras y
+    /// cifras, de cualquier alfabeto.
+    ///
+    /// <see cref="NkClave"/> no basta aquí: solo recurre a los otros alfabetos si no queda ninguna letra
+    /// latina, y de «봄날 (Remix)» y «불타오르네 (Remix)» quedaba «remix» en las dos.
+    ///
+    /// Los acentos se quitan (cirílico y griego incluidos), pero no las marcas que en otras escrituras son
+    /// parte de la letra: sin ellas «ガラス» (cristal) sería «カラス» (cuervo), y el tailandés o el hindi se
+    /// quedarían sin vocales.
+    /// </summary>
+    public static string NkSinPerderLetras(string? s)
+        => PierdeLetrasEnAscii(s)
+            ? Rx(@"[^\p{L}\p{N}\p{Mn}\p{Mc}]|[\u0300-\u036F\uFE00-\uFE0F]")
+                .Replace(s!.Normalize(NormalizationForm.FormKD).ToLowerInvariant(), "")
+            : Nk(s);
+
     /// <summary>Limpia un texto para usarlo como nombre de archivo (quita ilegales, colapsa espacios).</summary>
     public static string Sanitize(string? s)
     {

@@ -348,7 +348,7 @@ public sealed class IndiceVersiones
         if (string.IsNullOrWhiteSpace(titulo)) return "";
         var s = Descriptors.CleanTitle(Pool.Replace(titulo, " "));
         s = Feat.Replace(s, "");
-        return TextUtils.NkClave(s);
+        return TextUtils.NkSinPerderLetras(s);
     }
 
     /// <summary>El título como se enseña: sin versión, paréntesis ni espacios de más («De Lejitos», no «De Lejitos Remix»).</summary>

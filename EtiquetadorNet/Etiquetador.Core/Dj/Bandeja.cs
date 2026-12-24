@@ -88,8 +88,8 @@ public static class RevisionBandeja
     /// </summary>
     public static string ClaveExacta(Track t)
     {
-        var a = TextUtils.Nk(t.Artist);
-        var ti = TextUtils.Nk(t.Title);
+        var a = TextUtils.NkSinPerderLetras(t.Artist);
+        var ti = TextUtils.NkSinPerderLetras(t.Title);
         return a.Length == 0 || ti.Length == 0 ? "" : a + "|" + ti;
     }
 
@@ -99,8 +99,8 @@ public static class RevisionBandeja
     /// </summary>
     public static string ClaveCancion(Track t)
     {
-        var a = TextUtils.Nk(Descriptors.CleanKeywords(t.Artist));
-        var ti = TextUtils.Nk(Descriptors.CleanTitle(t.Title));
+        var a = TextUtils.NkSinPerderLetras(Descriptors.CleanKeywords(t.Artist));
+        var ti = TextUtils.NkSinPerderLetras(Descriptors.CleanTitle(t.Title));
         return a.Length == 0 || ti.Length == 0 ? "" : a + "|" + ti;
     }
 

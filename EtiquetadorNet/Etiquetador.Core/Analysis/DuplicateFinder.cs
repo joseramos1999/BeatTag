@@ -24,20 +24,20 @@ public static class DuplicateFinder
     /// <summary>Clave de comparación (para TitleOnly / ArtistTitle). Los descriptores cuentan como título.</summary>
     public static string KeyOf(Track t, DuplicateMode mode = DuplicateMode.ArtistTitle)
         => mode == DuplicateMode.TitleOnly
-            ? TextUtils.Nk(t.Title)
-            : TextUtils.Nk(t.Artist) + "|" + TextUtils.Nk(t.Title);
+            ? TextUtils.NkSinPerderLetras(t.Title)
+            : TextUtils.NkSinPerderLetras(t.Artist) + "|" + TextUtils.NkSinPerderLetras(t.Title);
 
     /// <summary>Agrupa los tracks con la misma clave (2+ copias) según <paramref name="mode"/>.</summary>
     public static IReadOnlyList<DuplicateGroup> Find(IEnumerable<Track> tracks, DuplicateMode mode = DuplicateMode.ArtistTitle)
     {
-        var withTitle = tracks.Where(t => !string.IsNullOrWhiteSpace(t.Title)).ToList();
+        var withTitle = tracks.Where(t => TextUtils.NkSinPerderLetras(t.Title).Length > 0).ToList();
 
         if (mode == DuplicateMode.ArtistTitleDuration)
             return FindByDuration(withTitle);
 
         return withTitle
             .GroupBy(t => KeyOf(t, mode))
-            .Where(g => g.Count() > 1 && TextUtils.Nk(g.First().Title).Length > 0)
+            .Where(g => g.Count() > 1)
             .Select(g => { var f = g.First(); return new DuplicateGroup(g.Key, f.Artist ?? "", f.Title ?? "", g.ToList()); })
             .OrderByDescending(g => g.Tracks.Count)
             .ThenBy(g => g.Artist)
@@ -49,9 +49,8 @@ public static class DuplicateFinder
     private static IReadOnlyList<DuplicateGroup> FindByDuration(List<Track> withTitle)
     {
         var result = new List<DuplicateGroup>();
-        foreach (var g in withTitle.GroupBy(t => TextUtils.Nk(t.Artist) + "|" + TextUtils.Nk(t.Title)))
+        foreach (var g in withTitle.GroupBy(t => KeyOf(t)))
         {
-            if (TextUtils.Nk(g.First().Title).Length == 0) continue;
             var sorted = g.OrderBy(t => t.DurationSeconds).ToList();
             int i = 0;
             while (i < sorted.Count)
