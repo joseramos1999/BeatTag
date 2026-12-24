@@ -27,7 +27,7 @@ public class ProbarConexionTests
         using var m = new MontajeApi();
         m.Red.SinConexion("http");
 
-        var informe = await Informe(m, new AppConfig { AcoustIdKey = "clave-de-prueba" });
+        var informe = await Informe(m, new AppConfig { AcoustIdKey = "clave-de-prueba", DiscogsToken = "token-de-prueba" });
 
         foreach (var s in new[] { "Deezer", "Apple Music/iTunes", "MusicBrainz", "Discogs", "AcoustID" })
             Assert.Contains("no responde o no hay conexión", Linea(informe, s));
@@ -49,6 +49,16 @@ public class ProbarConexionTests
         Assert.DoesNotContain("no hay conexión", Linea(informe, "Apple Music/iTunes"));
         Assert.Equal("MusicBrainz: OK", Linea(informe, "MusicBrainz"));
         Assert.Contains("token RECHAZADO", Linea(informe, "Discogs"));
+    }
+
+    // Discogs responde 401 a toda búsqueda sin token: parecía un fallo suyo, y lo que falta es el token.
+    [Fact]
+    public async Task Sin_token_no_dice_que_Discogs_falla()
+    {
+        using var m = new MontajeApi();
+        m.Red.Responde("api.discogs.com", "{}", HttpStatusCode.Unauthorized);
+
+        Assert.Equal("Discogs: sin token", Linea(await Informe(m), "Discogs"));
     }
 
     [Theory]

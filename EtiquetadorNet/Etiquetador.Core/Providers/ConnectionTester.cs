@@ -28,13 +28,15 @@ public sealed class ConnectionTester
         sb.AppendLine("MusicBrainz: " + (Fallo(await PedirAsync("https://musicbrainz.org/ws/2/recording?query=gasolina&fmt=json&limit=1",
             new Dictionary<string, string> { ["User-Agent"] = AppInfo.MusicBrainzUserAgent }, ct)) ?? "OK"));
 
-        // Discogs (token opcional)
+        // Discogs (token): sin él, la búsqueda responde siempre 401.
         var tk = cfg.DiscogsToken.Trim();
-        var h = new Dictionary<string, string> { ["User-Agent"] = "Tagger/1.0" };
-        if (tk.Length > 0) h["Authorization"] = "Discogs token=" + tk;
-        var dc = await PedirAsync("https://api.discogs.com/database/search?q=test&per_page=1", h, ct);
-        sb.AppendLine("Discogs: " + (tk.Length > 0 && dc.Codigo == 401 ? "token RECHAZADO"
-                                     : Fallo(dc) ?? (tk.Length > 0 ? "OK (con token)" : "OK (sin token)")));
+        if (tk.Length > 0)
+        {
+            var dc = await PedirAsync("https://api.discogs.com/database/search?q=test&per_page=1",
+                new Dictionary<string, string> { ["User-Agent"] = "Tagger/1.0", ["Authorization"] = "Discogs token=" + tk }, ct);
+            sb.AppendLine("Discogs: " + (dc.Codigo == 401 ? "token RECHAZADO" : Fallo(dc) ?? "OK (con token)"));
+        }
+        else sb.AppendLine("Discogs: sin token");
 
         // Spotify (credenciales)
         var id = cfg.SpotifyId.Trim(); var sec = cfg.SpotifySecret.Trim();
