@@ -749,6 +749,26 @@ public class RevisionTanda4Tests : IDisposable
         Assert.NotEqual("", vm.Rows.Single().CorteMedido);
     }
 
+    // Una fila por canción: añadidas una a una, 20.000 bloqueaban la ventana cerca de un segundo.
+    [Fact]
+    public async Task Calidad_rehace_la_tabla_con_un_solo_aviso()
+    {
+        var musica = Directory.CreateDirectory(Path.Combine(_dir, "Musica")).FullName;
+        foreach (var nombre in new[] { "a.mp3", "b.mp3", "c.mp3" }) Mp3Fixture.WriteMinMp3(Path.Combine(musica, nombre));
+        var store = new LibraryStore(new AppConfig { Folders = new() { musica } }, () => { }, new ScanCache(Ruta("scan.json")));
+        await store.ScanAsync();
+        var vm = new QualityViewModel(Motor(new Logger(), store));
+        var avisos = new List<System.Collections.Specialized.NotifyCollectionChangedAction>();
+        vm.Rows.CollectionChanged += (_, e) => avisos.Add(e.Action);
+
+        vm.Visible = true;   // la primera vez que se muestra, se rellena
+
+        Assert.Equal(new[] { System.Collections.Specialized.NotifyCollectionChangedAction.Reset }, avisos);
+        Assert.Equal(3, vm.Rows.Count);
+        Assert.Equal(3, vm.RowsView.Cast<QualRow>().Count());
+        Assert.StartsWith("3 archivos", vm.Status);
+    }
+
     // interfaz-7: «Cancelar» de Novedades también detiene la copia a una carpeta. Iba con Buscando, que
     // es false mientras se copia: el botón salía desactivado y la copia bloqueaba la aplicación entera.
     [Fact]

@@ -83,7 +83,9 @@ public partial class QualityViewModel : ScanViewModelBase, IPaginaVisible, IProg
 {
     private readonly AppEngine _engine;
 
-    public ObservableCollection<QualRow> Rows { get; } = new();
+    // Se rellena en bloque: añadidas una a una, 20.000 filas agrupadas bloqueaban la ventana cerca de un segundo.
+    private readonly ListaEnBloque<QualRow> _filas = new();
+    public ObservableCollection<QualRow> Rows => _filas;
     public DataGridCollectionView RowsView { get; }
 
     [ObservableProperty] private QualRow? _selectedRow;
@@ -180,9 +182,9 @@ public partial class QualityViewModel : ScanViewModelBase, IPaginaVisible, IProg
 
     protected override void Recompute()
     {
-        Rows.Clear();
         // Sin biblioteca escaneada no hay nada que contar: se deja la indicación de pulsar «Analizar».
-        if (!Store.IsScanned) { ContarFiltradas(); return; }
+        if (!Store.IsScanned) { Rows.Clear(); ContarFiltradas(); return; }
+        var filas = new List<QualRow>(Store.Tracks.Count);
         foreach (var t in Store.Tracks)
         {
             var tier = AudioQuality.Rate(t);
@@ -201,9 +203,9 @@ public partial class QualityViewModel : ScanViewModelBase, IPaginaVisible, IProg
             };
             // Lo último leído de la caché, para no dejar las columnas vacías mientras se relee.
             if (_medidas.TryGetValue(t.FilePath, out var m)) fila.PonerMedida(m);
-            Rows.Add(fila);
+            filas.Add(fila);
         }
-        RowsView.Refresh();
+        _filas.Reemplazar(filas);
         ContarFiltradas();
         ActualizarEstado();
         // Las medidas guardadas se validan contra el disco (fecha y tamaño de cada archivo) fuera del

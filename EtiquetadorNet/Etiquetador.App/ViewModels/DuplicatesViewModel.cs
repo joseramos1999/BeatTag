@@ -115,7 +115,9 @@ public partial class DupFolderOption : ObservableObject
 /// <summary>Pestaña Duplicados: agrupa canciones repetidas de la biblioteca compartida.</summary>
 public partial class DuplicatesViewModel : ScanViewModelBase
 {
-    public ObservableCollection<DupRow> Rows { get; } = new();
+    // Se rellena en bloque: con miles de copias, añadirlas una a una a la tabla agrupada paraba la ventana.
+    private readonly ListaEnBloque<DupRow> _filas = new();
+    public ObservableCollection<DupRow> Rows => _filas;
     public DataGridCollectionView RowsView { get; }
 
     /// <summary>Carpetas de la biblioteca, para marcarlas como prioritarias o excluidas.</summary>
@@ -430,11 +432,9 @@ public partial class DuplicatesViewModel : ScanViewModelBase
         var (filas, conPrioridad) = ConstruirFilas(groups, porAudio, Puntuar, MotivoDe,
                                                    t => EsPrioritaria(t.Folder), conservar?.Marcadas,
                                                    conservar?.Recomendadas, porAudio ? _alineacion : null);
-        Rows.Clear();
-        foreach (var f in filas) Rows.Add(f);
+        _filas.Reemplazar(filas);
         var copies = filas.Count;
 
-        RowsView.Refresh();
         RecontarMarcadas();
         // El filtro de búsqueda guarda los grupos que casaban, y la etiqueta de un grupo cambia con
         // su número de copias: se rehace para no esconder grupos que siguen coincidiendo.

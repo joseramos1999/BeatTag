@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using Etiquetador.App.Services;
 using Etiquetador.App.ViewModels;
 using Etiquetador.Core;
@@ -252,5 +253,22 @@ public class DuplicadosPaginaTests : IDisposable
             Assert.Equal(2, comparador.Veces);
             Assert.False(vm.Desactualizada);
         });
+    }
+
+    // ---------- La tabla se rehace de una vez ----------
+
+    // Fila a fila, 8.000 filas en 3.800 grupos eran más de un segundo de ventana parada.
+    [Fact]
+    public async Task Cambiar_el_criterio_avisa_a_la_tabla_una_sola_vez()
+    {
+        var (store, config) = await BibliotecaAsync(otroGrupo: true);
+        var vm = Pagina(store, config);
+        var avisos = new List<NotifyCollectionChangedAction>();
+        vm.Rows.CollectionChanged += (_, e) => avisos.Add(e.Action);
+
+        vm.SelectedMode = vm.ModeOptions[1];
+
+        Assert.Equal(new[] { NotifyCollectionChangedAction.Reset }, avisos);
+        Assert.Equal(5, vm.RowsView.Cast<DupRow>().Count());
     }
 }
