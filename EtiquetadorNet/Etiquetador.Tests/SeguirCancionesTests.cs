@@ -422,6 +422,21 @@ public class SeguirCancionesTests : IDisposable
         Assert.Equal(quedan, enriquecer.Rows.Count);
     });
 
+    // Al salir del Editor tras guardar se rehace la página a la que se va, y contar la biblioteca entera
+    // dejaba la ventana parada.
+    [Fact]
+    public Task Las_estadisticas_se_calculan_sin_parar_la_ventana() => UnSoloHilo.Ejecutar(async () =>
+    {
+        Cancion();
+        var estadisticas = new StatsViewModel(await MotorAsync());
+
+        estadisticas.Visible = true;
+        Assert.Equal("Calculando las estadísticas…", estadisticas.Status);
+
+        await UnSoloHilo.HastaQue(() => estadisticas.Status == "Estadísticas de 1 canciones.", "el recuento");
+        Assert.StartsWith("1 canciones", estadisticas.Summary);
+    });
+
     [Fact]
     public Task Guardar_en_el_Editor_sin_cambiar_nada_no_retira_la_propuesta() => UnSoloHilo.Ejecutar(async () =>
     {
@@ -476,6 +491,7 @@ public class SeguirCancionesTests : IDisposable
         editor.SelectByPath(renombrada);
         Assert.Null(editor.SelectedTrack);
         Assert.False(editor.CanEdit);
+        Assert.Equal("", editor.FileName);   // con los datos de la anterior, parecerían los de la que se ha pedido
         Assert.Contains("«a.mp3» ya no está en la biblioteca", editor.Status);
     });
 
@@ -499,8 +515,11 @@ public class SeguirCancionesTests : IDisposable
 
     // La comprobación de la biblioteca al arrancar va en segundo plano, con el Editor a mano: lo que leyó
     // antes de guardar devolvía a la lista el nombre y las etiquetas viejos.
-    [Fact]
-    public Task Guardar_con_un_escaneo_en_marcha_no_devuelve_lo_de_antes() => UnSoloHilo.Ejecutar(async () =>
+    // Tras un renombrado el Editor espera a que se guarde lo que sigue al archivo, y el escaneo puede acabar ahí.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Guardar_con_un_escaneo_en_marcha_no_devuelve_lo_de_antes(bool acabaMientrasGuarda) => UnSoloHilo.Ejecutar(async () =>
     {
         var a = Cancion("a.mp3");
         var otra = Directory.CreateDirectory(Path.Combine(_dir, "Musica, otra")).FullName;
@@ -519,6 +538,13 @@ public class SeguirCancionesTests : IDisposable
         leida = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var escaneo = biblioteca.ScanAsync();
         await leida.Task;
+        if (acabaMientrasGuarda)
+        {
+            // Las aplicadas no se pueden guardar (una carpeta ocupa su nombre), y ese aviso marca el momento.
+            Directory.CreateDirectory(_paths.AppliedPath);
+            motor.Applied.Add(a);
+            motor.Avisos.Cambiado += () => { seguir.Set(); escaneo.Wait(TimeSpan.FromSeconds(30)); };
+        }
         await Editar(motor, a, e => { e.FileName = "b.mp3"; e.Title = "Corregido"; });
         seguir.Set();
         await escaneo;

@@ -119,8 +119,10 @@ public partial class EditorViewModel : ViewModelBase, IEstadoPagina, IPaginaVisi
 
     partial void OnSelectedTrackChanged(Track? value)
     {
-        if (value == null) { CanEdit = false; Status = "Selecciona una canción de la lista."; return; }
-        LoadFrom(value);
+        if (value != null) { LoadFrom(value); return; }
+        Volcar(new FormularioEditor("", "", "", "", "", "", "", ""));   // lo de la anterior parecería de la que se ha pedido
+        CanEdit = false;
+        Status = "Selecciona una canción de la lista.";
     }
 
     private void LoadFrom(Track t)
@@ -189,13 +191,15 @@ public partial class EditorViewModel : ViewModelBase, IEstadoPagina, IPaginaVisi
             if (res.Renombrado) t.FilePath = res.RutaFinal;   // FileName se deriva de la ruta
             if (ReferenceEquals(SelectedTrack, t)) LoadFrom(t);   // el formulario enseña lo que quedó escrito
             _engine.SeguirTraslado(origPath, t.FilePath, sello);
+            // Un escaneo en marcha pudo leerlo antes de guardarlo: que dé otra vuelta. Se pide antes de esperar
+            // a nada, porque puede terminar entretanto.
+            if (res.HuboCambios && Store.IsScanning) _ = Store.ScanAsync();
             if (res.Renombrado) await Task.Run(_engine.GuardarLoQueSigueAlArchivo);
 
             TracksView.Refresh();
             if (res.HuboCambios)
             {
                 _engine.AvisarArchivosSustituidos(new[] { origPath, t.FilePath });
-                if (Store.IsScanning) _ = Store.ScanAsync();   // pudo leerlo antes de guardarlo: que dé otra vuelta
                 _porAvisar = true;
                 AvisarDeLoGuardado();
             }
