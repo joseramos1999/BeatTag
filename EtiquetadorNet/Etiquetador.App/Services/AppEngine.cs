@@ -712,16 +712,17 @@ public sealed class AppEngine
     }
 
     /// <summary>
-    /// «Deshacer última», con las cachés de audio al día al terminar. Fuera del hilo de la interfaz.
+    /// Deshace la ejecución pendiente más reciente, sin preguntar, con las cachés de audio al día al
+    /// terminar. La página usa <see cref="DeshacerCambios"/>, con la ejecución que se ha confirmado.
     /// </summary>
     public UndoResult DeshacerUltima() => TrasDeshacer(Undo.UndoLastRun());
 
     /// <summary>
-    /// Deshace desde el historial los cambios elegidos de una ejecución (null: todos), con las cachés
-    /// de audio al día al terminar. Fuera del hilo de la interfaz.
+    /// Deshace los cambios elegidos de una ejecución (null: todos), con las cachés de audio al día al
+    /// terminar. Al cancelar se para entre registro y registro. Fuera del hilo de la interfaz.
     /// </summary>
-    public UndoResult DeshacerCambios(string manifiesto, IReadOnlyCollection<string>? huellas)
-        => TrasDeshacer(Undo.DeshacerCambios(manifiesto, huellas));
+    public UndoResult DeshacerCambios(string manifiesto, IReadOnlyCollection<string>? huellas, CancellationToken ct = default)
+        => TrasDeshacer(Undo.DeshacerCambios(manifiesto, huellas, ct));
 
     /// <summary>
     /// Guarda lo ligero (identificación, que puede llevar respuestas pagadas, y sonoridad) si el

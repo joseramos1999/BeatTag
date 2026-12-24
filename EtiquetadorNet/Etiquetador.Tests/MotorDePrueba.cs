@@ -11,7 +11,8 @@ namespace Etiquetador.Tests;
 /// <summary>
 /// El motor real sin su constructor (que solo trabaja sobre la carpeta de datos de Documentos), con
 /// las cachés de audio, la configuración y las colas que usan SeguirArchivo, los guardados y las
-/// pestañas que se prueban con él (Volumen, Calidad, Ajustes).
+/// pestañas que se prueban con él (Volumen, Calidad, Ajustes, y aplicar y deshacer en Enriquecer y
+/// No encontradas).
 /// </summary>
 internal static class MotorDePrueba
 {
@@ -53,6 +54,9 @@ internal static class MotorDePrueba
         Poner("_relojPunto", System.Diagnostics.Stopwatch.StartNew());
         if (biblioteca != null) Poner("<Library>k__BackingField", biblioteca);
         motor.EnLaInterfaz = a => a();   // en la aplicación, Dispatcher.UIThread.Post
+        Poner("<Apply>k__BackingField", new ApplyEngine());
+        Poner("<Undo>k__BackingField", new UndoEngine(paths, log));
+        Poner("<Fichas>k__BackingField", new AlmacenFichas(paths.FichasDjPath));
         return motor;
     }
 }

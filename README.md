@@ -33,7 +33,8 @@ Reescritura en **C# / .NET 10 + Avalonia** de la app original en PowerShell. Win
   Editor, Volumen, géneros, renombrados, Bandeja, herramientas del Asistente…), con su tipo y su
   estado, y un archivo por fila. Cada una se puede deshacer entera o solo en las canciones que
   elijas, aunque haya otras después; antes de deshacer se revisa qué tocaron las ejecuciones
-  posteriores y se explica qué va a pasar. Al deshacer, las ejecuciones posteriores siguen al
+  posteriores y se explica qué va a pasar. Se puede cancelar a mitad: lo que falta sigue pendiente, y
+  al repetirlo continúa donde se quedó. Al deshacer, las ejecuciones posteriores siguen al
   archivo si vuelve a su nombre anterior, y su huella acústica y lo que respondió «Comprobar audio»
   siguen valiendo. Los procesos largos guardan lo hecho por tramos, así que un cierre inesperado no
   pierde la tirada entera.

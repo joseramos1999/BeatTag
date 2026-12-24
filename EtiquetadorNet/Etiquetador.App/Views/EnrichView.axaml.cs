@@ -180,6 +180,12 @@ public partial class EnrichView : UserControl
         await vm.AplicarMarcadasAsync(soloVisibles: eleccion == ConfirmDialog.Eleccion.Aceptar && c.AceptarSoloVisibles);
     }
 
+    private async void Deshacer_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not EnrichViewModel vm || TopLevel.GetTopLevel(this) is not Window owner) return;
+        await vm.DeshacerUltimaAsync(p => ConfirmDialog.AskAsync(owner, p.Titulo, p.Cuerpo, p.Nota, p.Aceptar));
+    }
+
     // E14: «Historial de cambios», con la lista de ejecuciones y deshacer una concreta o parte de ella.
     private async void Historial_Click(object? sender, RoutedEventArgs e)
     {

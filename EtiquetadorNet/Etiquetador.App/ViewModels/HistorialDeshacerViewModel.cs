@@ -105,17 +105,21 @@ public sealed partial class HistorialDeshacerViewModel : ObservableObject
     private readonly HistorialDeshacer _historial;
     private readonly Func<EjecucionDeshacer, IReadOnlyCollection<string>?, Task<string?>> _deshacer;
     private readonly Func<string, PendientesDescartados>? _darPorPerdidos;
+    private readonly Action? _cancelar;
     private IReadOnlyList<EjecucionDeshacer> _todas = Array.Empty<EjecucionDeshacer>();
 
     /// <param name="deshacer">Deshace los cambios elegidos (null: todos) y dice cómo ha ido; null si no se pudo empezar.</param>
     /// <param name="darPorPerdidos">Saca de la cola los pendientes de un manifiesto sin tocar archivos (<see cref="UndoEngine.DarPorPerdidos"/>).</param>
+    /// <param name="cancelar">Para lo que esté deshaciendo <paramref name="deshacer"/>.</param>
     public HistorialDeshacerViewModel(HistorialDeshacer historial,
                                       Func<EjecucionDeshacer, IReadOnlyCollection<string>?, Task<string?>> deshacer,
-                                      Func<string, PendientesDescartados>? darPorPerdidos = null)
+                                      Func<string, PendientesDescartados>? darPorPerdidos = null,
+                                      Action? cancelar = null)
     {
         _historial = historial;
         _deshacer = deshacer;
         _darPorPerdidos = darPorPerdidos;
+        _cancelar = cancelar;
     }
 
     public ObservableCollection<FilaEjecucion> Ejecuciones { get; } = new();
@@ -140,6 +144,13 @@ public sealed partial class HistorialDeshacerViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PuedeDeshacerEjecucion), nameof(PuedeDeshacerMarcadas), nameof(PuedeDarPorPerdidos))]
     private bool _ocupado;
+
+    /// <summary>Se está deshaciendo: es cuando se puede cancelar.</summary>
+    [ObservableProperty] private bool _deshaciendo;
+
+    /// <summary>Se para tras el archivo en curso; lo que falta sigue pendiente. El «Cancelar» de la página queda detrás de este diálogo.</summary>
+    [RelayCommand]
+    private void Cancelar() => _cancelar?.Invoke();
 
     [ObservableProperty] private string _estado = "";
 
@@ -293,11 +304,12 @@ public sealed partial class HistorialDeshacerViewModel : ObservableObject
         try
         {
             await _cargaCambios;
+            Deshaciendo = true;
             var resultado = await _deshacer(plan.Ejecucion, plan.Huellas);
             Estado = resultado ?? "Hay otro proceso en curso en Enriquecer; espera a que termine.";
         }
         catch (Exception e) { Estado = "No se ha podido deshacer: " + e.Message; }
-        finally { Ocupado = false; }
+        finally { Deshaciendo = Ocupado = false; }
         await CargarAsync(plan.Ejecucion.Id);
     }
 

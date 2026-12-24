@@ -22,6 +22,9 @@
         <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,10,0,0">
             <TextBlock Text="{Binding Estado}" TextWrapping="Wrap" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                <Button Content="Cancelar" Command="{Binding CancelarCommand}" IsVisible="{Binding Deshaciendo}" MinWidth="100"
+                        Background="#DC2626" Foreground="White" FontWeight="SemiBold"
+                        ToolTip.Tip="Se detiene al terminar el archivo en curso. Lo ya deshecho se queda así y el resto sigue pendiente." />
                 <Button Content="Dar por perdidos…" Click="DarPorPerdidos_Click" MinWidth="140" IsEnabled="{Binding PuedeDarPorPerdidos}"
                         ToolTip.Tip="Saca de la cola los cambios pendientes de esta ejecución sin tocar ningún archivo. Para los archivos que ya no van a volver (borrados o enviados a la papelera)." />
                 <Button Content="Cerrar" Click="Cerrar_Click" MinWidth="100" IsCancel="True" />
