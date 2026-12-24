@@ -65,27 +65,111 @@ public class ListaAbiertaTests : IDisposable
         return vm;
     }
 
+    private void RenombrarComoElEditor(string antes, string ahora)
+    {
+        var (a, b) = (Path.Combine(_musica, antes), Path.Combine(_musica, ahora));
+        File.Move(a, b);
+        _biblioteca.Tracks.Single(t => t.FilePath == a).FilePath = b;
+    }
+
     // El Editor renombra la canción en memoria sin avisar de que la biblioteca ha cambiado: el M3U8 llevaba
     // la ruta que ya no existía y decía «Lista guardada».
     [Fact]
-    public Task Exportar_y_copiar_siguen_a_un_archivo_renombrado() => UnSoloHilo.Ejecutar(async () =>
+    public Task Exportar_sigue_a_un_archivo_renombrado() => UnSoloHilo.Ejecutar(async () =>
     {
-        var antes = Mp3("Karol G - Provenza.mp3");
+        Mp3("Karol G - Provenza.mp3");
         var vm = await Abierta("Karol G - Provenza");
-        Assert.Equal(antes, vm.Rows[0].FilePath);
-        var ahora = Path.Combine(_musica, "KAROL G - Provenza (Extended Mix).mp3");
-        File.Move(antes, ahora);
-        _biblioteca.Tracks.Single().FilePath = ahora;
+        RenombrarComoElEditor("Karol G - Provenza.mp3", "KAROL G - Provenza (Extended Mix).mp3");
 
         var lista = Path.Combine(_m.Dir, "lista.m3u8");
         Assert.Equal("", await vm.ExportarM3uAsync(lista));
         var escrito = File.ReadAllText(lista);
         Assert.Contains("KAROL G - Provenza (Extended Mix).mp3", escrito);
         Assert.DoesNotContain("Karol G - Provenza.mp3", escrito);
+    });
+
+    [Fact]
+    public Task Copiar_a_carpeta_sigue_a_un_archivo_renombrado() => UnSoloHilo.Ejecutar(async () =>
+    {
+        Mp3("Karol G - Provenza.mp3");
+        var vm = await Abierta("Karol G - Provenza");
+        RenombrarComoElEditor("Karol G - Provenza.mp3", "KAROL G - Provenza (Extended Mix).mp3");
 
         var usb = Path.Combine(_m.Dir, "usb");
         await vm.CopyToFolderAsync(usb);
         Assert.True(File.Exists(Path.Combine(usb, "01 - KAROL G - Provenza (Extended Mix).mp3")), vm.Status);
+    });
+
+    // La exportación a rekordbox también: la canción renombrada desaparecía de la lista sin decirlo. El
+    // orden para mezclar no se rehace: lo que ya no está en la biblioteca se queda fuera, y se dice.
+    [Fact]
+    public Task Llevar_a_rekordbox_sigue_a_un_archivo_renombrado() => UnSoloHilo.Ejecutar(async () =>
+    {
+        Mp3("Karol G - Provenza.mp3");
+        Mp3("Bad Bunny - Monaco.mp3");
+        var vm = await Abierta("Karol G - Provenza", "Bad Bunny - Monaco");
+        RenombrarComoElEditor("Karol G - Provenza.mp3", "KAROL G - Provenza (Extended Mix).mp3");
+        var orden = new[] { Path.Combine(_musica, "retirada.mp3") };
+        var rekordbox = new RekordboxViewModel(_motor, () => RekordboxViewModel.DeListaAbierta(vm.NombreSugerido, vm.Rows, orden).ToList(), vm.PonerAlDiaAsync)
+        {
+            ExportarColecciones = false, ExportarSeguidas = false, ExportarPendientes = false,
+        };
+
+        var xml = Path.Combine(_m.Dir, "bt.xml");
+        await rekordbox.ExportarAsync(xml);
+
+        Assert.StartsWith("1 lista exportada con 2 canciones a «bt.xml»", rekordbox.Status);
+        Assert.Contains(" 1 canción se ha quedado fuera porque su archivo se ha movido, renombrado o retirado de la biblioteca.", rekordbox.Status);
+        Assert.Contains("Extended", File.ReadAllText(xml));
+    });
+
+    // Mientras la lista se pone al día, la página está ocupada: ni empieza otra acción ni «Cancelar» se
+    // pierde (al cerrar la ventana se cancela una sola vez, y la copia arrancaba después).
+    [Fact]
+    public Task Mientras_se_prepara_una_accion_no_empieza_otra() => UnSoloHilo.Ejecutar(async () =>
+    {
+        Mp3("Karol G - Provenza.mp3");
+        var vm = await Abierta("Karol G - Provenza", "Bad Bunny - Monaco");
+        Task? segunda = null;
+        vm.PropertyChanged += (_, _) => { if (vm.IsBusy) segunda ??= vm.AnadirAPendientesAsync(vm.Rows.ToList(), todasLasQueFaltan: true); };
+
+        Assert.Equal("", await vm.ExportarM3uAsync(Path.Combine(_m.Dir, "lista.m3u8")));
+
+        Assert.NotNull(segunda);
+        await segunda!;
+        Assert.Equal(0, SeguimientoListas.De(_motor).Pendientes.Count);
+    });
+
+    [Fact]
+    public Task Cancelar_mientras_se_prepara_la_copia_impide_que_empiece() => UnSoloHilo.Ejecutar(async () =>
+    {
+        Mp3("Karol G - Provenza.mp3");
+        var vm = await Abierta("Karol G - Provenza");
+        var usb = Path.Combine(_m.Dir, "usb");
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.IsBusy) && vm.IsBusy) vm.CancelCommand.Execute(null); };
+
+        await vm.CopyToFolderAsync(usb);
+
+        Assert.Equal("Cancelado: no se ha hecho nada.", vm.Status);
+        Assert.False(Directory.Exists(usb));
+        Assert.False(vm.IsBusy);
+    });
+
+    // El aviso de la biblioteca llegaba con la tabla todavía vacía, no hacía nada, y la lista se pintaba con
+    // la biblioteca de antes.
+    [Fact]
+    public Task Un_cambio_de_la_biblioteca_mientras_se_cruza_se_aplica_a_la_lista_nueva() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var ruta = Mp3("Karol G - Provenza.mp3");
+        Mp3("Bad Bunny - Monaco.mp3");
+        await _biblioteca.ScanAsync();
+        var vm = new PlaylistViewModel(_motor) { Enlace = Enlace(1001, "Mi lista", "Karol G - Provenza") };
+        vm.PropertyChanged += (_, _) => { if (vm.Status.StartsWith("Cruzando", StringComparison.Ordinal)) _biblioteca.RemoveTrack(ruta); };
+
+        await vm.LoadCommand.ExecuteAsync(null);
+
+        await UnSoloHilo.HastaQue(() => !vm.Rows.Single().Tengo, "la canción retirada deja de salir como disponible");
+        Assert.EndsWith("0 de 1 en la biblioteca (0 %). Falta 1.", vm.Status);
     });
 
     // «Ordenar para mezclar» cruza con la biblioteca de ahora: con la ruta antigua la dejaba fuera del orden.
@@ -124,6 +208,7 @@ public class ListaAbiertaTests : IDisposable
         Assert.Same(fila, vm.Rows[1]);
         Assert.Equal(llegada, fila.FilePath);
         Assert.Equal("2 de 2 en la biblioteca (100 %)", vm.Resumen);
+        Assert.EndsWith("2 de 2 en la biblioteca (100 %). No falta ninguna.", vm.Status);   // decía «Falta 1.»
         Assert.Superset(new HashSet<string?> { "FileName", "Tengo", "Estado", "Version", "StateBrush" }, avisos.ToHashSet());
     });
 

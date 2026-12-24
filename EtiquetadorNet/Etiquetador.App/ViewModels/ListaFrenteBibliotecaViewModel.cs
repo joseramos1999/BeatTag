@@ -49,7 +49,7 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
         // Seguir o dejar de seguir desde Pendientes, o «Actualizar todas», cambian lo que hay que
         // enseñar de la lista abierta aquí: el botón, la casilla «Solo nuevas» y la columna Novedad.
         Seguimiento.SeguidasCambiadas += AlCambiarSeguidas;
-        engine.Library.Changed += () => _ = SinEsperar.Lanzar(PonerAlDiaAsync,
+        engine.Library.Changed += () => _ = SinEsperar.Lanzar(() => PonerAlDiaAsync(),
             e => _engine.Logger.Error($"{Etiqueta}: fallo al poner al día la lista con la biblioteca", e));
     }
 
@@ -110,6 +110,15 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
     /// </summary>
     protected async Task<int> CruzarAsync(IReadOnlyList<ChartTrack> lista, CancellationToken ct)
     {
+        // Con el turno de PonerAlDiaAsync: si la biblioteca cambia a mitad, ese aviso espera y se aplica a
+        // la lista nueva. Sin él, se atendía con la tabla aún vacía y quedaban las rutas de antes.
+        await _turnoAlDia.WaitAsync(ct);
+        try { return await CruzarConTurnoAsync(lista, ct); }
+        finally { _turnoAlDia.Release(); }
+    }
+
+    private async Task<int> CruzarConTurnoAsync(IReadOnlyList<ChartTrack> lista, CancellationToken ct)
+    {
         // La instantánea se toma aquí, en el hilo de la interfaz: es el único que toca la colección
         // de la biblioteca. Copiar las referencias es inmediato; lo caro va dentro de Task.Run.
         var canciones = _engine.Library.Tracks.ToList();
@@ -164,44 +173,62 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
     /// Se cambia la ruta de las filas que hay, sin rehacerlas: se conservan la selección y la columna
     /// Novedad. Si la biblioteca no ha cambiado, el índice se reutiliza.
     /// </summary>
-    private async Task PonerAlDiaAsync()
+    internal async Task PonerAlDiaAsync(CancellationToken ct = default)
     {
         // Por turnos: una vuelta empezada antes no puede pisar lo que ha puesto otra más reciente.
-        await _turnoAlDia.WaitAsync();
+        await _turnoAlDia.WaitAsync(ct);
         try
         {
             if (Rows.Count == 0 || !HayBiblioteca) return;
             var filas = Rows.ToList();
             var canciones = _engine.Library.Tracks.ToList();
-            var indice = (await IndiceBibliotecaCompartido.De(_engine.Library).ObtenerAsync(canciones)).Indice;
-            var rutas = await Task.Run(() => filas.Select(f => indice.Buscar(f.Artist, f.Title)).ToList());
+            var indice = (await IndiceBibliotecaCompartido.De(_engine.Library).ObtenerAsync(canciones, ct)).Indice;
+            var rutas = await Task.Run(() => filas.Select(f => indice.Buscar(f.Artist, f.Title)).ToList(), ct);
+            ct.ThrowIfCancellationRequested();
 
-            var cambian = filas.Where((f, i) => f.FilePath != rutas[i]).Any();
+            if (Rows.Count == 0 || !filas.Where((f, i) => f.FilePath != rutas[i]).Any()) return;   // sin filas: se ha cambiado de fuente mientras tanto
+            var antes = TextoRecuento();
             for (var i = 0; i < filas.Count; i++) filas[i].FilePath = rutas[i];
-            if (!cambian || Rows.Count == 0) return;   // sin filas: se ha cambiado de fuente mientras tanto
             Resumen = TextoResumen(Rows.Count(r => r.Tengo), Rows.Count);
+            // El recuento que se dejó en el estado al cargarla, si sigue ahí: en Tendencias no hay otro a la vista.
+            Status = Status.Replace(antes, TextoRecuento(), StringComparison.Ordinal);
             if (RowsView.Filter != null) AplicarFiltro();
         }
         finally { _turnoAlDia.Release(); }
     }
 
+    /// <summary>«49 de 50 en la biblioteca (98 %). Falta 1.», como lo escriben en el estado las tres páginas.</summary>
+    private string TextoRecuento()
+    {
+        var tengo = Rows.Count(r => r.Tengo);
+        return $"{TextoResumen(tengo, Rows.Count)}. {TextoFaltan(Rows.Count - tengo)}";
+    }
+
     /// <summary>
     /// Pone al día la lista antes de actuar sobre ella. No basta con hacerlo al cambiar la biblioteca: el
     /// Editor renombra sin avisar a nadie. La página queda ocupada mientras tanto, para que no se cargue
-    /// otra lista a mitad. False si ya había algo en marcha o no se ha podido.
+    /// otra lista a mitad, y «Cancelar» (también al cerrar la ventana) impide que la acción empiece. False
+    /// si ya había algo en marcha, se ha cancelado o no se ha podido.
     /// </summary>
     private async Task<bool> PrepararAccionAsync()
     {
         if (IsBusy) { Status = "Espera a que termine el proceso en curso."; return false; }
+        var cts = _cts = new CancellationTokenSource();
         IsBusy = true;
-        try { await PonerAlDiaAsync(); return true; }
+        try { await PonerAlDiaAsync(cts.Token); return true; }
+        catch (OperationCanceledException) { Status = "Cancelado: no se ha hecho nada."; return false; }
         catch (Exception e)
         {
             Status = "No se ha podido cruzar la lista con la biblioteca: " + e.Message;
             _engine.Logger.Error($"{Etiqueta}: fallo al poner al día la lista con la biblioteca", e);
             return false;
         }
-        finally { IsBusy = false; }
+        finally
+        {
+            IsBusy = false;
+            _cts = null;
+            cts.Dispose();
+        }
     }
 
     /// <summary>«49 de 50 en la biblioteca (98 %)». Sin adjetivo que concordar: vale igual con una canción que con cien.</summary>
@@ -421,7 +448,7 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
         return new ResultadoCopia(ok, skip, err, false);
     }
 
-    /// <summary>Detiene lo que esté en marcha en la página: la búsqueda y la copia a una carpeta.</summary>
+    /// <summary>Detiene lo que esté en marcha en la página: la búsqueda, la copia a una carpeta o lo que se esté preparando.</summary>
     [RelayCommand]
     private void Cancel()
     {

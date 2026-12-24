@@ -357,7 +357,10 @@ public class RekordboxPaginaTests
                                            .Select(p => p.Name).ToList();
         Assert.Contains("Novedades", paginas);
         foreach (var p in paginas)
+        {
             Assert.Contains($"{p}.NombreSugerido", cuerpo.Groups[1].Value);
+            Assert.Contains($"{p}.PonerAlDiaAsync(ct)", codigo);   // antes de exportar, todas al día
+        }
     }
 
     // La misma lista vista en Tendencias y seguida no sale dos veces; se queda la primera (la seguida).
