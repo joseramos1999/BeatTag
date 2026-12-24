@@ -54,9 +54,9 @@ public sealed record UndoResult(string File, int Reverted, int Errors, int Missi
     /// <summary>
     /// Las dos rutas de CADA registro que se ha intentado deshacer, haya ido como haya ido: es lo que
     /// hay que releer en la biblioteca (<c>LibraryStore.RefrescarAsync</c>) en lugar de recorrer
-    /// todas las carpetas. <see cref="Revertidas"/> no basta: un registro que vuelve al nombre
-    /// original y después falla al escribir las etiquetas cuenta como error, pero el archivo ya ha
-    /// cambiado de nombre.
+    /// todas las carpetas. <see cref="Revertidas"/> no basta: un registro que recupera
+    /// las etiquetas y después no puede volver a su nombre cuenta como error, pero el archivo ya ha
+    /// cambiado.
     /// </summary>
     public IReadOnlyList<string> Tocadas { get; init; } = Array.Empty<string>();
 
@@ -1190,9 +1190,6 @@ public sealed class UndoEngine
         if (path == null) { _log?.Log($"  deshacer: NO encontrado [{Path.GetFileName(r.OrigPath)}]", LogKind.Err); return Outcome.Missing; }
 
         ef.Sellar(path);
-        var renamedBack = RenameBack(r.Renamed, ref path, r.FinalPath, r.OrigPath);
-        if (renamedBack) { ef.Movido = true; ef.Hasta = path; }
-
         bool restoredAny = false, skippedAny = false, volumenFallido = false, volumenDevuelto = false;
 
         // El volumen no es un tag: se revierte aplicando la ganancia inversa sobre el propio audio.
@@ -1264,8 +1261,14 @@ public sealed class UndoEngine
         }
 
         // El volumen manda sobre el resto: si el audio no se pudo devolver a su sitio, este registro
-        // NO está deshecho, aunque el nombre y los tags sí hayan vuelto.
+        // NO está deshecho, aunque los tags sí hayan vuelto.
         if (volumenFallido) return Outcome.Error;
+
+        // El nombre, lo último: si las etiquetas no se dejan escribir, el archivo se queda donde dice el
+        // registro. Devuelto antes, ese nombre podía ocuparlo otra canción de la misma ejecución, y el
+        // reintento renombraba la equivocada.
+        var renamedBack = RenameBack(r.Renamed, ref path, r.FinalPath, r.OrigPath);
+        if (renamedBack) { ef.Movido = true; ef.Hasta = path; }
         if (renamedBack || restoredAny) return Outcome.Reverted;
         if (skippedAny) { _log?.Log($"  deshacer: cambios manuales conservados [{Path.GetFileName(r.OrigPath)}]", LogKind.No); return Outcome.Manual; }
         return Outcome.Reverted;

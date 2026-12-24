@@ -88,6 +88,48 @@ public class PrincipioAFinTests : IDisposable
         Assert.False(motor.Applied.Contains(Ruta("a nueva.mp3")));
     });
 
+    // Una canción ocupa el nombre que deja libre otra de la misma ejecución. Al deshacer, cada una vuelve con lo
+    // suyo; y si las etiquetas no se dejan escribir, el reintento no puede confundir una con otra.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Deshacer_una_cadena_de_nombres(bool discoLleno) => UnSoloHilo.Ejecutar(async () =>
+    {
+        var cadena = new[] { ("Dos", "Fisher - Tema.mp3", "Fisher - Tema (Extended).mp3"), ("Uno", "tema.mp3", "Fisher - Tema.mp3") };
+        foreach (var (titulo, antes, _) in cadena) Cancion(Ruta(antes), titulo);
+        var motor = await MotorAsync();
+        var vm = new EnrichViewModel(motor) { Overwrite = true };
+        foreach (var (titulo, antes, despues) in cadena)
+        {
+            motor.Fichas.Poner(Ruta(antes), new FichaDj { Idioma = titulo });
+            var r = new ProcessResult { FilePath = Ruta(antes), Old = antes, New = despues, Title = titulo + " nuevo", Artist = "Fisher", Found = true };
+            var fila = new PreviewRow { Result = r, Old = antes, Apply = true };
+            fila.UpdateFrom(r);
+            vm.Rows.Add(fila);
+        }
+        await vm.AplicarMarcadasAsync(soloVisibles: false);
+        Assert.All(cadena, c => Assert.Equal((c.Item1 + " nuevo", c.Item1), (Mp3Fixture.GetTitle(Ruta(c.Item3)), motor.Fichas.Obtener(Ruta(c.Item3))?.Idioma)));
+
+        if (discoLleno)
+        {
+            var deVerdad = Tagging.EspacioLibre;
+            try
+            {
+                Tagging.EspacioLibre = r => r.StartsWith(_dir, StringComparison.Ordinal) ? 1 : deVerdad(r);   // las demás pruebas corren a la vez
+                await new EnrichViewModel(motor).DeshacerUltimaAsync(_ => Task.FromResult(true));
+            }
+            finally { Tagging.EspacioLibre = deVerdad; }
+            Assert.NotNull(motor.Undo.PrimeroConRegistros());
+            Assert.All(cadena, c => Assert.Equal(c.Item1 + " nuevo", Mp3Fixture.GetTitle(Ruta(c.Item3))));
+        }
+        await DeshacerAsync(motor, archivos: 2);
+
+        Assert.Equal(["Fisher - Tema.mp3", "tema.mp3"], EnLaCarpeta());
+        Assert.All(cadena, c => Assert.Equal((c.Item1, c.Item1), (Mp3Fixture.GetTitle(Ruta(c.Item2)), motor.Fichas.Obtener(Ruta(c.Item2))?.Idioma)));
+        var guardadas = new AlmacenFichas(motor.Paths.FichasDjPath);
+        Assert.All(cadena, c => Assert.Equal(c.Item1, guardadas.Obtener(Ruta(c.Item2))?.Idioma));
+    });
+
     [Fact]
     public Task Aceptar_sugerencias_en_No_encontradas() => UnSoloHilo.Ejecutar(async () =>
     {

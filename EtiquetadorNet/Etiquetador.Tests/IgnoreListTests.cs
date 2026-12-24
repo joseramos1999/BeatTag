@@ -150,6 +150,32 @@ public class IgnoreListTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    // El escaneo del arranque sigue a las canciones movidas desde la interfaz mientras un lote o un deshacer hace
+    // lo mismo en su hilo: chocaban, y se perdían las casillas de todas.
+    [Fact]
+    public void Dos_hilos_a_la_vez_no_pierden_nada()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var lista = new IgnoreList(Path.Combine(dir, "l.json"));
+            var marcas = new ApplyMarks(Path.Combine(dir, "m.json"));
+            for (var i = 0; i < 4000; i++) { lista.Add($"a{i}"); marcas.Set($"a{i}", true); }
+
+            Parallel.For(0, 4, h =>
+            {
+                for (var i = h; i < 4000; i += 4)
+                {
+                    lista.Mover($"a{i}", $"b{i}");
+                    if (i % 40 == h) { marcas.Mover(Enumerable.Range(i / 40 * 10, 10).Select(k => ($"a{k * 4 + h}", $"b{k * 4 + h}"))); lista.Save(); marcas.Save(); }
+                }
+            });
+
+            Assert.All(Enumerable.Range(0, 4000), i => Assert.True(lista.Contains($"b{i}") && marcas.Get($"b{i}") == true));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
     [Fact]
     public void Clear_vacia_y_borra_el_archivo()
     {

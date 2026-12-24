@@ -17,17 +17,20 @@ public sealed class ApplyMarks
     private Dictionary<string, bool> _map = new(System.StringComparer.OrdinalIgnoreCase);
     private bool _dirty;
 
+    // Se toca desde la interfaz, el hilo de un lote y el de deshacer.
+    private readonly System.Threading.Lock _cerrojo = new();
+
     public ApplyMarks(string file) { _file = file; Load(); }
 
-    public int Count => _map.Count;
+    public int Count { get { lock (_cerrojo) return _map.Count; } }
 
     /// <summary>Lo que el usuario decidió para este archivo, o null si nunca tocó su casilla.</summary>
-    public bool? Get(string path)
-        => _map.TryGetValue(path, out var v) ? v : null;
+    public bool? Get(string path) { lock (_cerrojo) return _map.TryGetValue(path, out var v) ? v : null; }
 
     public void Set(string path, bool apply)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
+        using var _ = _cerrojo.EnterScope();
         if (_map.TryGetValue(path, out var v) && v == apply) return;
         _map[path] = apply;
         _dirty = true;
@@ -36,6 +39,7 @@ public sealed class ApplyMarks
     /// <summary>Olvida la decisión de un archivo (al aplicarlo o descartarlo ya no hace falta).</summary>
     public void Forget(string path)
     {
+        using var _ = _cerrojo.EnterScope();
         if (_map.Remove(path)) _dirty = true;
         if (_noSobrescribir) _olvidadas.Add(path);
     }
@@ -46,6 +50,7 @@ public sealed class ApplyMarks
     /// </summary>
     public int OlvidarSi(System.Func<string, bool> condicion)
     {
+        using var _ = _cerrojo.EnterScope();
         var fuera = new List<string>();
         foreach (var clave in _map.Keys) if (condicion(clave)) fuera.Add(clave);
         foreach (var clave in fuera) _map.Remove(clave);
@@ -85,6 +90,7 @@ public sealed class ApplyMarks
                 destinos[origen] = destino;
         if (destinos.Count == 0) return 0;
 
+        using var _ = _cerrojo.EnterScope();
         var suyas = new List<(string Clave, string Nueva, bool Valor)>();
         foreach (var (clave, valor) in _map)
         {
@@ -108,6 +114,7 @@ public sealed class ApplyMarks
 
     public void Clear()
     {
+        using var _ = _cerrojo.EnterScope();
         if (_noSobrescribir) { _vaciadas = true; _dirty = true; }
         if (_map.Count == 0) return;
         _map.Clear();
@@ -140,6 +147,7 @@ public sealed class ApplyMarks
     /// </summary>
     public string Save()
     {
+        using var _ = _cerrojo.EnterScope();
         if (!_dirty) return "";
         if (!Releer()) return AvisoCarga;
         var error = ArchivoDatos.EscribirJson(_file, _map);
@@ -160,6 +168,7 @@ public sealed class ApplyMarks
     /// </summary>
     public bool Releer()
     {
+        using var _ = _cerrojo.EnterScope();
         if (!_noSobrescribir) return true;
         var leido = ArchivoDatos.LeerJson<Dictionary<string, bool>>(_file);
         AvisoCarga = leido.Aviso;

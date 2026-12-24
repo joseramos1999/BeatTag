@@ -216,7 +216,7 @@ public class RestosRevisionTanda3Tests : IDisposable
         Assert.Equal(renombrada, Assert.Single(new AlmacenSustituciones(archivo).Todas).Destino);
         // Sin nada que seguir no se guarda: la regla devuelve null y no se toca el archivo.
         var antes = File.GetLastWriteTimeUtc(archivo);
-        Assert.Null(AppEngine.SeguirSustituciones(almacen, Ruta("Otra", "a.mp3"), Ruta("Otra", "b.mp3")));
+        Assert.Null(AppEngine.SeguirSustituciones(almacen, new[] { (Ruta("Otra", "a.mp3"), Ruta("Otra", "b.mp3")) }));
         Assert.Equal(antes, File.GetLastWriteTimeUtc(archivo));
     }
 }

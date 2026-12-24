@@ -394,6 +394,7 @@ public class CancionesMovidasTests : IDisposable
     [Theory]
     [InlineData("fichas-dj.json")]
     [InlineData("aplicadas.json")]
+    [InlineData("identificacion.json")]
     public async Task Si_no_se_pudieron_leer_se_emparejan_la_proxima_vez(string bloqueado)
     {
         var a = Cancion("Descargas", "Tema.mp3");
@@ -419,6 +420,7 @@ public class CancionesMovidasTests : IDisposable
         await otra.ScanAsync();
         Assert.Equal(7, siguiente.Fichas.Obtener(b)?.Energia);
         Assert.True(siguiente.Applied.Contains(b));
+        Assert.True(siguiente.Identificacion.TieneRespuesta(b));
     }
 
     // Volver a emparejarlas en la sesión siguiente, porque un archivo de datos estuviera bloqueado, no puede cruzar lo
@@ -427,7 +429,9 @@ public class CancionesMovidasTests : IDisposable
     [InlineData("fichas-dj.json", "al abrir")]
     [InlineData("aplicadas.json", "al abrir")]
     [InlineData("marcas-aplicar.json", "al abrir")]
+    [InlineData("identificacion.json", "al abrir")]
     [InlineData("aplicadas.json", "hasta cerrar")]
+    [InlineData("identificacion.json", "hasta cerrar")]
     [InlineData("descartadas.json", "al guardar")]
     public async Task Al_abrir_otra_vez_no_se_cruza_lo_de_una_y_la_que_ocupaba_su_sitio(string nombre, string bloqueado)
     {

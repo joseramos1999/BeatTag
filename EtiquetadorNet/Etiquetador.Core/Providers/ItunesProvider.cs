@@ -57,6 +57,7 @@ public sealed class ItunesProvider
         var wantVer = Regex.IsMatch(title, WantVerRe, IC);
         // Misma regla que Deezer: la instrumental o la acapella no es la canción (ver DeezerProvider).
         var pideHerramienta = wantTool || ReglasCatalogo.EsHerramienta(title);
+        wantRemix |= Regex.IsMatch(title, DeezerProvider.RemixRe, IC);
 
         foreach (var x in results)
         {
@@ -69,6 +70,7 @@ public sealed class ItunesProvider
 
             int sc = 0;
             if (rn == nt) sc += 10;
+            else if (wantRemix && rn.Contains(nt) && Regex.IsMatch(J.S(J.P(x, "trackName")), DeezerProvider.RemixRe, IC)) sc += 6;
             if (!wantVer && (Regex.IsMatch(J.S(J.P(x, "trackName")), BadRe, IC) || Regex.IsMatch(J.S(J.P(x, "collectionName")), BadRe, IC))) sc -= 8;
             else if (!pideHerramienta && ReglasCatalogo.EsHerramienta(J.S(J.P(x, "trackName")))) sc -= 9;
             var remixNoPedido = !wantRemix && Regex.IsMatch(J.S(J.P(x, "trackName")), DeezerProvider.RemixRe, IC);

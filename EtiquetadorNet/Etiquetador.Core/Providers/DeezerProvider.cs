@@ -180,6 +180,10 @@ public sealed class DeezerProvider
         // (Instrumental)» por 12,64 a 8 -la regla del título sin sufijo le daba +8 y la duración
         // cuadraba-, y se renombraba como la instrumental con confianza 17,6, sin revisión.
         var pideHerramienta = wantTool || ReglasCatalogo.EsHerramienta(title);
+        // La versión también la puede pedir el propio título: el de la etiqueta o el que da la huella de
+        // audio («One Kiss (R3HAB Remix)»), aunque el nombre del archivo no la diga.
+        wantRemix |= Regex.IsMatch(title, RemixRe, IC);
+        wantLive |= Regex.IsMatch(title, LiveRe, IC);
         JsonNode? pick = null;
         bestSc = -999.0;
         bestWhy = "";

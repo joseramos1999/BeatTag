@@ -472,14 +472,14 @@ public sealed class AppEngine
     public void SeguirArchivo(string origen, string destino, SelloArchivo antes)
     {
         SeguirExclusionDeVolumen(new[] { (origen, destino) });
+        SeguirSustituciones(new[] { (origen, destino) });
         SeguirAudio(origen, destino, antes);
     }
 
-    /// <summary><see cref="SeguirArchivo"/> sin la exclusión de Volumen, que con muchos archivos va de una vez.</summary>
+    /// <summary><see cref="SeguirArchivo"/> sin la exclusión de Volumen ni las sustituciones, que con muchos archivos van de una vez.</summary>
     private void SeguirAudio(string origen, string destino, SelloArchivo antes, bool porFuera = false)
     {
         var mueve = !string.Equals(origen, destino, StringComparison.Ordinal);
-        if (mueve) SeguirSustituciones(origen, destino);
         try
         {
             if (mueve)
@@ -578,7 +578,15 @@ public sealed class AppEngine
     /// limpieza de packs, hacía caducar sus huellas y sus respuestas de «Comprobar audio» por la fecha,
     /// y la siguiente comprobación volvía a mandar al servicio de pago las que AcoustID no reconoce.
     /// </summary>
-    internal void SeguirDeshecho(ArchivoDeshecho a) => SeguirDeshecho(a, SeguirArchivo, VolumenDeshecho, TrasladoDeshecho);
+    internal void SeguirDeshecho(ArchivoDeshecho a)
+    {
+        SeguirDeshecho(a, SeguirArchivo, VolumenDeshecho, TrasladoDeshecho);
+        // La ficha, archivo por archivo y en este mismo orden: en una cadena de nombres, moverlas al acabar
+        // las dejaría en la canción de al lado. En un traslado ya la ha movido.
+        if (a.Desde == a.Hasta || Fichas.Obtener(a.Desde) == null) return;
+        Fichas.Mover(a.Desde, a.Hasta);
+        Interlocked.Exchange(ref _trasladosSinGuardar, 1);   // TrasDeshacer guarda las fichas
+    }
 
     // --- Lo que sigue a un archivo que cambia de ruta (Organizar por género, B6) ---
 
@@ -593,8 +601,7 @@ public sealed class AppEngine
     /// después releía con TagLib las 13.352 canciones (340.680 ms frente a 7.774 ms); sin lo demás se
     /// perdían 296 aplicadas (Enriquecer las volvía a proponer), 80 descartadas, 142 casillas y las
     /// fichas. Va en un método aparte, y no dentro de SeguirArchivo, porque <see cref="AplicarUnoAsync"/>
-    /// llama a ese desde un hilo de fondo con la tabla de Enriquecer a mano, y las casillas no tienen
-    /// cerrojo. La caché de análisis no se mueve: guarda la ruta dentro de cada resultado, y moverla dejaría
+    /// llama a ese, y las páginas que lo usan siguen lo decidido por su cuenta. La caché de análisis no se mueve: guarda la ruta dentro de cada resultado, y moverla dejaría
     /// propuestas con la ruta vieja; el coste es que Enriquecer vuelva a consultar las propuestas que
     /// quedaran pendientes.
     ///
@@ -607,7 +614,9 @@ public sealed class AppEngine
     {
         var rutas = movidas.Select(m => (m.Origen, m.Destino)).ToList();
         SeguirExclusionDeVolumen(rutas);
+        SeguirSustituciones(rutas);
         AudioAceptadas.Releer();   // como las listas de SeguirDecisiones
+        Identificacion.FaltaLoRespondido();   // también vuelve a intentar leerlo
         foreach (var (origen, destino, antes) in movidas)
         {
             // Antes de que llegue el suyo: ver SeguirDecisiones.
@@ -646,9 +655,6 @@ public sealed class AppEngine
                 if (porFuera && Fichas.Obtener(origen) != null && Fichas.Obtener(destino) is { } reemplazada)
                     Fichas.Poner($"{destino}.reemplazada_{DateTime.Now:yyyyMMdd_HHmmssfff}", reemplazada);
                 Fichas.Mover(origen, destino);
-                // Aplicadas, descartadas y casillas no tienen cerrojo: se tocan en el hilo de la interfaz, o
-                // desde el de un lote o el de deshacer, que bloquean el resto de la aplicación mientras duran
-                // (como aplicar en Enriquecer).
                 // Las movidas por fuera no olvidan nada: si algo no se pudo guardar, el siguiente arranque las
                 // vuelve a seguir (ver TrasEscanear), y lo del destino ya es lo suyo.
                 if (!porFuera && !string.Equals(origen, destino, StringComparison.OrdinalIgnoreCase))
@@ -694,8 +700,8 @@ public sealed class AppEngine
     /// <summary>
     /// Un escaneo acaba de terminar y las páginas aún no lo saben (ver <see cref="LibraryStore.AlEscanear"/>).
     /// Las canciones movidas con el Explorador o Finder conservan lo mismo que si las hubiera movido BeatTag
-    /// (<see cref="SeguirTraslado"/>). En el hilo de la interfaz, porque lo decidido en Enriquecer no tiene
-    /// cerrojo; por eso casi nunca se mira el disco: solo llevan sello las que han cambiado de fecha al
+    /// (<see cref="SeguirTraslado"/>). En el hilo de la interfaz, para que las páginas lo encuentren
+    /// ya hecho; por eso casi nunca se mira el disco: solo llevan sello las que han cambiado de fecha al
     /// moverse (a un USB en FAT32 o exFAT).
     /// shortcut: con esas son unas 0,1 ms por canción (MEDIDO: 2,2 s con 20.000 a la vez). Si estorba, traer
     /// también su sello nuevo, que el escaneo ya ha mirado.
@@ -718,7 +724,7 @@ public sealed class AppEngine
         SeguirPorEnlace(e.PorEnlace);
         // Lo de un archivo que sigue sin poderse leer está en el disco con la ruta de antes.
         if (Library.MovidasSinGuardar)
-            _movidasSinLeer |= Fichas.SoloLectura || Marks.AvisoCarga.Length > 0
+            _movidasSinLeer |= Fichas.SoloLectura || Marks.AvisoCarga.Length > 0 || Identificacion.AvisoCarga.Length > 0
                             || new[] { Applied, Ignored, AudioAceptadas }.Any(l => l.AvisoCarga.Length > 0);
         // Detrás en la cola: la huella de una canción movida ya la ha seguido y no se pierde. Si alguna se ha dejado
         // para la próxima vez, la suya sigue en la ruta de antes.
@@ -1786,28 +1792,28 @@ public sealed class AppEngine
     }
 
     /// <summary>
-    /// Un archivo que BeatTag acaba de mover o renombrar: el destino de las sustituciones hechas lo
+    /// Archivos que BeatTag acaba de mover o renombrar: el destino de las sustituciones hechas los
     /// sigue, y si es la descarga que deshacer devuelve a la bandeja, la sustitución queda deshecha
-    /// (<see cref="AlmacenSustituciones.Seguir"/>). Solo se guarda si cambia algo, que es raro.
+    /// (<see cref="AlmacenSustituciones.Seguir"/>). Solo se guarda si cambia algo, que es raro, y una vez.
     /// </summary>
-    private void SeguirSustituciones(string origen, string destino)
+    private void SeguirSustituciones(IReadOnlyCollection<(string Origen, string Destino)> movidas)
     {
         try
         {
-            if (SeguirSustituciones(Sustituciones, origen, destino) is { } error)
+            if (SeguirSustituciones(Sustituciones, movidas) is { } error)
                 Registrar("las sustituciones de la bandeja", error);
         }
         catch (Exception e) { Logger.Error("No se pudo poner al día una sustitución de la bandeja tras mover su archivo", e); }
     }
 
     /// <summary>
-    /// La regla de <see cref="SeguirSustituciones(string, string)"/>, aparte para poder probarla sin
+    /// La regla de <see cref="SeguirSustituciones(IReadOnlyCollection{ValueTuple{string, string}})"/>, aparte para poder probarla sin
     /// el motor (que solo se construye sobre la carpeta de datos real de Documentos): el almacén sigue
     /// el traslado y, si ha cambiado algo, se guarda. Devuelve null si no había nada que seguir, o lo
     /// que devolvió el guardado ("" si fue bien).
     /// </summary>
-    internal static string? SeguirSustituciones(AlmacenSustituciones almacen, string origen, string destino)
-        => almacen.Count > 0 && almacen.Seguir(origen, destino) ? almacen.Guardar() : null;
+    internal static string? SeguirSustituciones(AlmacenSustituciones almacen, IReadOnlyCollection<(string Origen, string Destino)> movidas)
+        => almacen.Count > 0 && movidas.Count(m => almacen.Seguir(m.Origen, m.Destino)) > 0 ? almacen.Guardar() : null;
 
     /// <summary>
     /// En esas rutas ya no está el archivo que había, o se ha corregido a mano: se ha sustituido una copia,

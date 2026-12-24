@@ -74,7 +74,7 @@ public class VistasTests : IDisposable
     [MemberData(nameof(TablasConAnchos))]
     public Task El_ancho_que_se_ajusto_vuelve_al_abrir_la_vista(string tabla, Type vista, string columna) => HiloDeInterfaz.Ejecutar(() =>
     {
-        _motor.Config.ColumnWidths[tabla + "/v2"] = new() { [columna] = 333 };
+        _motor.Config.ColumnWidths[tabla + "/v3"] = new() { [columna] = 333 };
         PonerMotorActual(_motor);
 
         var control = (Control)Activator.CreateInstance(vista)!;
@@ -115,7 +115,7 @@ public class VistasTests : IDisposable
         cabecera.RaiseEvent(Soltar(cabecera));
 
         Assert.Equal(1, guardados);
-        Assert.Equal(new() { ["Año"] = 140 }, _motor.Config.ColumnWidths["Prueba/v2"]);
+        Assert.Equal(new() { ["Año"] = 140 }, _motor.Config.ColumnWidths["Prueba/v3"]);
         Assert.Equal((140, 140), (tabla.Columns[1].Width.Value, tabla.Columns[1].MinWidth));   // con un mínimo menor, encogería cuando la tabla no cabe
         Assert.All([tabla.Columns[0], tabla.Columns[2]], c => Assert.True(c.Width is { IsStar: true, Value: 2 }));
         Assert.Equal((100, 70), (tabla.Columns[0].MinWidth, tabla.Columns[2].MinWidth));
@@ -140,7 +140,7 @@ public class VistasTests : IDisposable
         tabla.Columns[0].Width = new DataGridLength(240);   // lo que mide el contenido
         TerminarMedida(tabla);
 
-        Assert.Equal(new() { ["Título"] = 240 }, _motor.Config.ColumnWidths["Prueba/v2"]);
+        Assert.Equal(new() { ["Título"] = 240 }, _motor.Config.ColumnWidths["Prueba/v3"]);
     });
 
     // La tabla calcula la barra horizontal con los anchos de paso: al sacar el puntero de la cabecera se

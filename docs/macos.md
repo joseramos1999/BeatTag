@@ -6,7 +6,7 @@ repositorio es público).
 
 ## Qué funciona ya
 
-En cada commit, un Mac de verdad compila los tres proyectos, pasa **los 566 tests**, genera los dos
+En cada commit, un Mac de verdad compila los tres proyectos, pasa **todos los tests**, genera los dos
 paquetes (Apple Silicon e Intel) y arranca cada uno en un equipo con su procesador. Ese trabajo es
 bloqueante: si se rompe, el commit sale en rojo.
 
@@ -20,8 +20,8 @@ usó.
 
 **Las dos piezas de audio ya están portadas** (`Services/AudioSamples.cs`, `Services/AudioPreview.cs`):
 
-- **Medir el volumen** (`AudioSamples.Abrir`): en Windows sigue exactamente igual, no se ha tocado
-  una línea. Fuera de Windows decodifica con **NLayer**, un MP3 en C# puro, sin binario que instalar
+- **Medir el volumen** (`AudioSamples.Abrir`): en Windows se usan los códecs del sistema, salvo con
+  los AIFF y algunos WAV, que se leen con código gestionado. Fuera de Windows decodifica con **NLayer**, un MP3 en C# puro, sin binario que instalar
   ni empaquetar — se prefirió a ffmpeg porque la biblioteca del autor es MP3 casi en su totalidad
   (14.653 de 14.674 archivos) y así no hace falta distribuir ~80 MB de ffmpeg por plataforma.
   **Verificado contra 60 MP3 reales de la biblioteca del autor: medidas idénticas, bit a bit, a las

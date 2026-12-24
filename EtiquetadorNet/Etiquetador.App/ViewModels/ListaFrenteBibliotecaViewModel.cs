@@ -1101,18 +1101,20 @@ public sealed class IndiceBiblioteca
     /// <summary>
     /// ¿Es esa copia el remix que pide la lista? «Remix» a secas vale con cualquiera: exigir lo mismo
     /// dejaría fuera «(Ozuna Remix)» cuando Spotify escribe «- Remix». Si nombra a alguien, tiene que ser
-    /// de quien dice, y si nombra otra clase de versión («VIP», «Dub», «Bootleg»), de esa clase.
+    /// de quien dice, llame a la suya remix o mix, y si nombra otra clase de versión («VIP», «Dub»,
+    /// «Bootleg»), de esa clase.
     /// </summary>
     private static bool EsEseRemix(Copia copia, string pedido)
     {
         var exigidas = Autor(pedido).ToHashSet();
-        if (exigidas.Count == 0)
+        var firmado = exigidas.Count > 0;
+        if (!firmado)
         {
             if (copia.Orden != OrdenRemix) return false;
             exigidas = pedido.Split(' ').Where(p => p is not ("remix" or "rmx") && EsRemix(p)).ToHashSet();
         }
         return exigidas.Count == 0
-            || copia.Remixes.Any(r => (EsRemix(r) || !EsRemix(pedido)) && exigidas.IsSubsetOf(r.Split(' ')));
+            || copia.Remixes.Any(r => (EsRemix(r) || !EsRemix(pedido) || firmado && r.Split(' ').Contains("mix")) && exigidas.IsSubsetOf(r.Split(' ')));
     }
 
     private static readonly Regex Invitados = new(@"\b(?:feat|ft|featuring|with|con)\b.*$", RegexOptions.CultureInvariant);

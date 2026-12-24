@@ -1221,10 +1221,8 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         // Las descartadas y las casillas también vuelven con su archivo. En un traslado ya lo ha hecho el
         // motor (SeguirTraslado), y entonces aquí no queda nada en la ruta de la que vuelve.
         foreach (var (desde, hasta) in res.Vueltas)
-        {
             if (_engine.Ignored.Mover(desde, hasta)) siguen++;
-            siguen += _engine.Marks.Mover(desde, hasta);
-        }
+        siguen += _engine.Marks.Mover(res.Vueltas);   // de una vez: archivo por archivo recorre todas las casillas cada vez
         if (vuelven + siguen > 0)
         {
             _engine.Applied.Save();

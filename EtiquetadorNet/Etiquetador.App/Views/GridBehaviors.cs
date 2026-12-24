@@ -100,11 +100,12 @@ public static class GridBehaviors
     {
         if (grid == null) return;
 
-        // Los anchos guardados con el esquema anterior no valen: se escribían en CUALQUIER clic
-        // sobre la tabla, así que reflejan el momento en que se pinchó una fila, no una preferencia.
+        // Los anchos guardados con los esquemas anteriores no valen: se escribían en CUALQUIER clic
+        // sobre la tabla, así que reflejan el momento en que se pinchó una fila, no una preferencia, y
+        // en «/v2» se guardaban todas las columnas al mover una sola.
         // Respetarlos impediría el ajuste automático al ancho de la ventana. Cambiando la clave se
         // ignoran de una vez, sin tener que tocar la configuración del usuario por fuera.
-        tableId += "/v2";
+        tableId += "/v3";
 
         if (config.ColumnWidths.TryGetValue(tableId, out var saved))
         {

@@ -167,6 +167,9 @@ public class ListaFrenteBibliotecaTests
     [InlineData("No Te Hagas - Tiësto Radio Edit", "No Te Hagas (Ozuna Radio Edit)", false)]
     [InlineData("No Te Hagas - Tiësto Radio Edit", "No Te Hagas (Tiësto Extended Mix)", true)]
     [InlineData("No Te Hagas (Tiësto Remix)", "No Te Hagas (Tiësto Edit)", false)]
+    // Beatport y Spotify llaman «Mix» a lo que otra tienda llama «Remix».
+    [InlineData("No Te Hagas - Tiësto Remix", "No Te Hagas (Tiësto Mix)", true)]
+    [InlineData("No Te Hagas - Tiësto Remix", "No Te Hagas (Ozuna Mix)", false)]
     public void Si_la_lista_nombra_un_remix_solo_cuenta_ese_remix(string enLaLista, string elTuyo, bool loTienes)
     {
         var original = Archivo("Bad Bunny - No Te Hagas.mp3");

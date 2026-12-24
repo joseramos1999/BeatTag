@@ -129,11 +129,11 @@ public static class EtiquetasPorReglas
     /// MEDIDO con TagLib# 2.3 en un MP3 con ID3v2.3: al leer, separa los valores por «/», así que
     /// «AC/DC» escrito como artista vuelve como «AC» y «DC», y «Dance/Electrónica» como dos géneros.
     /// Deshacer compara lo que hay en el archivo con lo anotado, y con eso no coincidiría nunca: daría
-    /// el cambio por editado a mano y no lo devolvería. Solo pasa con la barra, así que solo entonces
-    /// se relee.
+    /// el cambio por editado a mano y no lo devolvería. Con «;» pasa lo mismo en algunos formatos. Solo
+    /// entonces se relee.
     /// </summary>
     public static bool HayQueReleer(IReadOnlyDictionary<string, FieldChange> cambios)
-        => cambios.Values.Any(c => c.Kind == FieldKind.Arr && (c.NewArr ?? new List<string>()).Any(v => v.Contains('/')));
+        => cambios.Values.Any(c => c.Kind == FieldKind.Arr && (c.NewArr ?? new List<string>()).Any(v => v.Contains('/') || v.Contains(';')));
 
     /// <summary>
     /// Lo que se anota en el historial: los cambios, con cada lista como la VA A LEER el archivo

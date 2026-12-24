@@ -39,7 +39,7 @@ public sealed partial class ExclusionVolumenFila : ObservableObject
     public string Ruta { get; init; } = "";
     public bool EsCarpeta { get; init; }
 
-    /// <summary>La canción ya no está en la biblioteca (BeatTag la renombró, se movió o se borró).</summary>
+    /// <summary>La canción ya no está en la biblioteca (se borró, salió de sus carpetas o se le cambió el nombre fuera de BeatTag).</summary>
     public bool FueraDeLaBiblioteca { get; init; }
 
     /// <summary>Lo que se lee en la lista: la carpeta entera, o el nombre de la canción.</summary>

@@ -204,6 +204,8 @@ public sealed class SpotifyProvider
         var nt = TextUtils.Nk(Descriptors.CleanKeywords(title));
         // Misma regla que Deezer: la instrumental o la acapella no es la canción (ver DeezerProvider).
         var pideHerramienta = wantTool || ReglasCatalogo.EsHerramienta(title);
+        wantRemix |= Regex.IsMatch(title, DeezerProvider.RemixRe, IC);
+        wantLive |= Regex.IsMatch(title, DeezerProvider.LiveRe, IC);
         JsonNode? pick = null;
         bestSc = -999.0;
 
@@ -220,6 +222,7 @@ public sealed class SpotifyProvider
             var rt = J.S(J.P(x, "name"));
             double sc = 0.0;
             if (rn == nt) sc += 10;
+            else if (wantRemix && rn.Contains(nt) && Regex.IsMatch(rt, DeezerProvider.RemixRe, IC)) sc += 6;
             if (Regex.IsMatch(rt, DeezerProvider.BadRe, IC)) sc -= 9;
             else if (!pideHerramienta && ReglasCatalogo.EsHerramienta(rt)) sc -= 9;
             if (!wantLive && Regex.IsMatch(rt, DeezerProvider.LiveRe, IC)) sc -= 9;

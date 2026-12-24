@@ -33,12 +33,12 @@ public static class Tagging
         // sobre lo que propone el catálogo.
         bool Pisa(string campo) => overwrite || info.EsEditado(campo);
 
-        if (fields.Genre && info.Genre.Length > 0 && (Pisa(nameof(info.Genre)) || string.IsNullOrEmpty(tag.JoinedGenres)))
+        if (fields.Genre && Ai.GenerosIa.ValoresParaEscribir(info.Genre) is { Length: > 0 } generos
+            && (Pisa(nameof(info.Genre)) || string.IsNullOrEmpty(tag.JoinedGenres)))
         {
             var old = tag.Genres.ToList();
-            var neu = new[] { info.Genre };
-            log["Genre"] = FieldChange.Arr(old, neu);
-            tag.Genres = neu;
+            log["Genre"] = FieldChange.Arr(old, generos);
+            tag.Genres = generos;
         }
         if (fields.Album && info.Album.Length > 0 && (Pisa(nameof(info.Album)) || string.IsNullOrEmpty(tag.Album)))
         {
@@ -119,7 +119,7 @@ public static class Tagging
     /// como dos valores, y deshacer, que compara lo que hay en el archivo con lo anotado, los daba por
     /// cambiados a mano y no los devolvía. Es lo mismo que resuelven Unificar géneros (Relectura) y el
     /// Asistente (EtiquetasPorReglas.Corregidos); aquí basta con corregir el registro, porque
-    /// ApplyEngine lo anota después de escribir. Solo se relee si hay alguna barra.
+    /// ApplyEngine lo anota después de escribir. Solo se relee si hay alguna barra o algún «;».
     /// </summary>
     internal static void AnotarLoReleido(string ruta, Dictionary<string, FieldChange> log)
     {

@@ -402,6 +402,9 @@ public sealed class FileProcessor
                         if (o.Deezer) dz = await _dz.SearchAsync(ac.Artist, ac.Title, false, false, localDur, isEdit, ct, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false);
                         if (dz == null && o.Itunes) it = await _it.SearchAsync(ac.Artist, ac.Title, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool).ConfigureAwait(false);
                         primary = dz ?? it;
+                        // La huella dice qué grabación es: si es un remix, la original que tenga el catálogo no la sustituye.
+                        if (primary != null && Regex.IsMatch(ac.Title, DeezerProvider.RemixRe) && !Regex.IsMatch(primary.Title, DeezerProvider.RemixRe))
+                            dz = it = primary = null;
                         if (primary == null) acHit = ac;
                     }
                 }

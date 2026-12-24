@@ -425,11 +425,15 @@ public static class EdicionManual
 
         if (cambios.ContainsKey("Artist") || cambios.ContainsKey("Genre"))
         {
-            using var releido = TagLib.File.Create(ruta);
-            if (cambios.TryGetValue("Artist", out var a))
-                cambios["Artist"] = FieldChange.Arr(a.OldArr ?? new List<string>(), releido.Tag.Performers ?? Array.Empty<string>());
-            if (cambios.TryGetValue("Genre", out var g))
-                cambios["Genre"] = FieldChange.Arr(g.OldArr ?? new List<string>(), releido.Tag.Genres ?? Array.Empty<string>());
+            try
+            {
+                using var releido = TagLib.File.Create(ruta);
+                if (cambios.TryGetValue("Artist", out var a))
+                    cambios["Artist"] = FieldChange.Arr(a.OldArr ?? new List<string>(), releido.Tag.Performers ?? Array.Empty<string>());
+                if (cambios.TryGetValue("Genre", out var g))
+                    cambios["Genre"] = FieldChange.Arr(g.OldArr ?? new List<string>(), releido.Tag.Genres ?? Array.Empty<string>());
+            }
+            catch { /* ya está escrito: sin releer se anota lo pedido, para que se pueda deshacer */ }
         }
         return cambios;
     }

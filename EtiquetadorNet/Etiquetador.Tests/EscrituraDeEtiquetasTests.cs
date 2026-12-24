@@ -86,6 +86,42 @@ public class EscrituraDeEtiquetasTests : IDisposable
         finally { Tagging.EspacioLibre = deVerdad; }
     }
 
+    // ---------------------------------------------------------------- varios géneros en la celda
+
+    // «Hip Hop; Latino» es como se ven dos géneros en la tabla. Se escribía como uno solo, volvía partido al
+    // leerlo y deshacer lo daba por cambiado a mano, diciendo que lo había revertido.
+    [Fact]
+    public async Task Dos_generos_escritos_en_la_celda_son_dos_y_se_deshacen()
+    {
+        var p = Mp3();
+        Escribir(p, f => f.Tag.Genres = new[] { "Reggaeton" });
+
+        var (res, man) = await AplicarAsync(new ProcessResult { FilePath = p, Old = "a.mp3", New = "a.mp3", Genre = "Hip Hop; Latino" }, over: true);
+
+        Assert.True(res.TagOk);
+        Assert.Equal(new[] { "Hip Hop", "Latino" }, Leer(p, f => f.Tag.Genres));
+        Deshacer(man);
+        Assert.Equal(new[] { "Reggaeton" }, Leer(p, f => f.Tag.Genres));
+
+        // Una celda con solo el separador no borra el que hay.
+        await AplicarAsync(new ProcessResult { FilePath = p, Old = "a.mp3", New = "a.mp3", Genre = ";" }, over: true);
+        Assert.Equal(new[] { "Reggaeton" }, Leer(p, f => f.Tag.Genres));
+    }
+
+    // Los artistas con «;» se escriben como están: basta con que lo anotado sea lo que se lee.
+    [Fact]
+    public async Task Un_artista_con_punto_y_coma_se_deshace()
+    {
+        var p = Mp3();
+        Escribir(p, f => f.Tag.Performers = new[] { "Viejo" });
+
+        var (_, man) = await AplicarAsync(new ProcessResult { FilePath = p, Old = "a.mp3", New = "a.mp3", Artist = "Uno; Dos" }, over: true);
+        Assert.Equal("Uno; Dos", Leer(p, f => f.Tag.JoinedPerformers).Replace(";  ", "; "));
+        Deshacer(man);
+
+        Assert.Equal(new[] { "Viejo" }, Leer(p, f => f.Tag.Performers));
+    }
+
     // ---------------------------------------------------------------- lo que ya estaba no se reescribe
 
     private static string? Fecha(TagLib.File f)

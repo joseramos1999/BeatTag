@@ -80,6 +80,24 @@ public class AnalysisTests
         Assert.Empty(DuplicateFinder.Find(list));
     }
 
+    // Los pools publican todas las versiones con las mismas etiquetas: «Marcar sobrantes» se llevaba la Clean
+    // y la Extended a la papelera por ser «copias» de la Dirty.
+    [Theory]
+    [InlineData(DuplicateMode.ArtistTitle)]
+    [InlineData(DuplicateMode.ArtistTitleDuration)]
+    public void Duplicados_las_versiones_que_nombra_el_archivo_no_son_copias(DuplicateMode modo)
+    {
+        Track V(string nombre) => T($@"C:\a\{nombre}.mp3", "Fisher", "Losing It");
+        Assert.Empty(DuplicateFinder.Find(new[] { V("Fisher - Losing It (Clean)"), V("Fisher - Losing It (Dirty)"), V("Fisher - Losing It (Extended)"), V("Fisher - Losing It") }, modo));
+
+        var grupos = DuplicateFinder.Find(new[]
+        {
+            V("Fisher - Losing It"), V("Fisher - Losing It (1)"), V("Fisher - Losing It - copia"), V("Fisher - Losing It (Original Mix)"),
+            V("Fisher - Losing It (Clean)"), V("Losing It [clean] - Fisher"),
+        }, modo);
+        Assert.Equal(new[] { 4, 2 }, grupos.Select(g => g.Tracks.Count));
+    }
+
     [Fact]
     public void Duplicados_ignora_sin_titulo()
     {

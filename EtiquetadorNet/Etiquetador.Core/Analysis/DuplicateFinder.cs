@@ -35,21 +35,26 @@ public static class DuplicateFinder
         if (mode == DuplicateMode.ArtistTitleDuration)
             return FindByDuration(withTitle);
 
-        return withTitle
-            .GroupBy(t => KeyOf(t, mode))
+        return (mode == DuplicateMode.TitleOnly ? withTitle.GroupBy(t => KeyOf(t, mode)) : PorVersion(withTitle))
             .Where(g => g.Count() > 1)
-            .Select(g => { var f = g.First(); return new DuplicateGroup(g.Key, f.Artist ?? "", f.Title ?? "", g.ToList()); })
+            .Select(g => { var f = g.First(); return new DuplicateGroup(KeyOf(f, mode), f.Artist ?? "", f.Title ?? "", g.ToList()); })
             .OrderByDescending(g => g.Tracks.Count)
             .ThenBy(g => g.Artist)
             .ToList();
     }
+
+    // Los pools publican la clean, la dirty y la extended con el mismo artista y título en las etiquetas, y no
+    // son copias: «Marcar sobrantes» mandaba dos de las tres a la papelera. La versión solo se mira dentro de
+    // las que ya comparten clave, porque sale del nombre del archivo y con toda la biblioteca tarda.
+    private static IEnumerable<IGrouping<string, Track>> PorVersion(List<Track> withTitle)
+        => withTitle.GroupBy(t => KeyOf(t)).Where(g => g.Count() > 1).SelectMany(g => g.GroupBy(t => Dj.RevisionBandeja.GrabacionDe(t).Version));
 
     // Dentro de cada grupo artista|título, agrupa por CERCANÍA de duración (enlace por diferencia ≤ tolerancia),
     // no por bloques fijos: así "diferencia < 5 s" se respeta sin artefactos de frontera.
     private static IReadOnlyList<DuplicateGroup> FindByDuration(List<Track> withTitle)
     {
         var result = new List<DuplicateGroup>();
-        foreach (var g in withTitle.GroupBy(t => KeyOf(t)))
+        foreach (var g in PorVersion(withTitle))
         {
             var sorted = g.OrderBy(t => t.DurationSeconds).ToList();
             int i = 0;
@@ -60,7 +65,7 @@ public static class DuplicateFinder
                 if (j - i > 1)
                 {
                     var run = sorted.GetRange(i, j - i);
-                    result.Add(new DuplicateGroup(g.Key, run[0].Artist ?? "", run[0].Title ?? "", run));
+                    result.Add(new DuplicateGroup(KeyOf(run[0]), run[0].Artist ?? "", run[0].Title ?? "", run));
                 }
                 i = j;
             }
