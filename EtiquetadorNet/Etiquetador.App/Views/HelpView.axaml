@@ -54,7 +54,7 @@
             <TextBlock Classes="li" Text="• Añade carpetas con el botón o arrastrándolas desde el Explorador." />
             <TextBlock Classes="li" Text="• Una carpeta que ya está dentro de otra de la lista no se añade, porque sus canciones contarían dos veces. Si añades una carpeta que contiene a otras de la lista, esas dejan de hacer falta por separado y se retiran, salvo que alguna esté desmarcada: en ese caso no se añade, para no volver a incluir música que habías excluido." />
             <TextBlock Classes="li" Text="• Cada carpeta tiene una casilla: desmárcala para excluirla sin quitarla de la lista de carpetas. Sus canciones desaparecen al momento de la tabla y dejan de analizarse en todas las pestañas." />
-            <TextBlock Classes="li" Text="• Quitar una carpeta con la ✕, o «Vaciar carpetas», también saca sus canciones al instante. No hace falta volver a escanear: retirar una carpeta solo puede restar canciones, nunca añadirlas. Los archivos no se tocan; salen de la lista, no del disco." />
+            <TextBlock Classes="li" Text="• Quitar una carpeta con la ✕, o «Vaciar carpetas», también saca sus canciones al instante. No hace falta volver a escanear: retirar una carpeta solo puede restar canciones, nunca añadirlas. Los archivos no se tocan; salen de la lista, no del disco. «Vaciar carpetas» pide confirmación, y mientras hay un proceso en marcha no se puede añadir ni quitar ninguna." />
             <TextBlock Classes="li" Text="• Al revés sí hace falta escanear: si añades una carpeta o vuelves a marcar una que habías desmarcado, sus canciones no están cargadas todavía. La aplicación se pone «sin escanear» —el resto de pestañas se bloquea y te lo dice— hasta que pulses Escanear. Es preferible a ponerse a leer el disco sin que se lo hayas pedido." />
             <TextBlock Classes="li" Text="• Escanear lee los tags, la duración y la calidad de cada canción, y detecta si es Clean o Explícito." />
             <TextBlock Classes="li" Text="• Si mueves canciones de una carpeta de la biblioteca a otra con el Explorador o Finder, el siguiente escaneo las reconoce por su nombre, su tamaño y su fecha: conservan su ficha, sus análisis de audio y de volumen y lo decidido en Enriquecer. Si hay varias copias iguales con el mismo nombre no se puede saber cuál es cuál, y la movida cuenta como nueva; también si además le cambias el nombre." />
@@ -412,7 +412,7 @@
             <TextBlock Classes="h" Text="💡 Trucos" />
             <TextBlock Classes="li" Text="• Pasa el ratón por cualquier botón para ver qué hace." />
             <TextBlock Classes="li" Text="• Doble clic en una fila la marca o desmarca; doble clic en la cabecera de una columna ajusta esa columna al contenido." />
-            <TextBlock Classes="li" Text="• Las columnas se reparten solas el ancho de la ventana. Si mueves un borde, esa medida se recuerda para la próxima vez." />
+            <TextBlock Classes="li" Text="• Las columnas se reparten solas el ancho de la ventana; si no caben todas, la tabla se desplaza a los lados. Si mueves un borde, esa medida se recuerda para la próxima vez." />
             <TextBlock Classes="li" Text="• Usa Desplegar / Cerrar todo para moverte cómodo cuando tienes muchas carpetas." />
             <TextBlock Classes="li" Text="• Desmarcar todo y marcar solo lo que quieras es más rápido que ir quitando de una en una." />
 

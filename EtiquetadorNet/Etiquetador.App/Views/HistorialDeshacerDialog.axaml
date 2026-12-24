@@ -6,7 +6,7 @@
         x:Class="Etiquetador.App.Views.HistorialDeshacerDialog"
         x:CompileBindings="False"
         Title="Historial de cambios"
-        Width="960" Height="640" MinWidth="640" MinHeight="420"
+        Width="960" Height="640" MinWidth="730" MinHeight="480"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False">
 
@@ -21,7 +21,7 @@
         <!-- Abajo: estado y botones -->
         <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,10,0,0">
             <TextBlock Text="{Binding Estado}" TextWrapping="Wrap" />
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <WrapPanel HorizontalAlignment="Right" ItemSpacing="8" LineSpacing="8">
                 <Button Content="Cancelar" Command="{Binding CancelarCommand}" IsVisible="{Binding Deshaciendo}" MinWidth="100"
                         Background="#DC2626" Foreground="White" FontWeight="SemiBold"
                         ToolTip.Tip="Se detiene al terminar el archivo en curso. Lo ya deshecho se queda así y el resto sigue pendiente." />
@@ -37,7 +37,7 @@
                         IsEnabled="{Binding PuedeDeshacerEjecucion}"
                         Background="#B45309" Foreground="White" FontWeight="SemiBold"
                         ToolTip.Tip="Deshace todo lo que sigue pendiente de la ejecución elegida. Antes comprueba si alguna ejecución posterior tocó los mismos archivos y te lo dice." />
-            </StackPanel>
+            </WrapPanel>
         </StackPanel>
 
         <Grid RowDefinitions="Auto,2*,Auto,3*">
@@ -46,7 +46,7 @@
                 <TextBlock Text="Ejecuciones" FontWeight="SemiBold" VerticalAlignment="Center" />
             </DockPanel>
 
-            <DataGrid Grid.Row="1" ItemsSource="{Binding Ejecuciones}" SelectedItem="{Binding Seleccionada}"
+            <DataGrid Grid.Row="1" Name="TablaEjecuciones" ItemsSource="{Binding Ejecuciones}" SelectedItem="{Binding Seleccionada}"
                       AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
                       CanUserResizeColumns="True" CanUserSortColumns="True" GridLinesVisibility="Horizontal">
                 <DataGrid.Columns>
@@ -55,7 +55,7 @@
                     <!-- Archivos distintos: un archivo con su registro corrector cuenta una vez. -->
                     <DataGridTextColumn Header="Archivos" Binding="{Binding Archivos}" Width="90" />
                     <DataGridTextColumn Header="Renombrados" Binding="{Binding Renombrados}" Width="110" />
-                    <DataGridTextColumn Header="Estado" Binding="{Binding Estado}" Width="*" />
+                    <DataGridTextColumn Header="Estado" Binding="{Binding Estado}" Width="*" MinWidth="150" />
                 </DataGrid.Columns>
             </DataGrid>
 
@@ -67,7 +67,7 @@
                 <TextBlock Text="Archivos de la ejecución elegida" FontWeight="SemiBold" VerticalAlignment="Center" />
             </DockPanel>
 
-            <DataGrid Grid.Row="3" ItemsSource="{Binding Cambios}"
+            <DataGrid Grid.Row="3" Name="TablaCambios" ItemsSource="{Binding Cambios}"
                       AutoGenerateColumns="False" SelectionMode="Extended"
                       CanUserResizeColumns="True" CanUserSortColumns="True" GridLinesVisibility="Horizontal">
                 <DataGrid.Columns>
@@ -80,11 +80,11 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTextColumn Header="Archivo" Binding="{Binding Archivo}" Width="260" IsReadOnly="True" />
-                    <DataGridTextColumn Header="Nombre anterior" Binding="{Binding NombreAnterior}" Width="200" IsReadOnly="True" />
-                    <DataGridTextColumn Header="Qué cambió" Binding="{Binding Cambios}" Width="170" IsReadOnly="True" />
-                    <DataGridTextColumn Header="Estado" Binding="{Binding Estado}" Width="110" IsReadOnly="True" />
-                    <DataGridTextColumn Header="Carpeta" Binding="{Binding Carpeta}" Width="*" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Archivo" Binding="{Binding Archivo}" Width="260" MinWidth="160" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Nombre anterior" Binding="{Binding NombreAnterior}" Width="200" MinWidth="130" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Qué cambió" Binding="{Binding Cambios}" Width="170" MinWidth="110" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Estado" Binding="{Binding Estado}" Width="110" MinWidth="90" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Carpeta" Binding="{Binding Carpeta}" Width="*" MinWidth="110" IsReadOnly="True" />
                 </DataGrid.Columns>
             </DataGrid>
         </Grid>

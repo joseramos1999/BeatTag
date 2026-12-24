@@ -30,7 +30,7 @@
 
         <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
             <Button Content="Añadir carpeta…" Click="AddFolder_Click" IsEnabled="{Binding !IsBusy}" Classes="act" Background="#0D9488" />
-            <Button Content="Vaciar carpetas" Command="{Binding ClearFoldersCommand}" Classes="act" Background="#6B7280" Margin="0,0,12,4"
+            <Button Content="Vaciar carpetas" Click="ClearFolders_Click" IsEnabled="{Binding !IsBusy}" Classes="act" Background="#6B7280" Margin="0,0,12,4"
                     ToolTip.Tip="Quita todas las carpetas de la lista." />
             <Button Content="Analizar" Command="{Binding AnalyzeCommand}" IsEnabled="{Binding !IsBusy}" Classes="act" Background="#2563EB"
                     ToolTip.Tip="Rápido: usa la caché y solo reprocesa lo nuevo o modificado." />
@@ -214,29 +214,31 @@
                     <MenuItem Header="Abrir carpeta contenedora" Command="{Binding OpenContainingFolderCommand}" />
                 </ContextMenu>
             </DataGrid.ContextMenu>
+            <!-- Las 17 no caben en una ventana normal: los anchos mínimos son los que dejan leer la
+                 propuesta, y por debajo de ellos sale la barra horizontal en vez de aplastarlas. -->
             <DataGrid.Columns>
-                <DataGridCheckBoxColumn Header="Aplicar" Binding="{Binding Apply}" Width="60" MinWidth="55" />
-                <DataGridTextColumn Header="Archivo (original)" Binding="{Binding Old}" Width="180" MinWidth="120" IsReadOnly="True" />
-                <DataGridTextColumn Header="Archivo propuesto" Binding="{Binding New}" Width="200" MinWidth="130" />
-                <DataGridTextColumn Header="Título" Binding="{Binding Title}" Width="150" MinWidth="90" />
-                <DataGridTextColumn Header="Artista" Binding="{Binding Artist}" Width="120" MinWidth="80" />
-                <DataGridTextColumn Header="Álbum" Binding="{Binding Album}" Width="120" MinWidth="80" />
-                <DataGridTextColumn Header="Género" Binding="{Binding Genre}" Width="90" MinWidth="60" />
-                <DataGridTextColumn Header="Año" Binding="{Binding Year}" Width="55" MinWidth="45" />
-                <DataGridTextColumn Header="BPM" Binding="{Binding Bpm}" Width="55" MinWidth="45" />
-                <DataGridTextColumn Header="Remix / versión" Binding="{Binding Remixer}" Width="140" MinWidth="90" IsReadOnly="True" />
+                <DataGridCheckBoxColumn Header="Aplicar" Binding="{Binding Apply}" Width="60" MinWidth="60" />
+                <DataGridTextColumn Header="Archivo (original)" Binding="{Binding Old}" Width="1.8*" MinWidth="180" IsReadOnly="True" />
+                <DataGridTextColumn Header="Archivo propuesto" Binding="{Binding New}" Width="2*" MinWidth="200" />
+                <DataGridTextColumn Header="Título" Binding="{Binding Title}" Width="1.5*" MinWidth="130" />
+                <DataGridTextColumn Header="Artista" Binding="{Binding Artist}" Width="1.2*" MinWidth="110" />
+                <DataGridTextColumn Header="Álbum" Binding="{Binding Album}" Width="1.2*" MinWidth="90" />
+                <DataGridTextColumn Header="Género" Binding="{Binding Genre}" Width="90" MinWidth="80" />
+                <DataGridTextColumn Header="Año" Binding="{Binding Year}" Width="55" MinWidth="55" />
+                <DataGridTextColumn Header="BPM" Binding="{Binding Bpm}" Width="55" MinWidth="50" />
+                <DataGridTextColumn Header="Remix / versión" Binding="{Binding Remixer}" Width="1.4*" MinWidth="110" IsReadOnly="True" />
                 <DataGridTextColumn Header="Dur." Binding="{Binding Duration}" Width="60" MinWidth="50" IsReadOnly="True" />
-                <DataGridTextColumn Header="Calidad" Binding="{Binding Quality}" Width="80" MinWidth="60" IsReadOnly="True" />
-                <DataGridTextColumn Header="Cambio" Binding="{Binding Cambio}" Width="60" MinWidth="50" IsReadOnly="True" />
+                <DataGridTextColumn Header="Calidad" Binding="{Binding Quality}" Width="80" MinWidth="80" IsReadOnly="True" />
+                <DataGridTextColumn Header="Cambio" Binding="{Binding Cambio}" Width="60" MinWidth="56" IsReadOnly="True" />
                 <DataGridTextColumn Header="Conf." Binding="{Binding Score}" Width="55" MinWidth="45" IsReadOnly="True" />
-                <DataGridTextColumn Header="Fuente" Binding="{Binding Source}" Width="100" MinWidth="70" IsReadOnly="True" />
+                <DataGridTextColumn Header="Fuente" Binding="{Binding Source}" Width="90" MinWidth="80" IsReadOnly="True" />
                 <!--
                   Por qué se propuso esto. Es la explicación que hasta ahora solo estaba en el
                   registro: sin ella, decidir sobre una propuesta dudosa obligaba a salir de la
                   aplicación y leer un archivo de texto.
                 -->
-                <DataGridTextColumn Header="Por qué" Binding="{Binding Why}" Width="220" MinWidth="120" IsReadOnly="True" />
-                <DataGridTextColumn Header="Estado" Binding="{Binding RowStatus}" Width="110" MinWidth="70" IsReadOnly="True" />
+                <DataGridTextColumn Header="Por qué" Binding="{Binding Why}" Width="2.2*" MinWidth="180" IsReadOnly="True" />
+                <DataGridTextColumn Header="Estado" Binding="{Binding RowStatus}" Width="100" MinWidth="90" IsReadOnly="True" />
             </DataGrid.Columns>
         </DataGrid>
     </DockPanel>

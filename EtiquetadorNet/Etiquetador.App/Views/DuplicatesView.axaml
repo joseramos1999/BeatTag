@@ -15,7 +15,7 @@
                        Text="Localiza canciones repetidas aunque el nombre del archivo no coincida. La copia que conviene conservar aparece en verde; puedes marcar el resto y enviarlas a la papelera de una vez." />
         </StackPanel>
 
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+        <WrapPanel DockPanel.Dock="Top" ItemSpacing="8" LineSpacing="6" Margin="0,0,0,6">
             <Button Content="Analizar" Command="{Binding AnalyzeCommand}" IsEnabled="{Binding !IsBusy}"
                     Background="#2563EB" Foreground="White" FontWeight="SemiBold" />
             <TextBlock Text="Agrupar por" VerticalAlignment="Center" />
@@ -30,7 +30,7 @@
             <TextBox Text="{Binding Busqueda}" PlaceholderText="Buscar…" Width="180"
                      ToolTip.Tip="Filtra por archivo, carpeta o grupo. Se muestran los GRUPOS completos que contengan alguna coincidencia: un duplicado solo significa algo al lado de su pareja." />
             <TextBlock Text="{Binding FiltroInfo}" VerticalAlignment="Center" Opacity="0.7" />
-        </StackPanel>
+        </WrapPanel>
 
         <!-- Carpetas: prioritaria = de ahí sale la copia buena; excluida = ni se mira. -->
         <Expander DockPanel.Dock="Top" Header="{Binding ResumenCarpetas}" Margin="0,0,0,6">
@@ -65,18 +65,18 @@
                            Text="Compara el AUDIO, así que encuentra la misma canción aunque tenga títulos distintos o no esté etiquetada. Hay que analizar antes cada archivo: la primera vez tarda un buen rato, pero queda guardado y las siguientes son inmediatas." />
                 <TextBlock Foreground="{DynamicResource AvisoTexto}" TextWrapping="Wrap" FontSize="12"
                            Text="También agrupa las otras ediciones del mismo tema (Extended, Hype Intro, Radio Edit, Aca Out…) y, a veces, un mashup o una transición que lo contiene. La columna Edición indica en qué se diferencia cada una de la edición de referencia, la que empieza antes: «Otra edición: empieza 32 s después». Cada edición y cada versión conservan su propio ejemplar, y «Marcar sobrantes» solo marca copias de la MISMA edición. Aun así, revisa antes de enviar nada a la papelera." />
-                <StackPanel Orientation="Horizontal" Spacing="8">
+                <WrapPanel ItemSpacing="8" LineSpacing="6">
                     <Button Content="Analizar audio" Command="{Binding ScanFingerprintsCommand}" IsEnabled="{Binding !FpBusy}"
                             Background="#7C3AED" Foreground="White" FontWeight="SemiBold" />
                     <Button Content="Cancelar" Command="{Binding CancelFingerprintsCommand}" IsVisible="{Binding FpBusy}"
                             Background="#DC2626" Foreground="White" FontWeight="SemiBold" />
                     <TextBlock Text="{Binding ResumenHuellas}" Foreground="{DynamicResource TextoSecundario}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                </StackPanel>
+                </WrapPanel>
                 <ProgressBar Minimum="0" Maximum="100" Value="{Binding FpProgress}" Height="6" IsVisible="{Binding FpBusy}" />
             </StackPanel>
         </Border>
 
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+        <WrapPanel DockPanel.Dock="Top" ItemSpacing="8" LineSpacing="6" Margin="0,0,0,6">
             <Button Content="Marcar sobrantes" Command="{Binding MarkAllButBestCommand}" IsEnabled="{Binding !EnviandoAPapelera}"
                     Background="#D97706" Foreground="White" FontWeight="SemiBold"
                     ToolTip.Tip="Marca todas las copias menos la mejor de cada grupo, de modo que siempre queda un ejemplar de cada canción. Con una búsqueda, solo en los grupos que se ven." />
@@ -87,7 +87,7 @@
                     ToolTip.Tip="Los archivos van a la papelera del sistema, así que se pueden recuperar desde ahí. Si la papelera no admite alguno, no se toca y se indica el motivo." />
             <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource TextoSecundario}"
                        Text="{Binding Marcadas, StringFormat='{}{0} marcadas'}" />
-        </StackPanel>
+        </WrapPanel>
 
         <!--
           La tabla se ha quedado vieja porque la biblioteca cambió desde otra pestaña, o porque la última
@@ -135,7 +135,7 @@
                 <!-- Solo con el criterio de audio (A14): qué edición del tema es frente a la de referencia. -->
                 <DataGridTextColumn Header="Edición" Binding="{Binding Edicion}" Width="230" MinWidth="110" IsReadOnly="True" />
                 <DataGridTextColumn Header="Conservar" Binding="{Binding Motivo}" Width="170" MinWidth="110" IsReadOnly="True" />
-                <DataGridTextColumn Header="Calidad" Binding="{Binding Quality}" Width="90" MinWidth="70" IsReadOnly="True" />
+                <DataGridTextColumn Header="Calidad" Binding="{Binding Quality}" Width="90" MinWidth="80" IsReadOnly="True" />
                 <DataGridTextColumn Header="Dur." Binding="{Binding Duration}" Width="70" MinWidth="55" IsReadOnly="True" />
                 <DataGridTextColumn Header="Carpeta" Binding="{Binding Folder}" Width="2*" MinWidth="120" IsReadOnly="True" />
             </DataGrid.Columns>

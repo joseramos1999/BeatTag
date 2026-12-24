@@ -15,7 +15,7 @@
                        Text="Ordena las grabaciones por calidad para localizar las que están en baja resolución y convendría reemplazar. En un equipo de sonido grande la diferencia se nota." />
         </StackPanel>
 
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="0,0,0,6">
+        <WrapPanel DockPanel.Dock="Top" ItemSpacing="12" LineSpacing="6" Margin="0,0,0,6">
             <Button Content="Analizar" Command="{Binding AnalyzeCommand}" IsEnabled="{Binding !IsBusy}"
                     Background="#2563EB" Foreground="White" FontWeight="SemiBold" />
             <CheckBox Content="Solo baja calidad" IsChecked="{Binding OnlyPoor}" VerticalAlignment="Center" />
@@ -24,18 +24,18 @@
             <TextBox Text="{Binding Busqueda}" PlaceholderText="Buscar…" Width="180"
                      ToolTip.Tip="Filtra por archivo, carpeta o calidad. Por palabras sueltas y en cualquier orden. Se combina con «solo baja calidad» y «solo sospechosos»." />
             <TextBlock Text="{Binding FiltroInfo}" VerticalAlignment="Center" Opacity="0.7" />
-        </StackPanel>
+        </WrapPanel>
 
         <!-- Calidad real por espectro (P4, equipo audio_medido). -->
         <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,6">
-            <StackPanel Orientation="Horizontal" Spacing="12">
+            <WrapPanel ItemSpacing="12" LineSpacing="6">
                 <Button Content="Analizar calidad real" Command="{Binding AnalizarEspectroCommand}" IsEnabled="{Binding !IsBusy}"
                         Background="#7C3AED" Foreground="White" FontWeight="SemiBold"
                         ToolTip.Tip="Mide hasta qué frecuencia llega el audio de cada archivo, a partir de tres fragmentos de 10 segundos. Los resultados se guardan: las siguientes veces solo se analizan los archivos nuevos o modificados. No se modifica ningún archivo." />
                 <Button Content="Cancelar" Command="{Binding CancelarEspectroCommand}" IsVisible="{Binding AnalizandoEspectro}" />
                 <CheckBox Content="Solo sospechosos" IsChecked="{Binding SoloSospechosos}" VerticalAlignment="Center"
                           ToolTip.Tip="Muestra solo los archivos cuyo audio termina muy por debajo de lo que corresponde a su formato o a su tasa de bits declarada: por ejemplo, un archivo de 320 kbps cuyo audio se corta hacia 16 kHz, como el de uno de 128 kbps." />
-            </StackPanel>
+            </WrapPanel>
             <TextBlock Classes="desc" TextWrapping="Wrap"
                        Text="La calidad real se estima por el espectro: cada codificador con pérdida elimina los agudos por encima de una frecuencia que depende de la tasa de bits, y un archivo convertido a una tasa mayor conserva el corte del original. Es una estimación, no un veredicto: algunas grabaciones no tienen agudos por sí mismas. Conviene escuchar los archivos sospechosos antes de sustituirlos." />
         </StackPanel>

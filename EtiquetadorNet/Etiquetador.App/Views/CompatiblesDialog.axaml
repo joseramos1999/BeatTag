@@ -33,10 +33,9 @@
             </WrapPanel>
         </StackPanel>
 
-        <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto" Margin="0,12,0,0">
-            <TextBlock Grid.Column="0" Text="{Binding Status}" VerticalAlignment="Center" TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextoSecundario}" Margin="0,0,12,0" />
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+        <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
+            <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Foreground="{DynamicResource TextoSecundario}" />
+            <WrapPanel HorizontalAlignment="Right" ItemSpacing="8" LineSpacing="6">
                 <Button Content="Escuchar / Parar" Command="{Binding EscucharCommand}" />
                 <Button Content="Buscar compatibles con esta" Command="{Binding BuscarDesdeEstaCommand}" IsEnabled="{Binding !Ocupado}"
                         ToolTip.Tip="Busca las que entran después de la seleccionada, para preparar un tramo de sesión canción a canción." />
@@ -45,8 +44,8 @@
                         Background="#0D9488" Foreground="White" FontWeight="SemiBold"
                         ToolTip.Tip="Guarda la canción consultada y, detrás, las compatibles en el orden en que se ven en la tabla, como lista M3U8. No copia ni mueve archivos." />
                 <Button Content="Cerrar" Click="Cerrar_Click" MinWidth="90" IsCancel="True" />
-            </StackPanel>
-        </Grid>
+            </WrapPanel>
+        </StackPanel>
 
         <Panel>
             <DataGrid Name="Tabla" ItemsSource="{Binding Vista}" SelectedItem="{Binding Seleccionada}"
@@ -66,7 +65,7 @@
                     <DataGridTextColumn Header="Artista" Binding="{Binding Artista}" Width="1.5*" MinWidth="100" />
                     <DataGridTextColumn Header="Tipo" Binding="{Binding Tipo}" Width="120" MinWidth="80" />
                     <DataGridTextColumn Header="BPM" Binding="{Binding Bpm}" SortMemberPath="BpmValor" Width="62" MinWidth="54" />
-                    <DataGridTextColumn Header="Tono (etiquetas)" Binding="{Binding Tono}" Width="110" MinWidth="70" />
+                    <DataGridTextColumn Header="Tono (etiquetas)" Binding="{Binding Tono}" Width="110" MinWidth="106" />
                     <DataGridTextColumn Header="Encaje" Binding="{Binding Encaje}" SortMemberPath="Coste" Width="120" MinWidth="90" />
                     <DataGridTextColumn Header="Diferencia" Binding="{Binding Diferencia}" SortMemberPath="Coste" Width="170" MinWidth="110" />
                 </DataGrid.Columns>

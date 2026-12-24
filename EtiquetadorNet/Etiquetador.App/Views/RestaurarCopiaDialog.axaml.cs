@@ -33,7 +33,12 @@ public partial class RestaurarCopiaDialog : Window
     private readonly LecturaCopia? _lectura;
     private IReadOnlyList<CambioRaiz>? _resultado;
 
-    public RestaurarCopiaDialog() => InitializeComponent();
+    public RestaurarCopiaDialog()
+    {
+        InitializeComponent();
+        GridBehaviors.EnableWidthMemory(Archivos, "RestaurarCopia");
+        Archivos.DoubleTapped += (s, e) => GridBehaviors.AutoFitOnHeaderDoubleTap(s, e);
+    }
 
     private RestaurarCopiaDialog(LecturaCopia lectura) : this()
     {

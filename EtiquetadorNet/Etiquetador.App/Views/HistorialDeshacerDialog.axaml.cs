@@ -12,7 +12,15 @@ namespace Etiquetador.App.Views;
 /// </summary>
 public partial class HistorialDeshacerDialog : Window
 {
-    public HistorialDeshacerDialog() => InitializeComponent();
+    public HistorialDeshacerDialog()
+    {
+        InitializeComponent();
+        foreach (var tabla in new[] { TablaEjecuciones, TablaCambios })
+        {
+            GridBehaviors.EnableWidthMemory(tabla, "Historial" + tabla.Name);
+            tabla.DoubleTapped += (s, e) => GridBehaviors.AutoFitOnHeaderDoubleTap(s, e);
+        }
+    }
 
     /// <summary>Abre el historial y espera a que se cierre.</summary>
     public static async Task MostrarAsync(Window owner, HistorialDeshacerViewModel vm)

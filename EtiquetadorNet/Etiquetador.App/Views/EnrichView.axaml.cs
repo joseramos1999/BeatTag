@@ -122,6 +122,12 @@ public partial class EnrichView : UserControl
         }
     }
 
+    private async void ClearFolders_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not EnrichViewModel vm) return;
+        if (await FolderListView.ConfirmarVaciarAsync(this, vm.Folders.Count) && !vm.IsBusy) vm.ClearFoldersCommand.Execute(null);
+    }
+
     // Clic derecho: selecciona la fila bajo el puntero para que el menú contextual actúe sobre ella.
     private void Rows_PointerPressed(object? sender, PointerPressedEventArgs e)
     {

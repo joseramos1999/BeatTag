@@ -130,6 +130,12 @@ public partial class LibraryView : UserControl
         if (added) await vm.ScanAsync();
     }
 
+    private async void ClearFolders_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not LibraryViewModel vm) return;
+        if (await FolderListView.ConfirmarVaciarAsync(this, vm.Folders.Count) && !vm.IsBusy) vm.ClearFoldersCommand.Execute(null);
+    }
+
     private void Grid_DoubleTapped(object? sender, TappedEventArgs e) => GridBehaviors.AutoFitOnHeaderDoubleTap(sender, e);
 
     private void ExpandAll_Click(object? sender, RoutedEventArgs e) => GridBehaviors.SetAllGroups(this.FindDescendantOfType<DataGrid>(), true);

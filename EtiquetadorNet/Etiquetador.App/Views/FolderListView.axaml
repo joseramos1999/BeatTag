@@ -18,7 +18,8 @@
                         <DockPanel Margin="0,1">
                             <Button DockPanel.Dock="Right" Content="✕" Padding="8,0" Margin="6,0,0,0"
                                     Background="Transparent" Foreground="#C0392B" FontWeight="Bold"
-                                    ToolTip.Tip="Quitar esta carpeta"
+                                    ToolTip.Tip="Quitar esta carpeta" AutomationProperties.Name="Quitar esta carpeta"
+                                    IsEnabled="{Binding !DataContext.IsBusy, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                     Command="{Binding DataContext.RemoveFolderPathCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                     CommandParameter="{Binding Path}" />
                             <!--
