@@ -25,7 +25,7 @@ public sealed class LibraryStore
     private readonly AppConfig _config;
     private readonly Action _saveConfig;
     private readonly ScanCache _cache;
-    private readonly Func<string, CarpetaRecorrida> _recorrer;
+    private readonly Func<string, CarpetaRecorrida>? _recorrer;
 
     /// <summary>Log opcional (se asigna desde AppEngine tras construirlo).</summary>
     public Logger? Log { get; set; }
@@ -66,7 +66,7 @@ public sealed class LibraryStore
         _config = config;
         _saveConfig = saveConfig;
         _cache = cache;
-        _recorrer = recorrer ?? (r => LibraryScanner.Recorrer(r, recursive: true));
+        _recorrer = recorrer;
         var disabled = new HashSet<string>(config.DisabledFolders, StringComparer.OrdinalIgnoreCase);
         foreach (var f in config.Folders) Add(new FolderItem(f, !disabled.Contains(f)));
     }
@@ -503,6 +503,9 @@ public sealed class LibraryStore
         return new Lectura(pistas, 0, new List<(string, string)>(), vistas, Parcial: true);
     }
 
+    private CarpetaRecorrida RecorrerCarpeta(string root, IReadOnlyList<string> roots)
+        => _recorrer != null ? _recorrer(root) : LibraryScanner.Recorrer(root, recursive: true, raices: roots);
+
     /// <summary>Recorre las carpetas y lee cada archivo (o lo saca de la caché). Fuera del hilo de la interfaz.</summary>
     private Lectura Recorrer(IReadOnlyList<string> roots)
     {
@@ -518,7 +521,7 @@ public sealed class LibraryStore
         // de A es siempre más corta que la de B.
         foreach (var root in roots.OrderBy(r => r.Length))
         {
-            var recorrido = _recorrer(root);
+            var recorrido = RecorrerCarpeta(root, roots);
             if (!recorrido.Disponible)
             {
                 // Un disco desconectado no ha borrado su música: ni se poda su caché ni se dan sus

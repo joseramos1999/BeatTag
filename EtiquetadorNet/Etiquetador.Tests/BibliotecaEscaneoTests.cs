@@ -237,6 +237,19 @@ public class BibliotecaEscaneoTests : IDisposable
         Assert.Equal(3, store.Tracks.Count);
     }
 
+    // Una carpeta de la biblioteca con un enlace a otra que también está en la lista.
+    [Fact]
+    public async Task Un_enlace_a_otra_carpeta_de_la_lista_no_repite_sus_canciones()
+    {
+        LibraryScannerTests.EnlazarCarpeta(Path.Combine(_a, "Los mashups"), _b);
+        var store = Montar(null, _a, _b);
+
+        await store.ScanAsync();
+
+        Assert.Equal(3, store.Tracks.Count);
+        Assert.Equal(_b, store.Tracks.Single(t => t.FileName == "b1.mp3").Folder);
+    }
+
     // --- Arranque sin bloquear (M12) ---
 
     [Fact]

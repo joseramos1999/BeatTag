@@ -145,6 +145,88 @@ public class LibraryScannerTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    // ---- Enlaces de carpeta dentro de la biblioteca ----
+
+    /// <summary>Un enlace a una carpeta: en Windows, una unión, que no pide permisos; en los demás, simbólico.</summary>
+    internal static void EnlazarCarpeta(string enlace, string destino)
+    {
+        if (!OperatingSystem.IsWindows()) { Directory.CreateSymbolicLink(enlace, destino); return; }
+        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{enlace}\" \"{destino}\"")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        })!;
+        p.WaitForExit();
+        Assert.True(Directory.Exists(enlace), "no se pudo crear la unión de prueba");
+    }
+
+    private static string[] Encontrados(string raiz, CarpetaRecorrida r)
+        => r.Archivos.Select(f => Path.GetRelativePath(raiz, f).Replace('\\', '/')).OrderBy(f => f, StringComparer.Ordinal).ToArray();
+
+    // «Favoritas» → «House»: cada canción entraba con dos rutas y Duplicados proponía enviar a la
+    // papelera la «copia», que era el único archivo.
+    [Fact]
+    public void Un_enlace_a_otra_carpeta_de_la_misma_raiz_no_repite_sus_canciones()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var house = Directory.CreateDirectory(Path.Combine(dir, "House")).FullName;
+            Mp3Fixture.WriteMinMp3(Path.Combine(house, "x.mp3"));
+            EnlazarCarpeta(Path.Combine(dir, "Favoritas"), house);
+
+            var r = LibraryScanner.Recorrer(dir);
+
+            Assert.True(r.Disponible);
+            Assert.Equal(new[] { "House/x.mp3" }, Encontrados(dir, r));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // Un enlace a la propia raíz o a una de más arriba daba vueltas hasta que la ruta no cabía, y la
+    // carpeta entera salía como «no disponible».
+    [Theory]
+    [InlineData("Musica")]
+    [InlineData("")]
+    public void Un_enlace_hacia_arriba_no_da_vueltas(string destino)
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var musica = Directory.CreateDirectory(Path.Combine(dir, "Musica")).FullName;
+            Mp3Fixture.WriteMinMp3(Path.Combine(musica, "x.mp3"));
+            EnlazarCarpeta(Path.Combine(musica, "Todo"), Path.Combine(dir, destino));
+
+            var r = LibraryScanner.Recorrer(musica);
+
+            Assert.True(r.Disponible, r.Motivo);
+            Assert.Equal(new[] { "x.mp3" }, Encontrados(musica, r));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // El que lleva fuera (otro disco, normalmente) se sigue recorriendo; una sola vez aunque haya dos,
+    // y sin dar vueltas si dentro hay otro que vuelve a él.
+    [Fact]
+    public void Un_enlace_a_una_carpeta_de_fuera_se_sigue_una_sola_vez()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var musica = Directory.CreateDirectory(Path.Combine(dir, "Musica")).FullName;
+            var fuera = Directory.CreateDirectory(Path.Combine(dir, "Otro disco")).FullName;
+            Mp3Fixture.WriteMinMp3(Path.Combine(fuera, "y.mp3"));
+            EnlazarCarpeta(Path.Combine(musica, "Externo"), fuera);
+            EnlazarCarpeta(Path.Combine(musica, "Externo otra vez"), fuera);
+            EnlazarCarpeta(Path.Combine(fuera, "Vuelta"), fuera);
+
+            var r = LibraryScanner.Recorrer(musica);
+
+            Assert.True(r.Disponible, r.Motivo);
+            Assert.Equal("y.mp3", Path.GetFileName(Assert.Single(r.Archivos)));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
     // ---- AIFF (M15) ----
 
     [Theory]

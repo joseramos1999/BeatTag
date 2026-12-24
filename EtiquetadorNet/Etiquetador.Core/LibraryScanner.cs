@@ -61,7 +61,13 @@ public static class LibraryScanner
     /// que deja macOS en discos externos tampoco entran: llevan la extensión del audio pero no son
     /// audio.
     /// </summary>
-    public static CarpetaRecorrida Recorrer(string folder, bool recursive = true)
+    /// <param name="folder">La carpeta.</param>
+    /// <param name="recursive">También sus subcarpetas.</param>
+    /// <param name="raices">
+    /// Las carpetas de la biblioteca: un enlace que lleva a una de ellas no se sigue, porque sus canciones
+    /// ya entran por ahí.
+    /// </param>
+    public static CarpetaRecorrida Recorrer(string folder, bool recursive = true, IReadOnlyCollection<string>? raices = null)
     {
         if (string.IsNullOrWhiteSpace(folder))
             return new CarpetaRecorrida(Array.Empty<string>(), false, "carpeta sin indicar");
@@ -87,13 +93,32 @@ public static class LibraryScanner
                 IgnoreInaccessible = true,
                 AttributesToSkip = 0,
             };
+
+            // Un enlace de carpeta (simbólico, o una unión de Windows) se sigue solo si lleva a música que no
+            // entra ya por otro lado. Con «Favoritas» enlazada a «House», cada canción salía con dos rutas y
+            // Duplicados proponía enviar a la papelera la «copia», que era el único archivo; y uno a una carpeta
+            // de más arriba daba vueltas hasta que la ruta no cabía. Se comparan las rutas reales porque la
+            // propia raíz puede pasar por un enlace (/var en macOS), y solo se calculan si aparece alguno.
+            List<string>? reales = null;
+            bool YaEntra(string enlace)
+            {
+                if (Rutas.DestinoDeEnlace(enlace) is not { } destino) return false;   // OneDrive también lleva ReparsePoint
+                destino = Rutas.RutaReal(destino);
+                reales ??= (raices ?? Array.Empty<string>()).Prepend(folder).Select(r => Rutas.RutaReal(r)).ToList();
+                if (Rutas.EstaDentroDe(reales[0], destino)
+                    || reales.Any(r => Rutas.MismaCarpeta(destino, r) || Rutas.EstaDentroDe(destino, r))) return true;
+                reales.Add(destino);   // otro enlace al mismo sitio, o uno de dentro que vuelve a él, ya no se sigue
+                return false;
+            }
+
             var enumerador = new FileSystemEnumerable<string>(folder,
                 (ref FileSystemEntry entrada) => entrada.ToFullPath(), opciones)
             {
                 ShouldIncludePredicate = (ref FileSystemEntry entrada) =>
                     !entrada.IsDirectory && !SaltarArchivo(entrada.Attributes) && EsAudio(entrada.FileName.ToString()),
                 ShouldRecursePredicate = (ref FileSystemEntry entrada) =>
-                    !SaltarCarpeta(entrada.FileName.ToString(), entrada.Attributes),
+                    !SaltarCarpeta(entrada.FileName.ToString(), entrada.Attributes)
+                    && !((entrada.Attributes & FileAttributes.ReparsePoint) != 0 && YaEntra(entrada.ToFullPath())),
             };
             var archivos = enumerador.ToList();
             return new CarpetaRecorrida(archivos, true, "");
