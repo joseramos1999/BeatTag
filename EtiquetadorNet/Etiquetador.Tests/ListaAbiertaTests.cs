@@ -123,6 +123,29 @@ public class ListaAbiertaTests : IDisposable
         Assert.Contains("Extended", File.ReadAllText(xml));
     });
 
+    // Leer las listas seguidas puede tardar: lo que llega entretanto entra en la exportación, y no se cuenta
+    // como que se ha quedado fuera.
+    [Fact]
+    public Task Llevar_a_rekordbox_incluye_lo_que_llega_mientras_se_prepara() => UnSoloHilo.Ejecutar(async () =>
+    {
+        Mp3("Karol G - Provenza.mp3");
+        var vm = await Abierta("Karol G - Provenza", "Bad Bunny - Monaco");
+        var rekordbox = new RekordboxViewModel(_motor, () => RekordboxViewModel.DeListaAbierta(vm.NombreSugerido, vm.Rows, Array.Empty<string>()).ToList(), async ct =>
+        {
+            Mp3("Bad Bunny - Monaco.mp3");
+            await _biblioteca.ScanAsync();
+            await vm.PonerAlDiaAsync(ct);
+        })
+        {
+            ExportarColecciones = false, ExportarSeguidas = false, ExportarPendientes = false,
+        };
+
+        await rekordbox.ExportarAsync(Path.Combine(_m.Dir, "bt.xml"));
+
+        Assert.StartsWith("1 lista exportada con 2 canciones a «bt.xml»", rekordbox.Status);
+        Assert.DoesNotContain("fuera", rekordbox.Status);
+    });
+
     // Mientras la lista se pone al día, la página está ocupada: ni empieza otra acción ni «Cancelar» se
     // pierde (al cerrar la ventana se cancela una sola vez, y la copia arrancaba después).
     [Fact]
@@ -153,6 +176,27 @@ public class ListaAbiertaTests : IDisposable
         Assert.Equal("Cancelado: no se ha hecho nada.", vm.Status);
         Assert.False(Directory.Exists(usb));
         Assert.False(vm.IsBusy);
+    });
+
+    // La búsqueda de Novedades no ocupa la página: se puede exportar a la vez, y «Cancelar» tiene que seguir
+    // deteniéndola después.
+    [Fact]
+    public Task Exportar_mientras_se_buscan_novedades_no_impide_cancelar_la_busqueda() => UnSoloHilo.Ejecutar(async () =>
+    {
+        Mp3("Karol G - Provenza.mp3");
+        Mp3("Karol G - Bichota.mp3");
+        await _biblioteca.ScanAsync();
+        _m.Red.Cuelga("api.deezer.com");
+        var vm = new NovedadesViewModel(_motor);
+        var busqueda = vm.BuscarCommand.ExecuteAsync(null);
+        await UnSoloHilo.HastaQue(() => _m.Red.Cuantas("api.deezer.com") > 0, "la búsqueda pregunta a Deezer");
+
+        await vm.ExportarM3uAsync(Path.Combine(_m.Dir, "lista.m3u8"));
+        Assert.True(vm.Buscando);
+        vm.CancelCommand.Execute(null);
+
+        await UnSoloHilo.HastaQue(() => busqueda.IsCompleted, "la búsqueda se detiene");
+        Assert.StartsWith("Búsqueda cancelada.", vm.Status);
     });
 
     // El aviso de la biblioteca llegaba con la tabla todavía vacía, no hacía nada, y la lista se pintaba con

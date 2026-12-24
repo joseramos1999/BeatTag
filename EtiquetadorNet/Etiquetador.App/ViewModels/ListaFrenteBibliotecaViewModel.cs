@@ -213,7 +213,7 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
     private async Task<bool> PrepararAccionAsync()
     {
         if (IsBusy) { Status = "Espera a que termine el proceso en curso."; return false; }
-        var cts = _cts = new CancellationTokenSource();
+        var cts = _ctsCopia = new CancellationTokenSource();
         IsBusy = true;
         try { await PonerAlDiaAsync(cts.Token); return true; }
         catch (OperationCanceledException) { Status = "Cancelado: no se ha hecho nada."; return false; }
@@ -226,7 +226,7 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
         finally
         {
             IsBusy = false;
-            _cts = null;
+            _ctsCopia = null;
             cts.Dispose();
         }
     }
@@ -390,7 +390,10 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
         }
     }
 
-    /// <summary>La copia a una carpeta en marcha, para que «Cancelar» (y el cierre de la ventana) la detengan.</summary>
+    /// <summary>
+    /// La copia a una carpeta en marcha, o la acción que se está preparando, para que «Cancelar» (y el cierre
+    /// de la ventana) la detengan. Aparte de <see cref="_cts"/>: en Novedades la búsqueda sigue mientras tanto.
+    /// </summary>
     private CancellationTokenSource? _ctsCopia;
 
     /// <summary>Lo que dejó la copia a una carpeta.</summary>
