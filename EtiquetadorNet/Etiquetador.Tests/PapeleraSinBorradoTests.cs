@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.Versioning;
 using Etiquetador.App.Services;
 using static Etiquetador.App.Services.Papelera;
@@ -82,16 +81,15 @@ public class PapeleraSinBorradoTests
     public void La_carpeta_temporal_esta_en_un_disco_fijo()
         => Assert.Equal(TipoUnidad.Fija, TipoDeUnidad(Path.Combine(Path.GetTempPath(), "tema.mp3"), out _));
 
-    // El servidor no existe: si Enviar lo intentara, tardaría decenas de segundos en fallar, y si
-    // existiera lo borraría para siempre. Tiene que negarse antes de tocar nada.
+    // El motivo solo sale de mirar la ruta: si Enviar lo intentara, el error sería el del sistema (el
+    // servidor no existe), y si existiera lo borraría para siempre. No se mide el tiempo: con el equipo
+    // cargado, negarse sin tocar la red ha llegado a tardar 4,4 s.
     [WindowsFact]
     public void Enviar_algo_de_una_unidad_de_red_no_lo_intenta_siquiera()
     {
-        var reloj = Stopwatch.StartNew();
         var (ok, error) = Papelera.Enviar(@"\\nas-beattag-inexistente\musica\Hits\tema.mp3");
         Assert.False(ok);
         Assert.Contains("unidad de red", error);
-        Assert.True(reloj.ElapsedMilliseconds < 2000, $"tardó {reloj.ElapsedMilliseconds} ms: parece que fue a la red");
     }
 
     // --- Lo que dice el diálogo antes de confirmar ---
