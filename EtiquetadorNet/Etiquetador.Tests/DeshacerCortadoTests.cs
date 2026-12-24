@@ -197,6 +197,25 @@ public class DeshacerCortadoTests : IDisposable
         Assert.Empty(Hechas());
     }
 
+    // Y también si el renombrado va en la misma ejecución y se deshace antes, él solo.
+    [Fact]
+    public void Lo_ya_devuelto_se_reconoce_aunque_su_linea_cambie_de_ruta_en_la_misma_ejecucion()
+    {
+        var (final, original, volumen) = Bajado("Rosalia - Despecha.mp3");
+        var antes = Path.Combine(_dir, "descarga01.mp3");
+        var renombrado = new UndoRecord { OrigPath = antes, FinalPath = final, Renamed = true };
+        var mf = Manifiesto("run_20261009_210831.jsonl");
+        Escribir(mf, new[] { renombrado, volumen });
+        DeshacerYCortar(tras: 1);   // del último al primero: el volumen, devuelto; el nombre, aún no
+
+        var undo = new UndoEngine(_paths);
+        Assert.Equal(1, undo.DeshacerCambios(mf, new[] { UndoEngine.HuellaLinea(JsonSerializer.Serialize(renombrado)) }).Reverted);
+        Assert.Equal(1, undo.UndoLastRun().Reverted);
+
+        Assert.Equal(original, File.ReadAllBytes(antes));
+        Assert.Empty(Hechas());
+    }
+
     // Mientras existe, la anotación no se confunde con una ejecución ni entra en las copias.
     [Fact]
     public void La_anotacion_no_se_toma_por_una_ejecucion()
