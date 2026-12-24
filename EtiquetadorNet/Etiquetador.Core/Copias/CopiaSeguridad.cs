@@ -368,20 +368,23 @@ public static class CopiaSeguridad
             var dir = Path.GetDirectoryName(destinoZip);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-            using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
             {
-                var m = zip.CreateEntry(NombreManifiesto, CompressionLevel.Optimal);
-                using (var s = m.Open())
-                    JsonSerializer.Serialize(s, manifiesto, new JsonSerializerOptions { WriteIndented = true });
-                foreach (var r in recogidos)
+                using (var zip = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: true))
                 {
-                    var e = zip.CreateEntry(r.Nombre, CompressionLevel.Optimal);
-                    // El ZIP solo admite fechas de 1980 a 2107: una fuera de rango (un reloj mal puesto)
-                    // haría fallar la copia entera por un dato que no importa.
-                    if (r.Modificado.Year is >= 1980 and <= 2107) e.LastWriteTime = new DateTimeOffset(r.Modificado);
-                    using var s = e.Open();
-                    s.Write(r.Bytes);
+                    var m = zip.CreateEntry(NombreManifiesto, CompressionLevel.Optimal);
+                    using (var s = m.Open())
+                        JsonSerializer.Serialize(s, manifiesto, new JsonSerializerOptions { WriteIndented = true });
+                    foreach (var r in recogidos)
+                    {
+                        var e = zip.CreateEntry(r.Nombre, CompressionLevel.Optimal);
+                        // El ZIP solo admite fechas de 1980 a 2107: una fuera de rango (un reloj mal puesto)
+                        // haría fallar la copia entera por un dato que no importa.
+                        if (r.Modificado.Year is >= 1980 and <= 2107) e.LastWriteTime = new DateTimeOffset(r.Modificado);
+                        using var s = e.Open();
+                        s.Write(r.Bytes);
+                    }
                 }
+                fs.Flush(flushToDisk: true);   // antes de colocarlo, por lo mismo que ArchivoDatos.Sustituir
             }
             File.Move(tmp, destinoZip, overwrite: true);
             return new ResultadoCopia(destinoZip, recogidos.Count, new FileInfo(destinoZip).Length, "", avisos);
@@ -881,7 +884,7 @@ public static class CopiaSeguridad
                     foreach (var k in cfg.Select(x => x.Key).Where(EsDelEquipo).ToList()) { cfg.Remove(k); cambia = true; }
                 }
                 if (cambia) bytes = Encoding.UTF8.GetBytes(nodo!.ToJsonString(new JsonSerializerOptions { WriteIndented = esConfig }));
-                File.WriteAllBytes(Path.Combine(dir, nombre), bytes);
+                ArchivoDatos.Sustituir(Path.Combine(dir, nombre), bytes);
                 archivos.Add(nombre);
             }
             if (archivos.Count == 0) throw new InvalidOperationException("ningún archivo de la copia se puede restaurar");
@@ -891,7 +894,7 @@ public static class CopiaSeguridad
                 Preparada = ahora, FechaCopia = c.Manifiesto.Fecha, Origen = Path.GetFileName(c.Origen),
                 Archivos = archivos, RutasReescritas = reescritas,
             };
-            File.WriteAllText(Path.Combine(dir, NombreRestauracion), JsonSerializer.Serialize(marca, new JsonSerializerOptions { WriteIndented = true }));
+            ArchivoDatos.Sustituir(Path.Combine(dir, NombreRestauracion), JsonSerializer.SerializeToUtf8Bytes(marca, new JsonSerializerOptions { WriteIndented = true }));
             return new ResultadoPreparacion(archivos.Count, reescritas, avisos, "", resellados);
         }
         catch (Exception e)

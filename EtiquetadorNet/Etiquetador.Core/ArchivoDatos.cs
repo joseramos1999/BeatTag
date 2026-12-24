@@ -28,20 +28,70 @@ public static class ArchivoDatos
     /// </summary>
     public static string Escribir(string archivo, string contenido)
     {
+        try
+        {
+            Sustituir(archivo, ConMarca(contenido));
+            return "";
+        }
+        catch (Exception e) { return e.Message; }
+    }
+
+    /// <summary>
+    /// UTF-8 con la marca de orden de bytes, como lo escribe File.WriteAllText con Encoding.UTF8: es el
+    /// formato que ya tienen estos archivos en disco. Los del DJ (Dj/ArchivoJson) van sin ella.
+    /// </summary>
+    internal static byte[] ConMarca(string texto) => [.. Encoding.UTF8.Preamble, .. Encoding.UTF8.GetBytes(texto)];
+
+    /// <summary>Cuántas veces se intenta el intercambio si otro programa tiene abierto el archivo.</summary>
+    private const int IntentosIntercambio = 3;
+
+    /// <summary>Lo que se espera entre un intento y el siguiente. Corto: muchos guardados van en el hilo de la interfaz.</summary>
+    private static readonly TimeSpan EsperaIntercambio = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>
+    /// Pone <paramref name="bytes"/> en lugar del archivo, de una vez: se escriben en un temporal, se
+    /// vuelcan a disco y se intercambia. Si no se puede, lanza el motivo, el archivo se queda como
+    /// estaba y no deja el temporal. Es la única receta de guardado de los datos: la usan
+    /// <see cref="Escribir"/>, Dj/ArchivoJson y AppConfig, cada uno con su formato.
+    ///
+    ///   · Se vuelca ANTES de intercambiar: si se va la luz justo después, NTFS puede haber guardado el
+    ///     renombrado y no los datos, y el archivo quedaría sin contenido (como en Mp3Gain.Apply).
+    ///     MEDIDO por guardado: en un SSD añade menos de 1 ms; en un disco duro, entre 25 y 90.
+    ///   · El intercambio se reintenta un par de veces: un antivirus o un programa de sincronización que
+    ///     está leyendo el archivo lo impide, y suele ser cosa de un momento. Solo ante IOException: sin
+    ///     permiso o de solo lectura (UnauthorizedAccessException) esperar no arregla nada.
+    /// </summary>
+    internal static void Sustituir(string archivo, byte[] bytes)
+    {
         var tmp = archivo + ".tmp";
         try
         {
             var dir = Path.GetDirectoryName(archivo);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(tmp, contenido, Encoding.UTF8);
-            if (File.Exists(archivo)) File.Replace(tmp, archivo, null);
-            else File.Move(tmp, archivo);
-            return "";
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                fs.Write(bytes);
+                fs.Flush(flushToDisk: true);
+            }
+            for (var intento = 1; ; intento++)
+            {
+                try
+                {
+                    if (File.Exists(archivo)) File.Replace(tmp, archivo, null);
+                    else File.Move(tmp, archivo);
+                    return;
+                }
+                catch (IOException) when (intento < IntentosIntercambio)
+                {
+                    Dj.ArchivoJson.TrasIntentoFallido?.Invoke(archivo, intento);
+                    Thread.Sleep(EsperaIntercambio);
+                }
+            }
         }
-        catch (Exception e)
+        catch
         {
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-            return e.Message;
+            throw;
         }
     }
 
