@@ -60,6 +60,7 @@ internal static class MotorDePrueba
         Poner("<Fichas>k__BackingField", new AlmacenFichas(paths.FichasDjPath));
         Poner("<Colecciones>k__BackingField", new AlmacenColecciones(paths.ColeccionesPath));
         Poner("<Bandeja>k__BackingField", new AlmacenBandeja(paths.BandejaPath));
+        motor.TopeParaPreguntar = TimeSpan.FromMinutes(TiempoParaPreguntar.Minutos);
         return motor;
     }
 }

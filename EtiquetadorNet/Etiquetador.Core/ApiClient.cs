@@ -106,6 +106,12 @@ public sealed class ApiClient : IDisposable
     /// </summary>
     public MedicionFallos MedirFallos() => new();
 
+    /// <summary>
+    /// Vigila si a un tramo del programa se le sirven respuestas de catálogo guardadas hace más de un
+    /// día, y permite pedir que no se le sirvan (ver <see cref="VigilanciaCache"/>).
+    /// </summary>
+    public VigilanciaCache VigilarCache() => new();
+
     private void AnotarFalloDeRed()
     {
         Interlocked.Increment(ref _fallosDeRed);
@@ -148,8 +154,11 @@ public sealed class ApiClient : IDisposable
         finally { if (tmp != null) BorrarSinFallar(tmp); }
     }
 
-    /// <summary>Lee la caché cruda para una URL/clave (o null si no hay o caducó). Para AcoustID (cachea por huella).</summary>
-    public string? ReadCache(string url) => TryReadCache(CacheOn ? CachePath(url) : null, null);
+    /// <summary>
+    /// Lee la caché cruda para una URL/clave (o null si no hay o caducó). Para AcoustID (cachea por huella)
+    /// y para la IA local, que no es un catálogo: por muy antigua que sea, su respuesta no cambia.
+    /// </summary>
+    public string? ReadCache(string url, bool catalogo = false) => TryReadCache(CacheOn ? CachePath(url) : null, null, catalogo);
 
     /// <summary>
     /// Cuándo se descargó lo que hay en caché para esta URL, o null si no hay nada. Sirve para
@@ -163,7 +172,7 @@ public sealed class ApiClient : IDisposable
     }
 
     // Devuelve el texto crudo desde caché (o null); incrementa CacheHits si sirve.
-    private string? TryReadCache(string? cp, TimeSpan? maxAge)
+    private string? TryReadCache(string? cp, TimeSpan? maxAge, bool catalogo = true)
     {
         if (!CacheOn || cp is null) return null;
         ProgramarPoda();
@@ -175,6 +184,7 @@ public sealed class ApiClient : IDisposable
             // Una antigüedad máxima propia acorta la general, nunca la alarga: una lista «diaria»
             // no puede servirse con la caducidad de una búsqueda.
             if (maxAge is { } max && edad > max) return null;
+            if (catalogo && edad > VigilanciaCache.Reciente && !VigilanciaCache.PuedeServirVieja()) return null;
             var raw = File.ReadAllText(cp, Encoding.UTF8);
             Interlocked.Increment(ref _cacheHits);
             return raw;
@@ -721,6 +731,38 @@ public sealed class MedicionFallos : IDisposable
     {
         if (ReferenceEquals(Actual.Value, this)) Actual.Value = _exterior;
     }
+}
+
+/// <summary>
+/// De cuándo son las respuestas guardadas que se le sirven a un tramo del programa (ver
+/// <see cref="ApiClient.VigilarCache"/>). Una búsqueda sin resultados se guarda igual que las demás:
+/// una canción publicada después seguiría sin aparecer hasta que caducara. Va por flujo asíncrono,
+/// como <see cref="MedicionFallos"/>, así que no afecta a lo que se pida a la vez desde otra parte.
+/// </summary>
+public sealed class VigilanciaCache : IDisposable
+{
+    internal static readonly TimeSpan Reciente = TimeSpan.FromDays(1);
+    private static readonly AsyncLocal<VigilanciaCache?> Actual = new();
+
+    internal VigilanciaCache() => Actual.Value = this;
+
+    /// <summary>Había alguna respuesta de catálogo guardada hace más de un día (se haya servido o no).</summary>
+    public bool HuboViejas { get; private set; }
+
+    /// <summary>Desde que se pone, las de más de un día no se sirven: se vuelve a preguntar.</summary>
+    public bool SoloRecientes { get; set; }
+
+    /// <summary>Se está volviendo a preguntar por algo que se acaba de mirar con las respuestas guardadas.</summary>
+    internal static bool Repitiendo => Actual.Value is { SoloRecientes: true };
+
+    internal static bool PuedeServirVieja()
+    {
+        if (Actual.Value is not { } v) return true;
+        v.HuboViejas = true;
+        return !v.SoloRecientes;
+    }
+
+    public void Dispose() => Actual.Value = null;
 }
 
 /// <summary>

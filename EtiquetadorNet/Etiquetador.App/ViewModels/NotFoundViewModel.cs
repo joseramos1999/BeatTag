@@ -174,6 +174,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
             var opts = _engine.BuildOptions();
             var sig = opts.Signature();
             var tracks = _engine.Library.Tracks.ToList();
+            var tiempo = new TiempoParaPreguntar { Queda = _engine.TopeParaPreguntar };
             int i = 0;
             foreach (var t in tracks)
             {
@@ -183,7 +184,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
                 Progress = tracks.Count == 0 ? 0 : (double)i / tracks.Count * 100;
                 Status = $"{(force ? "Reanalizando" : "Analizando")} {i}/{tracks.Count}…  {t.FileName}";
                 ProcessResult r;
-                try { r = await Task.Run(() => _engine.AnalyzeCachedAsync(t.FilePath, opts, sig, force, ct), ct); }
+                try { r = await Task.Run(() => _engine.AnalyzeCachedAsync(t.FilePath, opts, sig, force, ct, tiempo), ct); }
                 catch (OperationCanceledException) { throw; }
                 catch { continue; }
                 // Restos de la tanda 2: como en Enriquecer, lo analizado se guarda cada ~200
@@ -198,6 +199,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
             var avisoIa = TiradaAnalisis.AvisoIa(_engine.Ai, _engine.Config.UseAi);
             if (avisoIa.Length > 0) _engine.Logger.Err(avisoIa);
             Status = $"{Rows.Count} no encontradas de {tracks.Count} analizadas."
+                   + tiempo.Aviso
                    + (avisoIa.Length > 0 ? "  ⚠ " + avisoIa : "");
         }
         catch (OperationCanceledException) { _engine.Analysis.Save(); RowsView.Refresh(); Status = $"Cancelado ({Rows.Count} no encontradas hasta ahora)."; }
@@ -427,7 +429,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
             opts.SearchArtist = searchArtist;
             opts.SearchTitle = searchTitle;
             opts.SearchSource = searchSource;
-            var r = await Task.Run(() => _engine.Processor.ProcessAsync(row.FilePath, isAcapella: false, opts));
+            var r = await Task.Run(() => _engine.ReanalizarAsync(row.FilePath, opts));
             if (r.Skip || !r.Found) { row.RowStatus = "sigue sin encontrarse"; Status = "Sigue sin encontrarse."; return; }
             if (r.Revisar.Length > 0)
             {

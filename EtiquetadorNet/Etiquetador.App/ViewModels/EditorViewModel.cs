@@ -240,7 +240,7 @@ public partial class EditorViewModel : ViewModelBase, IEstadoPagina, IPaginaVisi
             opts.SearchArtist = searchArtist;
             opts.SearchTitle = searchTitle;
             opts.SearchSource = searchSource;
-            var r = await Task.Run(() => _engine.Processor.ProcessAsync(t.FilePath, isAcapella: false, opts));
+            var r = await Task.Run(() => _engine.ReanalizarAsync(t.FilePath, opts));
 
             // La propuesta es de la canción por la que se preguntó. Si para entonces el formulario
             // es de otra, se descarta: antes se volcaba encima (título, artista, año, BPM y el NOMBRE

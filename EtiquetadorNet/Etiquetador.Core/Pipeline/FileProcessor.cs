@@ -237,6 +237,7 @@ public sealed class FileProcessor
         string variant = "", secSrc = "";
         // Propuesta de la IA local que ningun catalogo confirmo: no se escribe, se sugiere.
         string sugA = "", sugT = "", sugV = "";
+        var sinIa = false;
 
         // Los descriptores también se leen de lo tecleado: buscar "Tema (Live)" pide la versión en directo.
         var descSrc = manual ? $"{rawForOtros} {o.SearchTitle}" : rawForOtros;
@@ -281,7 +282,8 @@ public sealed class FileProcessor
         var firstTitleArtist = fnTitle.Length > 0 ? Regex.Split(fnTitle, splitArt)[0].Trim() : "";
         var firstTitle = qTitle.Length > 0 ? Regex.Split(qTitle, splitArt)[0].Trim() : "";
 
-        // Fuente forzada por el usuario al elegir una coincidencia concreta.
+        // Fuente forzada por el usuario al elegir una coincidencia concreta. Se consulta aunque esté
+        // desmarcada: la canción que ha elegido solo está ahí.
         var onlyDz = manual && o.SearchSource == "Deezer";
         var onlyIt = manual && o.SearchSource == "iTunes";
         var onlySp = manual && o.SearchSource == "Spotify";
@@ -290,7 +292,7 @@ public sealed class FileProcessor
         if (!cleanOnly)
         {
             // ORDEN: Deezer -> iTunes -> Spotify (último, cuota limitada)
-            if (o.Deezer && !onlyIt && !onlySp)
+            if (onlyDz || (o.Deezer && !onlyIt && !onlySp))
             {
                 Step("Deezer", 0.15);
                 dz = await _dz.SearchAsync(fnArtist, qTitle, wantRemix, wantLive, localDur, isEdit, ct, remixerBusqueda, verbatim: manual, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false); if (dz != null) variant = "nombre";
@@ -300,7 +302,7 @@ public sealed class FileProcessor
                 if (dz == null && firstTitleArtist.Length > 0 && firstArtist.Length > 0 && Nk2(firstTitleArtist, firstArtist) != Nk2(fnTitle, fnArtist)) { dz = await _dz.SearchAsync(firstTitleArtist, firstArtist, wantRemix, wantLive, localDur, isEdit, ct, remixerBusqueda, verbatim: manual, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false); if (dz != null) variant = "principal"; }
                 if (dz == null && firstTitle.Length > 0) { dz = await _dz.SearchAsync("", firstTitle, wantRemix, wantLive, localDur, isEdit, ct, remixerBusqueda, verbatim: manual, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false); if (dz != null) variant = "titulo"; }
             }
-            if (o.Itunes && dz == null && !onlyDz && !onlySp)
+            if (onlyIt || (o.Itunes && dz == null && !onlyDz && !onlySp))
             {
                 Step("iTunes", 0.3);
                 it = await _it.SearchAsync(fnArtist, qTitle, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool).ConfigureAwait(false); if (it != null) variant = "nombre";
@@ -310,15 +312,14 @@ public sealed class FileProcessor
                 if (it == null && firstTitleArtist.Length > 0 && firstArtist.Length > 0 && Nk2(firstTitleArtist, firstArtist) != Nk2(fnTitle, fnArtist)) { it = await _it.SearchAsync(firstTitleArtist, firstArtist, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool).ConfigureAwait(false); if (it != null) variant = "principal"; }
                 if (it == null && firstTitle.Length > 0) { it = await _it.SearchAsync("", firstTitle, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool).ConfigureAwait(false); if (it != null) variant = "titulo"; }
             }
-            if (o.Spotify && o.SpotifyId.Length > 0 && o.SpotifySecret.Length > 0
-                && ((dz == null && it == null && !forced) || onlySp))
+            if (o.SpotifyId.Length > 0 && o.SpotifySecret.Length > 0
+                && (onlySp || (o.Spotify && dz == null && it == null && !forced)))
             {
                 Step("Spotify", 0.42);
                 sp = await _sp.SearchAsync(fnArtist, qTitle, o.SpotifyId, o.SpotifySecret, wantRemix, wantLive, localDur, isEdit, ct, wantTool).ConfigureAwait(false); if (sp != null) variant = "nombre";
                 if (sp == null && fnArtist.Length > 0) { sp = await _sp.SearchAsync(fnTitle, fnArtist, o.SpotifyId, o.SpotifySecret, wantRemix, wantLive, localDur, isEdit, ct, wantTool).ConfigureAwait(false); if (sp != null) variant = "invertido"; }
                 if (sp == null && tagTitle.Length > 0) { sp = await _sp.SearchAsync(tagArtist, tagTitle, o.SpotifyId, o.SpotifySecret, wantRemix, wantLive, localDur, isEdit, ct, wantTool).ConfigureAwait(false); if (sp != null) variant = "tag"; }
             }
-            var spDiag = o.Spotify ? _sp.SpDiag : "off";
             primary = dz ?? it ?? sp;
             _log?.Detail($"    fuentes-> Deezer={Desc(dz)} · iTunes={Desc(it)} · Spotify={Desc(sp)}"
                        + (variant.Length > 0 ? $" (via {variant})" : ""));
@@ -347,6 +348,7 @@ public sealed class FileProcessor
             {
                 Step("IA local", 0.7);
                 var ai = await _ai.ParseAsync(@base, tagArtist, tagTitle, o.AiModel, ct).ConfigureAwait(false);
+                sinIa = _ai.SinRespuesta;
                 if (ai != null && ai.Title.Length > 0 && ai.Confidence >= 0.5 && !ai.IsMashup)
                 {
                     var aiA = ai.Artist; var aiT = ai.Title;
@@ -388,11 +390,12 @@ public sealed class FileProcessor
                 var fpr = await _fp.GetAsync(filePath, _http, ct).ConfigureAwait(false);
                 if (fpr is FingerprintResult f)
                 {
-                    var ac = await _ac.LookupAsync(f.Duration, f.Fingerprint, o.AcoustIdKey, ct).ConfigureAwait(false);
-                    if (ac == null || ac.Title.Length == 0)
+                    var (ac, errorAc, _) = await _ac.LookupAsync(f.Duration, f.Fingerprint, o.AcoustIdKey, ct).ConfigureAwait(false);
+                    if (errorAc.Length > 0) _log?.Detail("      huella: calculada, pero " + errorAc);
+                    else if (ac == null)
                         // Lo normal en ediciones de DJ y mezclas: AcoustID solo conoce lanzamientos comerciales.
                         _log?.Detail("      huella: calculada, pero AcoustID no tiene esta grabación");
-                    if (ac != null && ac.Title.Length > 0)
+                    if (ac != null)
                     {
                         variant = "acoustid";
                         _log?.Detail($"      huella: AcoustID -> {ac.Artist} - {ac.Title}");
@@ -726,7 +729,7 @@ public sealed class FileProcessor
             Found = sp != null || it != null || dz != null || mb != null || acHit != null,
             GenreOnly = genreOnly,
             Source = srcLabel,
-            SpDiag = o.Spotify ? _sp.SpDiag : "off",
+            SpDiag = o.Spotify || onlySp ? _sp.SpDiag : "off",
             Kw = kwUsed,
             CleanOnly = cleanOnly,
             Skip = false,
@@ -743,6 +746,7 @@ public sealed class FileProcessor
             AiArtist = sugA,
             AiTitle = sugT,
             AiVersion = sugV,
+            SinIa = sinIa,
             DurLocal = localDur,
             DurMatch = winner != null ? winner.Dur.ToString() : "",
             Isrc = isrc,

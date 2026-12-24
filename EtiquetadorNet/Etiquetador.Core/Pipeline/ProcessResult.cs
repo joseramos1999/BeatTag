@@ -93,6 +93,14 @@ public sealed class ProcessResult
     public string AiTitle { get; set; } = "";
     public string AiVersion { get; set; } = "";
 
+    /// <summary>
+    /// La IA local tenía que mirar esta canción y no se le pudo preguntar (Ollama parado, sin el
+    /// modelo, o no contestó). El resultado se guarda igual, para que salga en «No encontradas», pero
+    /// si no se encontró se vuelve a analizar en cuanto la IA esté disponible.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SinIa { get; set; }
+
     public int DurLocal { get; set; }
     public string DurMatch { get; set; } = "";
     /// <summary>

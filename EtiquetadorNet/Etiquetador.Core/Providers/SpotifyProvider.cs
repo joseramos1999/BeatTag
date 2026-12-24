@@ -125,7 +125,9 @@ public sealed class SpotifyProvider
     public async Task<ProviderResult?> SearchAsync(string artist, string title, string id, string secret,
         bool wantRemix, bool wantLive, int localDur = 0, bool isEdit = false, CancellationToken ct = default, bool wantTool = false)
     {
-        if (SpBlocked) { SpDiag = "blocked"; return null; }
+        // En pausa no se ha preguntado: cuenta como fallo de red, para que la canción no quede guardada
+        // como «no encontrada» (lo mismo que hace ApiClient con un servidor en pausa).
+        if (SpBlocked) { SpDiag = "blocked"; MedicionFallos.Anotar(); return null; }
         var tok = await GetTokenAsync(id, secret, ct).ConfigureAwait(false);
         if (tok == null) { SpDiag = "notoken"; return null; }
 

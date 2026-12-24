@@ -126,6 +126,10 @@ public sealed class AuddProvider
             return new RespuestaId(null, mensaje, ErroresDeCuenta.Contains(codigo));
         }
 
+        // Sin «success» no ha contestado sobre la canción. Leído como «no la conoce», quedaba guardado
+        // como una negativa ya pagada y no se volvía a preguntar.
+        if (estado != "success") return new RespuestaId(null, "el servicio devolvió una respuesta inesperada");
+
         // "success" con result nulo es la respuesta normal a un audio que no está en su catálogo.
         var r = J.P(raiz, "result");
         if (r is null) return new RespuestaId(null);

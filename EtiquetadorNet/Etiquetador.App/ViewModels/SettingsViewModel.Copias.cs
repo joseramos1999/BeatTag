@@ -85,8 +85,9 @@ public partial class SettingsViewModel
             var paths = _engine.Paths;
             var r = await Task.Run(() =>
             {
-                _engine.Identificacion.Save();   // la guarda también el temporizador, desde otro hilo
-                var error = _engine.Fichas.SinGuardar ? _engine.GuardarFichas() : "";
+                var error = _engine.Identificacion.Save();   // la guarda también el temporizador, desde otro hilo
+                if (error.Length > 0) fallos.Add($"las identificaciones por audio ({error})");
+                error = _engine.Fichas.SinGuardar ? _engine.GuardarFichas() : "";
                 if (error.Length > 0) fallos.Add($"las fichas de DJ ({error})");
                 return CopiaSeguridad.Crear(paths, destino, "manual", DateTime.Now);
             });

@@ -542,6 +542,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             _engine.Logger.Detail($"Firma de opciones: {sig}");
             var seen = new System.Collections.Generic.HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
 
+            var tiempo = new TiempoParaPreguntar { Queda = _engine.TopeParaPreguntar };
             int i = 0, fromCache = 0, alreadyApplied = 0, sinCambio = 0, yaCorrectas = 0;
             var campos = _engine.BuildFields();
             foreach (var t in tracks)
@@ -566,12 +567,12 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
 
                 StepProgress = 0; StepInfo = "";   // la barra secundaria arranca de cero en cada canción
 
-                var cached = force ? null : _engine.Analysis.Get(t.FilePath, sig);
+                var cached = force ? null : _engine.DeLaCache(t.FilePath, opts, sig);
                 ProcessResult r;
                 if (cached != null) { r = cached; fromCache++; StepProgress = 100; StepInfo = "de caché"; }
                 else
                 {
-                    try { r = await Task.Run(() => _engine.AnalyzeCachedAsync(t.FilePath, opts, sig, force, ct), ct); }
+                    try { r = await Task.Run(() => _engine.AnalyzeCachedAsync(t.FilePath, opts, sig, force, ct, tiempo), ct); }
                     catch (OperationCanceledException) { throw; }
                     catch { continue; }
                     // Restos de la tanda 2: una pasada completa puede durar horas; cada ~200
@@ -603,6 +604,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                    + (yaCorrectas > 0 ? $" · {yaCorrectas} saltadas (nombre y tags ya coinciden)" : "")
                    + (sinCambio > 0 ? $" · {sinCambio} ya estaban bien" : "")
                    + $" · en {TextUtils.FormatEta(sw.Elapsed.TotalSeconds)}."
+                   + tiempo.Aviso
                    + (AvisoIa.Length > 0 ? "  ⚠ " + AvisoIa : "");
             var low = Rows.Count(r => r.RowStatus.StartsWith('⚠'));
             if (alreadyApplied > 0)
@@ -1567,7 +1569,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             opts.SearchArtist = searchArtist;
             opts.SearchTitle = searchTitle;
             opts.SearchSource = searchSource;
-            var r = await Task.Run(() => _engine.Processor.ProcessAsync(row.Result.FilePath, isAcapella: false, opts));
+            var r = await Task.Run(() => _engine.ReanalizarAsync(row.Result.FilePath, opts));
             var huellaAntes = row.Huella;
             row.UpdateFrom(r);
             var encontrada = r.Found || r.CleanOnly;
