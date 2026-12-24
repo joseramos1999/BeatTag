@@ -194,7 +194,7 @@ public partial class EditorViewModel : ViewModelBase, IEstadoPagina, IPaginaVisi
             TracksView.Refresh();
             if (res.HuboCambios)
             {
-                _engine.AvisarArchivosSustituidos(new[] { origPath });
+                _engine.AvisarArchivosSustituidos(new[] { origPath, t.FilePath });
                 if (Store.IsScanning) _ = Store.ScanAsync();   // pudo leerlo antes de guardarlo: que dé otra vuelta
                 _porAvisar = true;
                 AvisarDeLoGuardado();

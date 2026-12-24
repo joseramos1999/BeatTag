@@ -53,6 +53,12 @@ public sealed class LibraryStore
     /// <summary>Se dispara tras completar un escaneo (para que cada pestaña recalcule su vista).</summary>
     public event Action? Changed;
 
+    /// <summary>
+    /// Esas canciones se han enviado a la papelera (<see cref="RemoveTracks"/>). Lo calculado sobre ellas ya
+    /// no vale: si después llega otra a la misma ruta, su propuesta de Enriquecer se le aplicaría a ella.
+    /// </summary>
+    public event Action<IReadOnlyCollection<string>>? Quitadas;
+
     /// <summary>Empieza o termina un escaneo. Sirve para enseñarlo sin bloquear la aplicación.</summary>
     public event Action? EscaneoCambiado;
 
@@ -109,6 +115,7 @@ public sealed class LibraryStore
     {
         var quitar = new HashSet<string>(filePaths, StringComparer.OrdinalIgnoreCase);
         if (quitar.Count == 0) return 0;
+        Quitadas?.Invoke(quitar);
 
         // Como al retirar una carpeta (OlvidarTracksDe): con muchas bajas se rehace la lista de una
         // vez. POR QUÉ (hallazgo rendimiento-2): enviar a la papelera miles de canciones desde la

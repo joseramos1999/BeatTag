@@ -542,10 +542,11 @@ public sealed class AppEngine
     /// POR QUÉ. MEDIDO al organizar una biblioteca real: sin seguir la caché de escaneo, el escaneo de
     /// después releía con TagLib las 13.352 canciones (340.680 ms frente a 7.774 ms); sin lo demás se
     /// perdían 296 aplicadas (Enriquecer las volvía a proponer), 80 descartadas, 142 casillas y las
-    /// fichas. Va en un método aparte, y no dentro de SeguirArchivo, porque ese lo usa también Enriquecer,
-    /// que al aplicar decide él mismo qué olvida de la ruta vieja. La caché de análisis no se mueve: guarda la
-    /// ruta dentro de cada resultado, y moverla dejaría propuestas con la ruta vieja; el coste es que
-    /// Enriquecer vuelva a consultar las propuestas que quedaran pendientes.
+    /// fichas. Va en un método aparte, y no dentro de SeguirArchivo, porque <see cref="AplicarUnoAsync"/>
+    /// llama a ese desde un hilo de fondo con la tabla de Enriquecer a mano, y las casillas no tienen
+    /// cerrojo. La caché de análisis no se mueve: guarda la ruta dentro de cada resultado, y moverla dejaría
+    /// propuestas con la ruta vieja; el coste es que Enriquecer vuelva a consultar las propuestas que
+    /// quedaran pendientes.
     ///
     /// Se puede llamar desde un hilo de fondo; no guarda en disco (ver <see cref="GuardarLoQueSigueAlArchivo"/>).
     /// </summary>
@@ -559,7 +560,7 @@ public sealed class AppEngine
 
     /// <summary>
     /// La parte de <see cref="SeguirTraslado"/> que no son cachés de audio, para las páginas que escriben y
-    /// renombran con <see cref="AplicarUnoAsync"/> o por su cuenta (Editor, Incompletas, No encontradas).
+    /// renombran con <see cref="AplicarUnoAsync"/> (Enriquecer, Incompletas, No encontradas).
     ///
     /// Se llama una sola vez por cambio de ruta. Ningún movimiento sobrescribe, así que lo que hubiera
     /// decidido en el destino era de otra canción que ya no está (enviada a la papelera): se olvida, o la
@@ -623,7 +624,7 @@ public sealed class AppEngine
         using (var manifiesto = ManifiestoDeshacer.Abrir(Paths.NuevoManifiesto(), out var error))
             res = OrganizadorPorGenero.Ejecutar(plan, manifiesto, error, SeguirTraslado, Logger, progreso, ct);
         if (res.Movidas > 0) GuardarLoQueSigueAlArchivo();
-        AvisarArchivosSustituidos(res.Hechos.Select(h => h.Origen).ToList());
+        AvisarArchivosSustituidos(res.Hechos.SelectMany(h => new[] { h.Origen, h.Destino }).ToList());
         GuardarCachesDeAudio();
         return res;
     }
@@ -650,7 +651,7 @@ public sealed class AppEngine
         using (var manifiesto = ManifiestoDeshacer.Abrir(Paths.NuevoManifiesto(), out var error))
             res = PasarABiblioteca(rutas, carpeta, manifiesto, error, SeguirTraslado, Logger, progreso, ct);
         if (res.Movidas > 0) GuardarLoQueSigueAlArchivo();
-        AvisarArchivosSustituidos(res.Hechos.Select(h => h.Origen).ToList());
+        AvisarArchivosSustituidos(res.Hechos.SelectMany(h => new[] { h.Origen, h.Destino }).ToList());
         GuardarCachesDeAudio();
         return res;
     }
@@ -816,6 +817,8 @@ public sealed class AppEngine
     {
         var antes = SelloArchivo.De(info.FilePath);
         var res = await Apply.ApplyOneAsync(info, over, fields, coverMode, pngPic, undoFile, doneLogPath, ct, aplicada, origen).ConfigureAwait(false);
+        // El aviso aceptado que hubiera en la ruta nueva era de otra canción: ver SeguirDecisiones.
+        if (!string.Equals(info.FilePath, res.FinalPath, StringComparison.OrdinalIgnoreCase)) AudioAceptadas.Remove(res.FinalPath);
         SeguirArchivo(info.FilePath, res.FinalPath, antes);
         return res;
     }
@@ -1108,7 +1111,7 @@ public sealed class AppEngine
                             Logger, progreso, ct);
 
         if (res.Hechos.Count > 0) GuardarLoQueSigueAlArchivo();
-        AvisarArchivosSustituidos(res.Hechos.Select(h => h.Origen).ToList());
+        AvisarArchivosSustituidos(res.Hechos.SelectMany(h => new[] { h.Origen, h.Destino }).ToList());
         GuardarCachesDeAudio();
         return res;
     }
@@ -1523,13 +1526,15 @@ public sealed class AppEngine
 
     /// <summary>
     /// En esas rutas ya no está el archivo que había, o se ha corregido a mano: se ha sustituido una copia,
-    /// o una página que no es Enriquecer la ha renombrado, movido o identificado (Editor, Incompletas, No
-    /// encontradas, renombrado del Asistente, Organizar por género, Bandeja, deshacer). Lo calculado sobre
-    /// ellas (una propuesta de Enriquecer con su casilla marcada, una fila de No encontradas) se hizo con lo
-    /// de antes y ya no vale. Llega en el hilo de la interfaz.
+    /// o una página la ha renombrado, movido o identificado (Enriquecer, Editor, Incompletas, No encontradas,
+    /// renombrado del Asistente, Organizar por género, Bandeja, deshacer) o le ha corregido el artista
+    /// (Limpiar packs). Lo calculado sobre ellas (una propuesta de Enriquecer con su casilla marcada, una fila
+    /// de No encontradas) se hizo con lo de antes y ya no vale. Van la ruta de antes y la de después: en la de
+    /// después pudo haber otra canción, y su propuesta se le aplicaría a la que llega. Llega en el hilo de la
+    /// interfaz. Las enviadas a la papelera las avisa la biblioteca (<see cref="LibraryStore.Quitadas"/>).
     ///
-    /// No avisan los lotes que solo cambian género, BPM, comentario, publicidad o volumen: el archivo sigue
-    /// en su sitio y la propuesta es de la misma canción. Retirarla solo obligaría a consultarla otra vez.
+    /// No avisan los lotes que solo cambian género, álbum, BPM, comentario o volumen: el archivo sigue en su
+    /// sitio y la propuesta es de la misma canción. Retirarla solo obligaría a consultarla otra vez.
     /// </summary>
     public event Action<IReadOnlyCollection<string>>? ArchivosSustituidos;
 

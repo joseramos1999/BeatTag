@@ -45,7 +45,8 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
     private readonly AppEngine _engine;
     private CancellationTokenSource? _cts;
 
-    public ObservableCollection<NotFoundRow> Rows { get; } = new();
+    private readonly ListaEnBloque<NotFoundRow> _rows = new();
+    public ObservableCollection<NotFoundRow> Rows => _rows;
     public DataGridCollectionView RowsView { get; }
 
     [ObservableProperty] private NotFoundRow? _selectedRow;
@@ -71,25 +72,28 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
         RowsView.GroupDescriptions.Add(new DataGridPathGroupDescription(nameof(NotFoundRow.Folder)));
         _filtroDiferido = new BusquedaDiferida(AplicarFiltro);
         engine.ArchivosSustituidos += AlCambiarOtraPagina;
+        engine.Library.Quitadas += AlCambiarOtraPagina;
     }
 
     /// <summary>
-    /// Otra página ha corregido, renombrado o movido esas canciones («Editar esta canción», por ejemplo), o
-    /// se ha deshecho un cambio suyo: su fila apuntaría al archivo de antes.
+    /// Otra página ha corregido, renombrado, movido o enviado a la papelera esas canciones («Editar esta
+    /// canción», por ejemplo), o se ha deshecho un cambio suyo: su fila apuntaría al archivo de antes.
     /// </summary>
     private void AlCambiarOtraPagina(IReadOnlyCollection<string> rutas)
     {
         // Las que escribe esta página las quita ella, que deja en la lista las que no se han podido
-        // renombrar. Mientras analiza (_cts), en cambio, el aviso es de otra.
-        if (IsBusy && _cts == null) return;
+        // renombrar. Mientras trabaja, las demás están bloqueadas: el aviso es suyo.
+        if (IsBusy) return;
         var cambiadas = new HashSet<string>(rutas, StringComparer.OrdinalIgnoreCase);
         var quitar = Rows.Where(r => cambiadas.Contains(r.FilePath)).ToList();
         if (quitar.Count == 0) return;
-        foreach (var r in quitar) Rows.Remove(r);
-        RowsView.Refresh();
+        // Sin la fila elegida, la tabla elegiría sola la primera, y «Reanalizar…» escribe en la elegida.
+        if (RowsView.CurrentItem is NotFoundRow actual && quitar.Contains(actual)) RowsView.MoveCurrentToPosition(-1);
+        // De una vez: MEDIDO, fila a fila en la tabla agrupada, de 1 a 4 s con unos miles; así, unos ms.
+        _rows.Reemplazar(Rows.Except(quitar).ToList());
         Status = quitar.Count == 1
-            ? "Se retira 1 canción de la lista porque su archivo ha cambiado."
-            : $"Se retiran {quitar.Count} canciones de la lista porque su archivo ha cambiado.";
+            ? "Se retira 1 canción de la lista porque su archivo ha cambiado o ya no está."
+            : $"Se retiran {quitar.Count} canciones de la lista porque su archivo ha cambiado o ya no está.";
     }
 
     private readonly BusquedaDiferida _filtroDiferido;
@@ -272,7 +276,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
                 ultimo = res;
                 tocadas.Add(res.FinalPath);
                 _engine.SeguirDecisiones(row.FilePath, res.FinalPath);   // antes de darla por aplicada en su ruta nueva
-                if (res.TagOk) escritas.Add(row.FilePath);
+                if (res.TagOk) escritas.AddRange(new[] { row.FilePath, res.FinalPath });
                 if (res.UndoErr.Length > 0) sinHistorial++;
 
                 // Aceptar la sugerencia es sobre todo RENOMBRAR: si el renombrado falla (el Explorador,
@@ -428,7 +432,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
             var res = await Task.Run(() => _engine.AplicarUnoAsync(r, _engine.Config.Overwrite, fields, "keep", null, undo, _engine.Paths.DoneLog, aplicada: true));
             _engine.SeguirDecisiones(row.FilePath, res.FinalPath);
             await Task.Run(_engine.GuardarLoQueSigueAlArchivo);
-            if (res.TagOk) _engine.AvisarArchivosSustituidos(new[] { row.FilePath });
+            if (res.TagOk) _engine.AvisarArchivosSustituidos(new[] { row.FilePath, res.FinalPath });
             await _engine.Library.RefrescarAsync(new[] { row.FilePath, res.FinalPath });   // M12: solo este archivo
             var sinAnotar = res.UndoErr.Length > 0
                 ? $"  ⚠ el cambio NO quedó anotado, no se podrá deshacer ({res.UndoErr})"

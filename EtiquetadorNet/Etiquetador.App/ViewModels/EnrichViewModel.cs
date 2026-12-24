@@ -313,7 +313,11 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         nameof(CoverMode), nameof(CoverPath), nameof(MinChangeIndex),
     };
 
-    public EnrichViewModel(AppEngine engine) : this(engine, engine.Config, retirar => engine.ArchivosSustituidos += retirar) { }
+    public EnrichViewModel(AppEngine engine) : this(engine, engine.Config, retirar =>
+    {
+        engine.ArchivosSustituidos += retirar;
+        engine.Library.Quitadas += retirar;
+    }) { }
 
     /// <summary>
     /// Con la configuración y el aviso de «Sustituir» por separado, para que una prueba recorra la
@@ -349,8 +353,8 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         // I14 (equipo catalogo): «Sustituir» de la Bandeja pone otro archivo en la ruta de una copia
         // de la biblioteca. Su propuesta se calculó con el archivo anterior y, con la casilla marcada,
         // «Aplicar marcadas» la escribiría en la descarga: se retira, como tras deshacer. Lo mismo si la
-        // canción se ha corregido, renombrado o movido desde otra página: aplicarla le pondría el nombre
-        // equivocado o fallaría porque el archivo ya no está ahí.
+        // canción se ha corregido, renombrado, movido o enviado a la papelera desde otra página: aplicarla le
+        // pondría el nombre equivocado o fallaría porque el archivo ya no está ahí.
         alSustituir(rutas =>
         {
             var retiradas = RetirarFilasDe(rutas);
@@ -948,11 +952,11 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             var cancelled = false;
             var appliedRows = new List<PreviewRow>();   // filas aplicadas con éxito: se quitan de la lista al terminar
             var tocadas = new List<string>();           // origen y destino de cada una: lo que se relee en la biblioteca
+            var aplicadas = new List<string>();         // las dos rutas de cada aplicada, para las demás páginas
             foreach (var row in toApply)
             {
                 if (ct.IsCancellationRequested) { cancelled = true; break; }
                 done++;
-                if (!Rows.Contains(row)) continue;   // se ha corregido en otra página a mitad del lote: ya no vale
                 Progress = marked == 0 ? 0 : (double)done / marked * 100;
                 Status = $"Aplicando {done}/{marked}…  {row.Old}";
                 var origen = row.Result.FilePath;
@@ -962,6 +966,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                     row.SyncToResult();   // respeta lo editado en la tabla (nombre y tags)
                     var res = await Task.Run(() => _engine.AplicarUnoAsync(row.Result, Overwrite, fields, CoverMode, png, undoFile, doneLog, ct, aplicada: true), ct);
                     tocadas.Add(res.FinalPath);
+                    _engine.SeguirDecisiones(origen, res.FinalPath);   // antes de darla por aplicada en su ruta nueva
                     row.RowStatus = res is { TagOk: true, RenOk: true }
                         ? (res.UndoErr.Length > 0 ? "✔ aplicado (sin marcha atrás)" : "✔ aplicado")
                         : $"⚠ {res.TagErr}{res.RenErr}";
@@ -974,10 +979,11 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                     if (res.TagOk && res.RenOk)
                     {
                         applied++; appliedRows.Add(row);
+                        aplicadas.AddRange(new[] { origen, res.FinalPath });
                         // Queda marcada como aplicada: ni "Analizar" ni "Reanalizar todo" volverán a
                         // proponerla. Se recupera con "Olvidar aplicadas" o deshaciendo la tirada.
                         _engine.Applied.Add(res.FinalPath);
-                        OlvidarDecision(_engine.Marks, row.Result.FilePath, row.Huella);   // ya aplicada: su casilla deja de tener sentido
+                        OlvidarDecision(_engine.Marks, res.FinalPath, row.Huella);   // ya aplicada: su casilla deja de tener sentido
                         _engine.Logger.Detail($"    OK  '{row.Old}' -> '{row.New}'");
                     }
                     else
@@ -999,8 +1005,8 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                 foreach (var r in appliedRows) Rows.Remove(r);
                 RowsView.Refresh();
             }
-            _engine.Applied.Save();
-            _engine.Marks.Save();
+            await Task.Run(_engine.GuardarLoQueSigueAlArchivo);
+            _engine.AvisarArchivosSustituidos(aplicadas);
             _engine.Logger.Sum($"Aplicación terminada: {applied} de {marked} correctas"
                              + (applied < marked ? $" · {marked - applied} con problemas" : "")
                              + (cancelled ? " (cancelada)" : ""));
@@ -1090,8 +1096,11 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
     private int RetirarRevertidas(UndoResult res)
     {
         if (res.None) return 0;
-        var retiradas = RetirarFilasDe(res.Revertidas);
-        _engine.AvisarArchivosSustituidos(res.Revertidas);   // a las demás páginas: aquí ya no queda ninguna
+        var cambianDeRuta = res.Vueltas.SelectMany(v => new[] { v.Desde, v.Hasta }).ToList();
+        var retiradas = RetirarFilasDe(res.Revertidas.Concat(cambianDeRuta));
+        // En No encontradas, una canción a la que solo se le devuelve una etiqueta sigue siendo la misma y
+        // sin encontrar: retirarla obligaría a consultarla otra vez.
+        _engine.AvisarArchivosSustituidos(cambianDeRuta);
         return retiradas;
     }
 
@@ -1109,7 +1118,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
               + (res.Aviso.Length > 0 ? " ⚠ " + res.Aviso : "");
 
     private static string TextoRetiradas(int n)
-        => $"{(n == 1 ? "Se retira 1 propuesta" : $"Se retiran {n} propuestas")} de la lista porque su archivo ha cambiado: «Analizar» la{(n == 1 ? "" : "s")} vuelve a calcular.";
+        => $"{(n == 1 ? "Se retira 1 propuesta" : $"Se retiran {n} propuestas")} de la lista porque su archivo ha cambiado o ya no está: «Analizar» calcula las que falten.";
 
     /// <summary>«1 ausente», «0 ausentes», «3 ausentes».</summary>
     private static string Cuenta(int n, string singular, string plural) => n == 1 ? $"1 {singular}" : $"{n} {plural}";
