@@ -20,7 +20,7 @@ public sealed record ApplyOneResult(
     string UndoErr = "");
 
 /// <summary>
-/// Aplica UN resultado a disco: escribe tags, renombra (validado + dedupe + caso solo-mayús/minús),
+/// Aplica UN resultado a disco: escribe tags, renombra (validado + dedupe),
 /// anota el manifiesto reversible (JSONL con rutas absolutas + cambios por campo) y procesadas.log.
 /// </summary>
 public sealed class ApplyEngine
@@ -91,19 +91,10 @@ public sealed class ApplyEngine
         {
             try
             {
-                if (target.Equals(info.Old, StringComparison.OrdinalIgnoreCase) &&
-                    !target.Equals(info.Old, StringComparison.Ordinal))
+                if (!target.Equals(info.Old, StringComparison.Ordinal))
                 {
-                    // Solo cambia mayús/minús: renombrado en dos pasos con nombre temporal
-                    var ext = Path.GetExtension(target);
-                    var tmp = Path.GetFileNameWithoutExtension(target) + "_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ext;
-                    File.Move(origPath, Path.Combine(dir, tmp));
-                    File.Move(Path.Combine(dir, tmp), Path.Combine(dir, target));
-                    finalPath = Path.Combine(dir, target);
-                    didRename = true;
-                }
-                else if (!target.Equals(info.Old, StringComparison.Ordinal))
-                {
+                    // También si solo cambian mayúsculas: con un nombre intermedio, un fallo entre los
+                    // dos pasos dejaba la canción con un nombre que nadie había anotado.
                     File.Move(origPath, Path.Combine(dir, target));
                     finalPath = Path.Combine(dir, target);
                     didRename = true;

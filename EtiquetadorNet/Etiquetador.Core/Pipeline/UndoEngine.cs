@@ -537,7 +537,7 @@ public sealed class UndoEngine
                 // quitó al quedarse vacía, ver QuitarCarpetasCreadas): se vuelve a crear para devolverlo ahí.
                 var carpeta = Path.GetDirectoryName(v.Desde);
                 if (!string.IsNullOrEmpty(carpeta)) Directory.CreateDirectory(carpeta);
-                Mover(v.Hasta, v.Desde);
+                File.Move(v.Hasta, v.Desde);
                 devueltas.Add(v.Desde);
                 resultado[v.Linea] = Outcome.Error;
                 pendiente[v.Linea] = true;
@@ -622,18 +622,6 @@ public sealed class UndoEngine
         return error;
     }
 
-    /// <summary>Mueve un archivo; si solo cambian mayúsculas, en dos pasos (Windows y macOS no distinguen).</summary>
-    private static void Mover(string de, string a)
-    {
-        if (string.Equals(de, a, StringComparison.OrdinalIgnoreCase))
-        {
-            var tmp = Path.Combine(Path.GetDirectoryName(a) ?? "",
-                                   Path.GetFileNameWithoutExtension(a) + "_" + Guid.NewGuid().ToString("N")[..6] + Path.GetExtension(a));
-            File.Move(de, tmp);
-            File.Move(tmp, a);
-        }
-        else File.Move(de, a);
-    }
 
     private UndoResult Deshacer(string mf, IReadOnlySet<string>? seleccion, CancellationToken ct)
     {
@@ -1281,29 +1269,18 @@ public sealed class UndoEngine
         return Outcome.Reverted;
     }
 
-    // Renombra de vuelta a la ruta original si procede (incluye caso solo-mayús/minús). Devuelve si renombró.
+    // Renombra de vuelta a la ruta original si procede. Devuelve si renombró.
     private static bool RenameBack(bool renamed, ref string path, string finalPath, string origPath)
     {
         if (!renamed || !string.Equals(path, finalPath, StringComparison.Ordinal) ||
             string.Equals(finalPath, origPath, StringComparison.Ordinal)) return false;
 
-        var dir = Path.GetDirectoryName(finalPath) ?? "";
-        if (string.Equals(finalPath, origPath, StringComparison.OrdinalIgnoreCase))
-        {
-            var ext = Path.GetExtension(origPath);
-            var tmp = Path.Combine(dir, Path.GetFileNameWithoutExtension(origPath) + "_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ext);
-            File.Move(finalPath, tmp);
-            File.Move(tmp, origPath);
-        }
-        else
-        {
-            // La carpeta de origen puede no existir ya: Organizar por género la deja vacía y el usuario
-            // la borra. MEDIDO: con las carpetas de origen borradas, deshacer devolvía 0 de 2.000
-            // archivos (File.Move no crea la carpeta) y todo quedaba como error. Se vuelve a crear.
-            var carpetaOrigen = Path.GetDirectoryName(origPath);
-            if (!string.IsNullOrEmpty(carpetaOrigen)) Directory.CreateDirectory(carpetaOrigen);
-            File.Move(finalPath, origPath);
-        }
+        // La carpeta de origen puede no existir ya: Organizar por género la deja vacía y el usuario
+        // la borra. MEDIDO: con las carpetas de origen borradas, deshacer devolvía 0 de 2.000
+        // archivos (File.Move no crea la carpeta) y todo quedaba como error. Se vuelve a crear.
+        var carpetaOrigen = Path.GetDirectoryName(origPath);
+        if (!string.IsNullOrEmpty(carpetaOrigen)) Directory.CreateDirectory(carpetaOrigen);
+        File.Move(finalPath, origPath);
         path = origPath;
         return true;
     }
