@@ -149,6 +149,8 @@ public partial class DuplicatesViewModel : ScanViewModelBase
                          .Select(r => r.Group)
                          .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        // Si la búsqueda oculta la fila elegida, la tabla elegiría sola la primera (ver Pintar).
+        if (RowsView.CurrentItem is DupRow elegida && !grupos.Contains(elegida.Group)) RowsView.MoveCurrentToPosition(-1);
         RowsView.Filter = o => o is DupRow r && grupos.Contains(r.Group);
         RowsView.Refresh();
         FiltroInfo = Cuenta(grupos.Count, "grupo", "grupos");   // «1 grupo», no «1 grupos»
@@ -192,7 +194,7 @@ public partial class DuplicatesViewModel : ScanViewModelBase
     private readonly FingerprintScanner _huellas;
     private bool _cargando;
     private bool _agrupando;
-    private bool _repetir;   // se ha pedido otra comparación con esta en marcha
+    private bool _repetir;   // la comparación en marcha ya no vale: hay que repetirla al terminar
 
     [ObservableProperty] private DupRow? _selectedRow;
     [ObservableProperty] private DupModeOption _selectedMode;
@@ -432,6 +434,9 @@ public partial class DuplicatesViewModel : ScanViewModelBase
         var (filas, conPrioridad) = ConstruirFilas(groups, porAudio, Puntuar, MotivoDe,
                                                    t => EsPrioritaria(t.Folder), conservar?.Marcadas,
                                                    conservar?.Recomendadas, porAudio ? _alineacion : null);
+        // Sin fila elegida antes de rehacerla: la tabla ya no encuentra la anterior y elegía sola la primera,
+        // y «Enviar a la papelera» del menú actúa sobre la fila elegida sin preguntar.
+        RowsView.MoveCurrentToPosition(-1);
         _filas.Reemplazar(filas);
         var copies = filas.Count;
 
@@ -598,10 +603,6 @@ public partial class DuplicatesViewModel : ScanViewModelBase
         var marcadas = filas.Where(r => r.Marcada).ToList();
         var grupos = marcadas.Select(r => r.GrupoId).Distinct().Count();
         var texto = $"Afecta a {Cuenta(grupos, "grupo", "grupos")} de duplicados.";
-        if (ocultas > 0)
-            texto += ocultas == 1
-                ? " Atención: 1 de las copias marcadas está en un grupo que la búsqueda oculta ahora."
-                : $" Atención: {ocultas} de las copias marcadas están en grupos que la búsqueda oculta ahora.";
 
         var mejores = marcadas.Count(r => r.EsMejor);
         if (mejores > 0)
@@ -614,6 +615,12 @@ public partial class DuplicatesViewModel : ScanViewModelBase
             texto += sinCopia == 1
                 ? " Hay 1 canción con TODAS sus copias marcadas: desaparecería de la biblioteca."
                 : $" Hay {sinCopia} canciones con TODAS sus copias marcadas: desaparecerían de la biblioteca.";
+
+        // Al final: «de ellas», en el aviso de las recomendadas, son todas las marcadas y no las ocultas.
+        if (ocultas > 0)
+            texto += ocultas == 1
+                ? " Atención: 1 de las copias marcadas está en un grupo que la búsqueda oculta ahora."
+                : $" Atención: {ocultas} de las copias marcadas están en grupos que la búsqueda oculta ahora.";
         return texto;
     }
 
@@ -651,6 +658,7 @@ public partial class DuplicatesViewModel : ScanViewModelBase
     private int QuitarDeLaTabla(IReadOnlyCollection<string> borradas)
     {
         if (borradas.Count == 0) return 0;
+        if (_agrupando) _repetir = true;   // la comparación en marcha aún las tiene y las volvería a pintar
         var marcas = MarcasActuales();
 
         // La biblioteca avisa a TODAS las pestañas; esta se salta su recálculo (RecomputeReactive)

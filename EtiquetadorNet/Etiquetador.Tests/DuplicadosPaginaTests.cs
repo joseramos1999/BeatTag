@@ -48,6 +48,7 @@ public class DuplicadosPaginaTests : IDisposable
         return new DuplicatesViewModel(store, config, () => { }, huellas, new AudioPreview())
         {
             AgruparPorAudio = comparador == null ? null : comparador.Agrupar,
+            EnviarUno = _ => (true, ""),   // la papelera del sistema no se toca
         };
     }
 
@@ -128,6 +129,11 @@ public class DuplicadosPaginaTests : IDisposable
 
         vm.MarkAllButBestCommand.Execute(null);
         Assert.StartsWith("3 copias marcadas (2 en grupos que la búsqueda oculta).", vm.Status);
+
+        // «De ellas» son todas las marcadas: detrás de las ocultas parecía que la recomendada era una de esas.
+        vm.RowsView.Cast<DupRow>().Single(r => r.EsMejor).Marcada = true;
+        Assert.StartsWith("Afecta a 2 grupos de duplicados. Atención: 1 de ellas es la copia recomendada de su grupo.",
+                          DuplicatesViewModel.CuerpoConfirmarPapelera(vm.Rows, vm.MarcadasOcultas));
     }
 
     // ---------- Excluir mientras se compara el audio ----------
@@ -143,6 +149,7 @@ public class DuplicadosPaginaTests : IDisposable
         {
             var vm = Pagina(store, config, comparador);
             var liberada = 0;
+            var saleLaExcluida = false;
             vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.IsBusy) && !vm.IsBusy) liberada++; };
 
             comparador.Retener();
@@ -152,12 +159,14 @@ public class DuplicadosPaginaTests : IDisposable
                 await comparador.EsperarDentroAsync();
                 vm.Folders.Single(f => f.Nombre == "Dos").Excluida = true;
                 vm.ExcluirEdicionesDj = true;   // otra petición en el mismo rato: basta con repetir una vez
+                vm.Rows.CollectionChanged += (_, _) => saleLaExcluida |= vm.Rows.Any(r => r.Folder.EndsWith("Dos"));
             }
             finally { comparador.Soltar(); }
             await UnSoloHilo.HastaQue(() => !vm.IsBusy, "termina la comparación con las opciones nuevas");
 
             Assert.Equal(2, comparador.Veces);
             Assert.Equal(1, liberada);   // la página no se suelta entre una comparación y la siguiente
+            Assert.False(saleLaExcluida);   // ni se enseña entre medias el resultado que ya no vale
             Assert.Equal(new[] { "a.mp3", "b.mp3" }, Nombres(vm.Rows));
             Assert.False(vm.Desactualizada);
             vm.MarkAllButBestCommand.Execute(null);
@@ -188,6 +197,38 @@ public class DuplicadosPaginaTests : IDisposable
 
             Assert.Equal(1, comparador.Veces);
             Assert.Equal(1, vm.Marcadas);
+        });
+    }
+
+    // La comparación acababa con la lista de antes y volvía a poner en la tabla, y hasta de recomendada, la
+    // copia ya enviada: «Marcar sobrantes» marcaba entonces las únicas que quedaban.
+    [Fact]
+    public async Task Lo_enviado_a_la_papelera_mientras_se_compara_no_vuelve_a_la_tabla()
+    {
+        var (store, config) = await BibliotecaAsync();
+        var comparador = new Comparador();
+        await UnSoloHilo.Ejecutar(async () =>
+        {
+            var vm = Pagina(store, config, comparador);
+            vm.SelectedMode = PorAudio(vm);
+            await UnSoloHilo.HastaQue(() => !vm.IsBusy, "la primera comparación");
+
+            comparador.Retener();
+            var enviada = vm.Rows.Single(r => r.EsMejor);
+            try
+            {
+                vm.ExcluirEdicionesDj = true;
+                await comparador.EsperarDentroAsync();
+                vm.SelectedRow = enviada;
+                await vm.SendToRecycleBinCommand.ExecuteAsync(null);
+            }
+            finally { comparador.Soltar(); }
+            await UnSoloHilo.HastaQue(() => !vm.IsBusy, "termina la comparación sin la copia enviada");
+
+            Assert.Equal(2, vm.Rows.Count);
+            Assert.DoesNotContain(vm.Rows, r => r.FilePath == enviada.FilePath);
+            vm.MarkAllButBestCommand.Execute(null);
+            Assert.Single(vm.ParaPapelera());   // de las dos que quedan, una se conserva
         });
     }
 
@@ -272,5 +313,25 @@ public class DuplicadosPaginaTests : IDisposable
 
         Assert.Equal(new[] { NotifyCollectionChangedAction.Reset }, avisos);
         Assert.Equal(5, vm.RowsView.Cast<DupRow>().Count());
+    }
+
+    // «Enviar a la papelera» del menú va sobre la fila elegida y no pregunta. Al desaparecer esa fila, la
+    // tabla elegía sola la primera: repetir la orden enviaba una copia que nadie había elegido.
+    [Fact]
+    public async Task Si_la_fila_elegida_desaparece_la_tabla_no_elige_otra()
+    {
+        var (store, config) = await BibliotecaAsync(otroGrupo: true);
+        var vm = Pagina(store, config);
+        void Elegir(string nombre) => Assert.True(vm.RowsView.MoveCurrentTo(vm.Rows.Single(r => r.FileName == nombre)));
+
+        Elegir("e.mp3");
+        vm.SelectedMode = vm.ModeOptions[1];   // la tabla se rehace
+        Assert.Null(vm.RowsView.CurrentItem);
+
+        Elegir("e.mp3");
+        vm.Busqueda = "Bad Bunny";             // sigue a la vista: sigue elegida
+        Assert.Equal("e.mp3", ((DupRow)vm.RowsView.CurrentItem!).FileName);
+        vm.Busqueda = "Fisher";                // la búsqueda la oculta
+        Assert.Null(vm.RowsView.CurrentItem);
     }
 }

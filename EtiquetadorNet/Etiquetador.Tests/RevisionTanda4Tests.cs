@@ -767,6 +767,12 @@ public class RevisionTanda4Tests : IDisposable
         Assert.Equal(3, vm.Rows.Count);
         Assert.Equal(3, vm.RowsView.Cast<QualRow>().Count());
         Assert.StartsWith("3 archivos", vm.Status);
+
+        // Al rehacerla, la tabla no elige ninguna fila por su cuenta.
+        vm.RowsView.MoveCurrentTo(vm.Rows[2]);
+        store.RemoveTracks(new[] { vm.Rows[1].FilePath });
+        Assert.Equal(2, vm.Rows.Count);
+        Assert.Null(vm.RowsView.CurrentItem);
     }
 
     // interfaz-7: «Cancelar» de Novedades también detiene la copia a una carpeta. Iba con Buscando, que

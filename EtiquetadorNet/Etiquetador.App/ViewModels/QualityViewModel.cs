@@ -205,6 +205,7 @@ public partial class QualityViewModel : ScanViewModelBase, IPaginaVisible, IProg
             if (_medidas.TryGetValue(t.FilePath, out var m)) fila.PonerMedida(m);
             filas.Add(fila);
         }
+        RowsView.MoveCurrentToPosition(-1);   // si no, al rehacerla la tabla elige sola la primera fila
         _filas.Reemplazar(filas);
         ContarFiltradas();
         ActualizarEstado();
