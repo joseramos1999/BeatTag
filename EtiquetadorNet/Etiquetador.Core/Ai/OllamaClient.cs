@@ -19,7 +19,7 @@ public sealed record AiParse(string Artist, string Title, string Version, bool I
 public sealed record EstadoModelo(string Modelo, bool Disponible, string Motivo, IReadOnlyList<string> Instalados);
 
 /// <summary>
-/// IA local a través de Ollama (http://localhost:11434). No requiere clave ni conexión a internet.
+/// IA local a través de Ollama (http://127.0.0.1:11434). No requiere clave ni conexión a internet.
 ///
 /// Su cometido NO es identificar audio —de eso se encarga la huella acústica— sino LIMPIAR nombres de
 /// archivo contaminados (etiquetas de pool, BPM, tonalidad, nombres de editor) y convertirlos en una
@@ -30,7 +30,11 @@ public sealed record EstadoModelo(string Modelo, bool Disponible, string Motivo,
 /// </summary>
 public sealed class OllamaClient
 {
-    public const string DefaultHost = "http://localhost:11434";
+    /// <summary>
+    /// Con la dirección y no con «localhost»: Windows prueba antes IPv6, donde Ollama no escucha, y cada
+    /// conexión nueva perdía unos 2 s de los 3 que espera el sondeo.
+    /// </summary>
+    public const string DefaultHost = "http://127.0.0.1:11434";
     public const string DefaultModel = "llama3.2";
 
     private readonly ApiClient _api;
