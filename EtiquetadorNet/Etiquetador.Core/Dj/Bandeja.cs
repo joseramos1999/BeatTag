@@ -597,7 +597,7 @@ public static class SustitucionBandeja
         try
         {
             using var f = TagLib.File.Create(ruta);
-            return new EtiquetasDj((f.Tag.Comment ?? "").Trim(), (f.Tag.InitialKey ?? "").Trim(), BpmEtiqueta.Leer(f.Tag));
+            return new EtiquetasDj((f.Tag.Comment ?? "").Trim(), (Tagging.SinAgrupar(f.Tag).InitialKey ?? "").Trim(), BpmEtiqueta.Leer(f.Tag));
         }
         catch { return null; }
     }
@@ -652,9 +652,10 @@ public static class SustitucionBandeja
             }
             if (copiar.Tonalidad.Length > 0)
             {
-                var antes = tag.InitialKey ?? "";
-                try { tag.InitialKey = copiar.Tonalidad; } catch { /* el formato no lo admite */ }
-                if ((tag.InitialKey ?? "") == copiar.Tonalidad) cambios["Key"] = FieldChange.Str(antes, copiar.Tonalidad);
+                var conTonalidad = Tagging.SinAgrupar(tag);
+                var antes = conTonalidad.InitialKey ?? "";
+                try { conTonalidad.InitialKey = copiar.Tonalidad; } catch { /* el formato no lo admite */ }
+                if ((conTonalidad.InitialKey ?? "") == copiar.Tonalidad) cambios["Key"] = FieldChange.Str(antes, copiar.Tonalidad);
             }
             if (copiar.Bpm > 0)
             {

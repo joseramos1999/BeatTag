@@ -56,7 +56,7 @@ public sealed class ProcessResult
     public string Remixer { get; set; } = "";
 
     /// <summary>
-    /// Lo que se escribe en el tag Remixer (TPE4 en ID3, REMIXER en Vorbis y MP4): solo la persona
+    /// Lo que se escribe en el tag Remixer (TPE4 en ID3, REMIXEDBY en Vorbis): solo la persona
     /// que firma la versión, ya comprobada. Vacío = no se toca ese tag.
     ///
     /// Va aparte de <see cref="Remixer"/> por la caché de análisis: las versiones anteriores guardaban

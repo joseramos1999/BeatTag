@@ -52,7 +52,7 @@ public static class Tagging
             log["Title"] = FieldChange.Str(tag.Title ?? "", info.Title);
             tag.Title = info.Title;
 
-            // Quién firma la versión, en su propio campo (TPE4 en ID3, REMIXER en Vorbis y MP4):
+            // Quién firma la versión, en su propio campo (TPE4 en ID3, REMIXEDBY en Vorbis):
             // rekordbox y Serato lo enseñan en su columna y dejan filtrar y ordenar por él. Hasta
             // ahora solo acababa como texto dentro del título, y para reunir todas las ediciones de
             // «Miguel Roma» o «Alex Cortes» había que buscar dentro de los títulos. Va con el título
@@ -60,12 +60,13 @@ public static class Tagging
             // Sale de RemixerTag y no de Remixer: lo que guardó en la caché una versión anterior no
             // lo trae, y su Remixer en bruto no debe acabar en el tag (ver ProcessResult.RemixerTag).
             var remixer = info.RemixerTag ?? "";
-            if (remixer.Length > 0 && (overwrite || string.IsNullOrEmpty(tag.RemixedBy)))
+            var conRemixer = SinAgrupar(tag);
+            if (remixer.Length > 0 && (overwrite || string.IsNullOrEmpty(conRemixer.RemixedBy)))
             {
-                var antes = tag.RemixedBy ?? "";
-                tag.RemixedBy = remixer;
+                var antes = conRemixer.RemixedBy ?? "";
+                conRemixer.RemixedBy = remixer;
                 // Hay formatos sin ese campo: solo se anota lo que de verdad ha quedado escrito.
-                if ((tag.RemixedBy ?? "") == remixer) log["Remixer"] = FieldChange.Str(antes, remixer);
+                if ((conRemixer.RemixedBy ?? "") == remixer) log["Remixer"] = FieldChange.Str(antes, remixer);
             }
         }
         var bpmActual = BpmEtiqueta.Leer(tag);
@@ -83,7 +84,7 @@ public static class Tagging
             var cambio = SustituirCaratula(tag, coverPic, overwrite, carpetaPortadas);
             if (cambio != null) log["Cover"] = cambio;
         }
-        EscribirIsrc(tag, info, fields, log);
+        EscribirIsrc(SinAgrupar(tag), info, fields, log);
 
         f.Save();
         f.Dispose();
@@ -144,6 +145,15 @@ public static class Tagging
 
     /// <summary>Bytes libres en el disco de un archivo. Las pruebas ponen aquí un disco lleno.</summary>
     internal static Func<string, long> EspacioLibre = ruta => new DriveInfo(ruta).AvailableFreeSpace;
+
+    /// <summary>
+    /// La etiqueta en la que leer y escribir la tonalidad, el remixer y el ISRC. En OGG y Opus la que
+    /// da TagLib agrupa los comentarios de todos los flujos y no tiene esos tres campos: los lee vacíos y
+    /// al escribirlos no hace nada, sin avisar. El comentario del primer flujo, donde TagLib escribe
+    /// también los demás campos, sí los tiene. En el resto de formatos es la misma etiqueta.
+    /// </summary>
+    public static TagLib.Tag SinAgrupar(TagLib.Tag tag)
+        => tag is TagLib.Ogg.GroupedComment ogg ? ogg.Comments.FirstOrDefault() ?? tag : tag;
 
     /// <summary>Clave del ISRC en el manifiesto de deshacer (la restaura UndoEngine).</summary>
     public const string IsrcField = "Isrc";

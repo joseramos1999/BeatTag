@@ -78,6 +78,77 @@ public class EscrituraDeEtiquetasTests : IDisposable
         finally { Tagging.EspacioLibre = deVerdad; }
     }
 
+    // ---------------------------------------------------------------- tonalidad, remixer e ISRC en OGG y Opus
+
+    [Theory]
+    [InlineData(".ogg")]
+    [InlineData(".opus")]
+    public async Task En_ogg_y_opus_se_escriben_se_leen_y_se_deshacen_tonalidad_remixer_e_isrc(string extension)
+    {
+        var p = Xiph(extension);
+        Assert.Null(LibraryScanner.ReadTrack(p).Key);
+
+        // Tonalidad: importación de rekordbox, lectura de la biblioteca y copia de etiquetas de la Bandeja.
+        var importado = TagEditor.ImportBpmKey(p, 128, "8A", overwrite: false);
+        Assert.Equal(new[] { "Bpm", "Key" }, importado.Keys);
+        Assert.Equal((128u, "8A"), (LibraryScanner.ReadTrack(p).Bpm, LibraryScanner.ReadTrack(p).Key));
+        Assert.Equal("8A", SustitucionBandeja.LeerEtiquetasDj(p)!.Tonalidad);
+        Assert.Empty(TagEditor.ImportBpmKey(p, 128, "9A", overwrite: false));   // ya tiene una: sin «sobrescribir» se respeta
+        var copiado = new List<UndoRecord>();
+        Assert.Equal((1, ""), SustitucionBandeja.CopiarEtiquetasDj(p, new EtiquetasDj("", "10A", 0), r => { copiado.Add(r); return ""; }));
+        Assert.Equal("10A", LibraryScanner.ReadTrack(p).Key);
+
+        // Remixer e ISRC: aplicar una propuesta.
+        var info = new ProcessResult
+        {
+            FilePath = p, Old = Path.GetFileName(p), New = Path.GetFileName(p), Artist = "Fisher", Title = "Losing It (Bayne Remix)",
+            RemixerTag = "Bayne", Isrc = "USUYG1017706", IsrcDe = ProcessResult.ClaveIsrc("Fisher", "Losing It (Bayne Remix)"),
+        };
+        var man = Path.Combine(_dir, "run_aplicar.jsonl");
+        var res = await new ApplyEngine().ApplyOneAsync(info, false, new FieldFlags { Isrc = true }, "keep", null, man, Path.Combine(_dir, "done.log"));
+        Assert.Contains("Remixer", res.Fields!.Keys);
+        Assert.Contains(Tagging.IsrcField, res.Fields!.Keys);
+        Assert.Equal(("Bayne", "USUYG1017706", "10A"), Leer(p, DeXiph));
+
+        // Y todo vuelve, de lo último a lo primero.
+        var deshecho = Deshacer(man);
+        Assert.Equal((1, 0), (deshecho.Reverted, deshecho.Manual));
+        foreach (var campos in new[] { copiado.Single().Fields!, importado })
+        {
+            var m = Path.Combine(_dir, $"run_{Guid.NewGuid():N}.jsonl");
+            File.WriteAllText(m, JsonSerializer.Serialize(new UndoRecord { OrigPath = p, FinalPath = p, Fields = campos }) + "\n");
+            Assert.Equal(1, Deshacer(m).Reverted);
+        }
+        Assert.Equal((null, null, null), Leer(p, DeXiph));
+    }
+
+    private static (string?, string?, string?) DeXiph(TagLib.File f)
+    {
+        var x = (TagLib.Ogg.XiphComment)f.GetTag(TagLib.TagTypes.Xiph);
+        return (x.GetFirstField("REMIXEDBY"), x.GetFirstField("ISRC"), x.GetFirstField("INITIALKEY"));
+    }
+
+    // Lo escaneado por una versión anterior quedó guardado sin tonalidad: se relee, una sola vez.
+    [Fact]
+    public void Un_ogg_guardado_sin_tonalidad_se_relee_una_vez()
+    {
+        var p = Xiph(".ogg");
+        Escribir(p, f => { ((TagLib.Ogg.XiphComment)f.GetTag(TagLib.TagTypes.Xiph)).SetField("INITIALKEY", "8A"); f.Tag.BeatsPerMinute = 128; });
+        var fi = new FileInfo(p);
+        var archivo = Path.Combine(_dir, "scan.json");
+        void Guardar(object entrada) => File.WriteAllText(archivo, JsonSerializer.Serialize(new Dictionary<string, object> { [p] = entrada }));
+
+        Guardar(new { M = fi.LastWriteTimeUtc.Ticks, S = fi.Length, Bp = 128, Sr = 8000 });
+        var cache = new ScanCache(archivo);
+        Assert.Equal("8A", cache.Read(p).Key);
+        Assert.Equal("", cache.Save());
+        Assert.Contains("\"Ke\":\"8A\"", File.ReadAllText(archivo));
+
+        // Con la marca de ya leído, un OGG que de verdad no tiene tonalidad sale de la caché.
+        Guardar(new { M = fi.LastWriteTimeUtc.Ticks, S = fi.Length, Bp = 128, Sr = 8000, Ti = "de la caché", La = true });
+        Assert.Equal("de la caché", new ScanCache(archivo).Read(p).Title);
+    }
+
     // ---------------------------------------------------------------- la copia de la carátula anterior
 
     // El disco se llenó, o la aplicación se cerró, al guardar la copia: el archivo a medias se queda, y

@@ -75,10 +75,13 @@ public static class TagEditor
             log["Bpm"] = Pipeline.FieldChange.Num(bpmActual, bpm);
             f.Tag.BeatsPerMinute = bpm;
         }
-        if (!string.IsNullOrWhiteSpace(key) && (overwrite || string.IsNullOrWhiteSpace(f.Tag.InitialKey)))
+        var tag = Pipeline.Tagging.SinAgrupar(f.Tag);
+        var claveActual = tag.InitialKey ?? "";
+        if (!string.IsNullOrWhiteSpace(key) && (overwrite || string.IsNullOrWhiteSpace(claveActual)))
         {
-            log["Key"] = Pipeline.FieldChange.Str(f.Tag.InitialKey ?? "", key);
-            f.Tag.InitialKey = key;
+            tag.InitialKey = key;
+            // Hay formatos sin ese campo (WMA): solo se anota lo que de verdad ha quedado escrito.
+            if (tag.InitialKey == key) log["Key"] = Pipeline.FieldChange.Str(claveActual, key);
         }
         return log;
     }
