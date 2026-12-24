@@ -460,6 +460,31 @@ public class VolumenRevisionFinalTests : IDisposable
         Assert.Equal(0, enLaInterfaz);
     }
 
+    // Cancelar decía «0 grabaciones analizadas» con miles ya medidas y guardadas: parecía trabajo
+    // perdido. La tabla sigue sin enseñarse a medias: su referencia saldría de una parte de la música.
+    [Fact]
+    public async Task Al_cancelar_el_analisis_se_dice_cuantas_quedan_medidas()
+    {
+        Tono(Path.Combine(Musica, "a.wav"), 0.3);
+        Tono(Path.Combine(Musica, "b.wav"), 0.3);
+        var biblioteca = new LibraryStore(new AppConfig { Folders = new List<string> { Musica } }, () => { },
+                                          new ScanCache(Path.Combine(Datos, "scan.json")));
+        await biblioteca.ScanAsync();
+        var log = new Logger();
+        var motor = MotorDePrueba.Crear(Datos, log, biblioteca);
+        var vm = new LoudnessViewModel(motor);
+        Assert.True(motor.Loudness.Measure(Path.Combine(Musica, "a.wav"))?.Ok);   // la que dio tiempo a medir
+        log.OnLog += e => { if (e.Message.StartsWith("Volumen: midiendo", StringComparison.Ordinal)) vm.CancelCommand.Execute(null); };
+
+        await vm.MeasureCommand.ExecuteAsync(null);
+
+        Assert.Equal("Análisis cancelado: 1 grabación medida y guardada; pulsa Analizar para seguir.", vm.Status);
+        Assert.Empty(vm.Rows);
+        Assert.Equal("Análisis cancelado: 70 grabaciones medidas y guardadas; pulsa Analizar para seguir.",
+                     AjusteVolumenSeleccion.TextoAnalisisCancelado(70));
+        Assert.Equal("Análisis cancelado antes de medir ninguna grabación.", AjusteVolumenSeleccion.TextoAnalisisCancelado(0));
+    }
+
     // Lo mismo al fallar a mitad del ajuste: la tabla se rehacía leyendo cada medida en el hilo de la
     // interfaz, cuando en el camino normal ya se leían fuera.
     [Fact]

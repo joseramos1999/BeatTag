@@ -402,11 +402,12 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
         _cts = new CancellationTokenSource();
         Progress = 0;
         _engine.ReleaseAudio();   // no conviene medir mientras suena algo
+        var rutas = new List<string>();
         try
         {
             if (!_engine.Library.IsScanned) { Status = "Escaneando biblioteca…"; await _engine.Library.ScanAsync(); }
             var tracks = _engine.Library.Tracks.ToList();
-            var rutas = tracks.Select(t => t.FilePath).ToList();
+            rutas = tracks.Select(t => t.FilePath).ToList();
             _engine.Logger.Head($"Volumen: midiendo {rutas.Count} canciones (objetivo {Target:0.0} LUFS)");
 
             // Los mono medidos antes del mono doble se vuelven a medir; solo ellos (el resto de
@@ -461,7 +462,11 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
         }
         catch (OperationCanceledException)
         {
-            Status = Rows.Count == 1 ? "Análisis cancelado (1 grabación analizada)." : $"Análisis cancelado ({Rows.Count} grabaciones analizadas).";
+            // Se cuenta lo guardado y no las filas: la tabla se llena al terminar. No se enseña a medias,
+            // porque la referencia automática saldría solo de las primeras carpetas y «Ajustar volumen»
+            // llevaría las canciones a un nivel que cambia al acabar el análisis.
+            Status = AjusteVolumenSeleccion.TextoAnalisisCancelado(
+                (await MedidasGuardadasAsync(rutas)).Values.Count(m => m is { Ok: true }));
         }
         catch (Exception e)
         {

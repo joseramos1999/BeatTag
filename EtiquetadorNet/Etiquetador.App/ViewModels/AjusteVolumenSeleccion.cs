@@ -336,6 +336,15 @@ public static class AjusteVolumenSeleccion
                _ => $" En este sistema solo se miden archivos {AudioSamples.FormatosFueraDeWindows}: {noAdmitidas} archivos de otros formatos quedan sin medir.",
            };
 
+    /// <summary>Al cancelar el análisis: cuántas quedan medidas, porque el siguiente sigue desde ahí.</summary>
+    public static string TextoAnalisisCancelado(int medidas)
+        => medidas switch
+        {
+            0 => "Análisis cancelado antes de medir ninguna grabación.",
+            1 => "Análisis cancelado: 1 grabación medida y guardada; pulsa Analizar para seguir.",
+            _ => $"Análisis cancelado: {medidas} grabaciones medidas y guardadas; pulsa Analizar para seguir.",
+        };
+
     /// <summary>Al terminar de analizar, si hubo que volver a medir grabaciones mono.</summary>
     public static string TextoMonoMedidas(int n)
         => n == 1
