@@ -23,8 +23,8 @@ public class EscrituraDeEtiquetasTests : IDisposable
         return p;
     }
 
-    /// <summary>Un OGG o un Opus de verdad (0,3 s de silencio hechos con ffmpeg).</summary>
-    private string Xiph(string extension)
+    /// <summary>Un OGG, un Opus o un WMA de verdad (0,3 s de silencio hechos con ffmpeg).</summary>
+    private string Silencio(string extension)
     {
         var p = Path.Combine(_dir, "a" + extension);
         File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "silencio" + extension), p, true);
@@ -99,7 +99,7 @@ public class EscrituraDeEtiquetasTests : IDisposable
     [InlineData(".ogg")]
     public async Task El_mismo_anio_no_recorta_la_fecha_completa(string extension)
     {
-        var p = extension == ".mp3" ? Mp3() : Xiph(extension);
+        var p = extension == ".mp3" ? Mp3() : Silencio(extension);
         Escribir(p, f =>
         {
             f.Tag.Title = "viejo";
@@ -154,7 +154,7 @@ public class EscrituraDeEtiquetasTests : IDisposable
     [InlineData(".opus")]
     public async Task En_ogg_y_opus_se_escriben_se_leen_y_se_deshacen_tonalidad_remixer_e_isrc(string extension)
     {
-        var p = Xiph(extension);
+        var p = Silencio(extension);
         Assert.Null(LibraryScanner.ReadTrack(p).Key);
 
         // Tonalidad: importación de rekordbox, lectura de la biblioteca y copia de etiquetas de la Bandeja.
@@ -211,11 +211,22 @@ public class EscrituraDeEtiquetasTests : IDisposable
         return (x.GetFirstField("REMIXEDBY"), x.GetFirstField("ISRC"), x.GetFirstField("INITIALKEY"));
     }
 
+    // TagLib no guarda la tonalidad en WMA y no avisa: la importación la daba por escrita, y repetirla
+    // volvía a escribir el archivo.
+    [Fact]
+    public void En_wma_no_se_da_por_escrita_una_tonalidad_que_no_queda()
+    {
+        var p = Silencio(".wma");
+        Assert.Equal(new[] { "Bpm" }, TagEditor.ImportBpmKey(p, 128, "8A", overwrite: true).Keys);
+        Assert.Equal((128u, null), (LibraryScanner.ReadTrack(p).Bpm, LibraryScanner.ReadTrack(p).Key));
+        Assert.Empty(TagEditor.ImportBpmKey(p, 128, "8A", overwrite: true));
+    }
+
     // Lo escaneado por una versión anterior quedó guardado sin tonalidad: se relee, una sola vez.
     [Fact]
     public void Un_ogg_guardado_sin_tonalidad_se_relee_una_vez()
     {
-        var p = Xiph(".ogg");
+        var p = Silencio(".ogg");
         Escribir(p, f => { ((TagLib.Ogg.XiphComment)f.GetTag(TagLib.TagTypes.Xiph)).SetField("INITIALKEY", "8A"); f.Tag.BeatsPerMinute = 128; });
         var fi = new FileInfo(p);
         var archivo = Path.Combine(_dir, "scan.json");
