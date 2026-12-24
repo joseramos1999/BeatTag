@@ -18,7 +18,7 @@ public static class Tagging
         string? carpetaPortadas = null)
     {
         // Con «using»: si algo falla a mitad, el archivo no se queda abierto (y bloqueado en Windows).
-        using var f = AbrirParaEscribir(info.FilePath);
+        using var f = AbrirParaEscribir(info.FilePath, coverPic?.Data?.Count ?? 0);
         var tag = f.Tag;
         var log = new Dictionary<string, FieldChange>();
 
@@ -117,15 +117,33 @@ public static class Tagging
     /// se rechaza con un texto claro (<see cref="LectorAiff.TextoNoSeEscribe"/>): antes llegaba a la
     /// lista de Enriquecer el «File form type is not AIFF» de TagLib, en inglés y sin decir qué hacer.
     /// Lo demás lanza lo mismo que TagLib.
+    ///
+    /// Con el disco casi lleno también se rechaza. TagLib hace sitio a la etiqueta moviendo el audio
+    /// dentro del propio archivo: si el disco se llena a mitad, el guardado falla y la canción pierde el
+    /// final sin copia de la que recuperarlo. MEDIDO en canciones de 60 s con una carátula de 200 KB y
+    /// el disco lleno (simulado): el MP3 se quedaba en 54,9 s, el FLAC en 56,9 y el OGG en 30,4.
     /// </summary>
-    public static TagLib.File AbrirParaEscribir(string ruta)
+    /// <param name="crece">Bytes que se van a añadir y pueden pasar del margen (una carátula).</param>
+    public static TagLib.File AbrirParaEscribir(string ruta, long crece = 0)
     {
+        long libre;
+        try { libre = EspacioLibre(ruta); }
+        catch { libre = long.MaxValue; }   // no se puede consultar (una carpeta de red): se sigue
+        if (libre < MargenDeEspacio + crece)
+            throw new IOException($"No hay espacio suficiente en el disco (quedan {libre / (1024 * 1024)} MB libres). Las etiquetas no se han cambiado.");
+
         try { return TagLib.File.Create(ruta); }
         catch (Exception e) when (e is not IOException and not UnauthorizedAccessException && LectorAiff.EsAifc(ruta))
         {
             throw new NotSupportedException(LectorAiff.TextoNoSeEscribe, e);
         }
     }
+
+    /// <summary>Lo que debe quedar libre para escribir: más de lo que crece cualquier etiqueta normal.</summary>
+    internal const long MargenDeEspacio = 20L * 1024 * 1024;
+
+    /// <summary>Bytes libres en el disco de un archivo. Las pruebas ponen aquí un disco lleno.</summary>
+    internal static Func<string, long> EspacioLibre = ruta => new DriveInfo(ruta).AvailableFreeSpace;
 
     /// <summary>Clave del ISRC en el manifiesto de deshacer (la restaura UndoEngine).</summary>
     public const string IsrcField = "Isrc";
