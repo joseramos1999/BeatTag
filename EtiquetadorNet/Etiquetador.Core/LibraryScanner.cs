@@ -177,8 +177,16 @@ public static class LibraryScanner
     }
 
     /// <summary>Lee un archivo con TagLib; si falla, devuelve un Track solo con la ruta.</summary>
-    public static Track ReadTrack(string path)
+    public static Track ReadTrack(string path) => ReadTrack(path, out _);
+
+    /// <param name="path">El archivo.</param>
+    /// <param name="pasajero">
+    /// No se ha podido abrir: lo tiene otro programa, no está o el disco no responde. No dice nada de la
+    /// canción, a diferencia de un archivo dañado o de un formato no admitido, que darían siempre lo mismo.
+    /// </param>
+    internal static Track ReadTrack(string path, out bool pasajero)
     {
+        pasajero = false;
         try
         {
             using var file = TagLib.File.Create(path);
@@ -198,11 +206,12 @@ public static class LibraryScanner
                 Channels = file.Properties.AudioChannels,
             };
         }
-        catch
+        catch (Exception e)
         {
             // TagLib no abre los AIFF-C de macOS («File form type is not AIFF»): sin esto entraban sin
             // duración ni calidad, y Duplicados y Sustituir no los tenían en cuenta (ver LectorAiff).
             if (LectorAiff.EsAiff(path) && LectorAiff.LeerPista(path) is { } aifc) return aifc;
+            pasajero = e is UnauthorizedAccessException or IOException and not EndOfStreamException;   // el fin de archivo es de uno cortado
             return new Track { FilePath = path };
         }
     }

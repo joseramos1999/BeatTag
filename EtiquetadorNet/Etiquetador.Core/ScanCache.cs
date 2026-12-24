@@ -43,7 +43,18 @@ public sealed class ScanCache
         /// </summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool Bi { get; set; }
+
+        /// <summary>
+        /// Se leyó y no dio nada (ver <see cref="Vacia"/>): un archivo dañado. Las guardadas antes de
+        /// distinguirlo de uno bloqueado por otro programa no la llevan, y esas se releen, una vez. Sin la
+        /// marca, los dañados se releerían en cada escaneo y obligarían a reescribir entera la caché.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool Va { get; set; }
     }
+
+    /// <summary>Una entrada sin nada: ni título, ni artista, ni duración, ni frecuencia.</summary>
+    private static bool Vacia(Entry e) => e.Du == 0 && e.Sr == 0 && string.IsNullOrEmpty(e.Ti) && string.IsNullOrEmpty(e.Ar);
 
     /// <summary>
     /// Por encima de esto, un BPM guardado sin <see cref="Entry.Bi"/> no se da por bueno sin releerlo: un
@@ -86,7 +97,23 @@ public sealed class ScanCache
         Load();
     }
 
-    /// <summary>Devuelve el Track del archivo, desde caché si coincide fecha+tamaño; si no, lo lee y cachea.</summary>
+    /// <summary>La canción de una entrada. Un BPM que puede estar mal leído (ver <see cref="BpmDudoso"/>) no se enseña.</summary>
+    private static Track Pista(string path, Entry e) => new()
+    {
+        FilePath = path,
+        Title = e.Ti, Artist = e.Ar, Album = e.Al, Genre = e.Ge,
+        Year = e.Yr, Bpm = BpmDudoso(e) ? 0 : e.Bp, Key = e.Ke, DurationSeconds = e.Du,
+        Bitrate = e.Br, SampleRate = e.Sr, Channels = e.Ch,
+    };
+
+    /// <summary>
+    /// Devuelve el Track del archivo, desde caché si coincide fecha+tamaño; si no, lo lee y cachea.
+    ///
+    /// Si no se ha podido abrir (lo tiene otro programa, o el disco se ha desconectado), no se guarda nada
+    /// y se devuelve lo que hubiera: el siguiente escaneo lo vuelve a intentar. Antes se guardaba vacío con
+    /// la fecha y el tamaño buenos, y la canción seguía sin artista ni duración hasta que el archivo
+    /// cambiase; también encima de una entrada buena que solo se releía por el BPM.
+    /// </summary>
     public Track Read(string path)
     {
         long m = 0, s = 0;
@@ -101,17 +128,12 @@ public sealed class ScanCache
         Entry? e;
         lock (_cerrojo) _map.TryGetValue(path, out e);
         if (e != null && e.M == m && e.S == s && !(e.Sr == 0 && !e.La && LectorAiff.EsAiff(path))
-            && !BpmDudoso(e))
-            return new Track
-            {
-                FilePath = path,
-                Title = e.Ti, Artist = e.Ar, Album = e.Al, Genre = e.Ge,
-                Year = e.Yr, Bpm = e.Bp, Key = e.Ke, DurationSeconds = e.Du,
-                Bitrate = e.Br, SampleRate = e.Sr, Channels = e.Ch,
-            };
+            && !BpmDudoso(e) && !(Vacia(e) && !e.Va))
+            return Pista(path, e);
 
         // Leer el archivo, fuera del cerrojo: es lo que tarda.
-        var t = LibraryScanner.ReadTrack(path);
+        var t = LibraryScanner.ReadTrack(path, out var pasajero);
+        if (pasajero) return e != null ? Pista(path, e) : t;
         var nueva = new Entry
         {
             M = m, S = s, Ti = t.Title, Ar = t.Artist, Al = t.Album, Ge = t.Genre,
@@ -119,6 +141,7 @@ public sealed class ScanCache
             La = LectorAiff.EsAiff(path),   // ReadTrack ya prueba el lector de cabecera con los AIFF
             Bi = t.Bpm == 0 || t.Bpm > BpmAltoDudoso,   // y el BPM con BpmEtiqueta: ya no hay que releerlo
         };
+        nueva.Va = Vacia(nueva);
         lock (_cerrojo)
         {
             _map[path] = nueva;
@@ -167,15 +190,9 @@ public sealed class ScanCache
             {
                 var raiz = raizDe(path);
                 if (raiz == null) continue;
-                // Un BPM que puede estar mal leído (955 por «95.5») no se enseña mientras llega la
-                // comprobación, que lo relee (ver Read y BpmDudoso).
-                lista.Add(new Track
-                {
-                    FilePath = path, Folder = raiz,
-                    Title = e.Ti, Artist = e.Ar, Album = e.Al, Genre = e.Ge,
-                    Year = e.Yr, Bpm = BpmDudoso(e) ? 0 : e.Bp, Key = e.Ke, DurationSeconds = e.Du,
-                    Bitrate = e.Br, SampleRate = e.Sr, Channels = e.Ch,
-                });
+                var t = Pista(path, e);
+                t.Folder = raiz;
+                lista.Add(t);
             }
         }
         return lista;
