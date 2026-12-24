@@ -198,4 +198,22 @@ public static class GridBehaviors
         columna.Width = new DataGridLength(1, DataGridLengthUnitType.Auto);
         return true;
     }
+
+    /// <summary>
+    /// Quita de todas las tablas la barra horizontal que sobra (se llama una vez, al arrancar). El DataGrid
+    /// calcula si hace falta con el ancho que tenían las columnas antes de salir la barra vertical, y no lo
+    /// corrige hasta que se vuelve a medir: quedaba una barra de 20 píxeles encima de la última fila.
+    /// </summary>
+    public static void QuitarBarraSobrante()
+        => Visual.IsVisibleProperty.Changed.AddClassHandler<ScrollBar>((barra, _) =>
+        {
+            if (barra is not { IsVisible: true, Name: "PART_HorizontalScrollbar", TemplatedParent: DataGrid tabla }) return;
+            // Con Post: dentro del mismo diseño, volver a pedir la medida no cambia nada.
+            tabla.Dispatcher.Post(() =>
+            {
+                // Una página oculta no se mide: la barra se quita ya y, si hace falta, sale al volver a ella.
+                if (!tabla.IsEffectivelyVisible) barra.IsVisible = false;
+                tabla.InvalidateMeasure();
+            });
+        });
 }
