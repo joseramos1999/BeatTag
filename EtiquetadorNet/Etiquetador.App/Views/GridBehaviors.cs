@@ -72,8 +72,9 @@ public static class GridBehaviors
     }
 
     /// <summary>
-    /// Recuerda el ancho de las columnas que el usuario ajusta a mano: al soltar el ratón se guarda,
-    /// y al abrir la tabla se restaura. Así no hay que recolocarlas en cada sesión.
+    /// Recuerda el ancho de cada columna que el usuario ajusta a mano, moviendo su borde o con doble clic
+    /// en su cabecera, y lo restaura al abrir la tabla. Solo el de esa columna: las demás siguen
+    /// repartiéndose el sitio que queda, también en una ventana de otro tamaño.
     /// Se identifica cada tabla por <paramref name="tableId"/> y cada columna por su cabecera.
     /// </summary>
     public static void RememberColumnWidths(DataGrid? grid, string tableId, AppConfig config, Action saveConfig)
@@ -86,80 +87,90 @@ public static class GridBehaviors
         // ignoran de una vez, sin tener que tocar la configuración del usuario por fuera.
         tableId += "/v2";
 
-        // Restaurar lo guardado. Si el usuario ya colocó las columnas a su gusto, manda su elección
-        // sobre el reparto del XAML (columnas «*» con su ancho mínimo), que es el que llena la ventana.
         if (config.ColumnWidths.TryGetValue(tableId, out var saved))
         {
             foreach (var col in grid.Columns)
             {
                 var key = col.Header?.ToString();
-                if (key != null && saved.TryGetValue(key, out var w) && w > 20)
-                    col.Width = new DataGridLength(w, DataGridLengthUnitType.Pixel);
+                if (key != null && saved.TryGetValue(key, out var w) && w > 20) FijarAncho(col, w);
             }
         }
 
-        // Se guarda solo si el usuario ha MOVIDO de verdad un borde: se anotan los anchos al pulsar
-        // y se comparan al soltar. Antes se guardaba en cualquier clic sobre la tabla, de modo que
-        // pinchar una fila fijaba los anchos de ese momento como si fueran una preferencia, y a
-        // partir de ahí la tabla ya no volvía a ajustarse sola.
-        Dictionary<string, double>? alPulsar = null;
+        // Con alguna columna «*», el DataGrid reparte el ancho de la ventana: una columna solo crece si otra
+        // cede, y cuando la tabla no cabe no deja mover ningún borde. Mientras el puntero está en la
+        // cabecera, todas tienen su ancho fijo y el borde va donde se lleve; al soltarlo se fija esa
+        // columna y las demás vuelven a repartirse lo que queda.
+        var reparto = new Dictionary<DataGridColumn, (DataGridLength Ancho, double Minimo, double Medida)>();
 
-        grid.AddHandler(InputElement.PointerPressedEvent, (s, _) =>
+        void Soltar(DataGridColumn? menos = null)
         {
-            alPulsar = AnchosActuales(grid);
-        }, RoutingStrategies.Bubble, handledEventsToo: true);
+            if (reparto.Count > 0) return;
+            // Una columna sin MinWidth propio dice 0, aunque rija el de la tabla.
+            foreach (var c in grid.Columns.Where(c => c.IsVisible)) reparto[c] = (c.Width, c.MinWidth > 0 ? c.MinWidth : grid.MinColumnWidth, c.ActualWidth);
+            // Primero todos los anchos y luego los mínimos: mientras quede una «*», bajar un mínimo mueve las demás.
+            foreach (var (c, antes) in reparto) if (c != menos) c.Width = new DataGridLength(antes.Medida);
+            foreach (var (c, antes) in reparto) c.MinWidth = Math.Min(30, antes.Medida);
+        }
 
-        grid.AddHandler(InputElement.PointerReleasedEvent, (s, _) =>
+        void Recoger()
         {
-            try
-            {
-                var anchos = AnchosActuales(grid);
-                if (anchos.Count == 0) return;
-                if (alPulsar == null || SameWidths(alPulsar, anchos)) return;   // no hubo redimensión
-                if (config.ColumnWidths.TryGetValue(tableId, out var prev) && SameWidths(prev, anchos)) return;
-                config.ColumnWidths[tableId] = anchos;
-                saveConfig();
-            }
-            catch { /* recordar anchos nunca debe molestar */ }
-            finally { alPulsar = null; }
-        }, RoutingStrategies.Bubble, handledEventsToo: true);
+            var movida = reparto.Where(r => Math.Abs(r.Key.ActualWidth - r.Value.Medida) >= 1).Select(r => r.Key).FirstOrDefault();
+            if (movida != null) FijarAncho(movida, Math.Round(movida.ActualWidth));
+            foreach (var (c, antes) in reparto) if (c != movida) c.MinWidth = antes.Minimo;
+            foreach (var (c, antes) in reparto) if (c != movida) c.Width = antes.Ancho;
+            reparto.Clear();
 
-        // El auto-ajuste por doble clic también es una decisión del usuario y debe recordarse, pero
-        // ocurre DESPUÉS de soltar el ratón, así que la comparación de arriba no lo ve. Además el
-        // ancho resultante no se conoce hasta que la tabla se rediseña, de ahí la espera.
+            if (movida?.Header?.ToString() is not { } key || movida.ActualWidth <= 20) return;
+            var anchos = config.ColumnWidths.TryGetValue(tableId, out var prev) ? new Dictionary<string, double>(prev) : new();
+            anchos[key] = movida.ActualWidth;
+            config.ColumnWidths[tableId] = anchos;
+            try { saveConfig(); } catch { /* recordar anchos nunca debe molestar */ }
+        }
+
+        void Seguir(object? s, PointerEventArgs e)
+        {
+            if (Cabecera(e.Source) != null) Soltar();
+            else if (!e.GetCurrentPoint(grid).Properties.IsLeftButtonPressed) Recoger();
+        }
+
+        // Al bajar, antes de que la cabecera decida si el borde se puede mover.
+        grid.AddHandler(InputElement.PointerMovedEvent, Seguir, RoutingStrategies.Tunnel);
+        grid.AddHandler(InputElement.PointerPressedEvent, Seguir, RoutingStrategies.Tunnel);
+        grid.AddHandler(InputElement.PointerReleasedEvent, (_, _) => Recoger(), RoutingStrategies.Bubble, handledEventsToo: true);
+        grid.PointerExited += (_, e) => { if (!e.GetCurrentPoint(grid).Properties.IsLeftButtonPressed) Recoger(); };
+
+        // El ajuste al contenido por doble clic (AutoFitOnHeaderDoubleTap) también se recuerda. Su ancho no
+        // se conoce hasta que la tabla se vuelve a medir, de ahí la espera.
         grid.DoubleTapped += (_, e) =>
         {
-            if (e.Source is not Control c || c.FindAncestorOfType<DataGridColumnHeader>() is null) return;
+            if (ColumnaDeCabecera(grid, e.Source) is not { } columna) return;
+            Soltar(menos: columna);
             void TrasAjustar(object? s, EventArgs _)
             {
                 grid.LayoutUpdated -= TrasAjustar;
-                try
-                {
-                    var anchos = AnchosActuales(grid);
-                    if (anchos.Count == 0) return;
-                    if (config.ColumnWidths.TryGetValue(tableId, out var prev) && SameWidths(prev, anchos)) return;
-                    config.ColumnWidths[tableId] = anchos;
-                    saveConfig();
-                }
-                catch { }
+                Recoger();
             }
             grid.LayoutUpdated += TrasAjustar;
         };
     }
 
-    private static Dictionary<string, double> AnchosActuales(DataGrid grid)
+    // El mínimo es también ese ancho: si no, cuando la tabla no cabe, el DataGrid la encoge para hacer
+    // sitio. Después del ancho: al revés, al abrir encogía las demás.
+    private static void FijarAncho(DataGridColumn columna, double ancho)
     {
-        var anchos = new Dictionary<string, double>();
-        foreach (var col in grid.Columns)
-        {
-            var key = col.Header?.ToString();
-            if (key != null && col.ActualWidth > 20) anchos[key] = Math.Round(col.ActualWidth);
-        }
-        return anchos;
+        columna.Width = new DataGridLength(ancho);
+        columna.MinWidth = ancho;
     }
 
-    private static bool SameWidths(Dictionary<string, double> a, Dictionary<string, double> b)
-        => a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var v) && Math.Abs(v - kv.Value) < 1);
+    private static DataGridColumnHeader? Cabecera(object? origen)
+        => (origen as Control)?.FindAncestorOfType<DataGridColumnHeader>(includeSelf: true);
+
+    // DataGridColumnHeader no expone su columna públicamente, pero su contenido es la cabecera
+    // declarada en el XAML, y dentro de una tabla no se repiten.
+    private static DataGridColumn? ColumnaDeCabecera(DataGrid grid, object? origen)
+        => Cabecera(origen)?.Content?.ToString() is { } texto
+            ? grid.Columns.FirstOrDefault(col => col.Header?.ToString() == texto)
+            : null;
 
     /// <summary>
     /// Doble clic en una cabecera: auto-ajusta al contenido SOLO esa columna. Antes las ajustaba
@@ -167,19 +178,7 @@ public static class GridBehaviors
     /// </summary>
     public static bool AutoFitOnHeaderDoubleTap(object? sender, TappedEventArgs e)
     {
-        if (sender is not DataGrid grid) return false;
-        if (e.Source is not Control c) return false;
-        var cabecera = c.FindAncestorOfType<DataGridColumnHeader>();
-        if (cabecera is null) return false;
-
-        // DataGridColumnHeader no expone su columna públicamente, pero su contenido es la cabecera
-        // declarada en el XAML, y dentro de una tabla no se repiten.
-        var texto = cabecera.Content?.ToString();
-        var columna = texto == null
-            ? null
-            : grid.Columns.FirstOrDefault(col => col.Header?.ToString() == texto);
-
-        if (columna == null) return false;
+        if (sender is not DataGrid grid || ColumnaDeCabecera(grid, e.Source) is not { } columna) return false;
         columna.Width = new DataGridLength(1, DataGridLengthUnitType.Auto);
         return true;
     }

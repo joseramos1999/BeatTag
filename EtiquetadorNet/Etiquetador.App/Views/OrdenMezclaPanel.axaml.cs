@@ -12,11 +12,7 @@ public partial class OrdenMezclaPanel : UserControl
     {
         InitializeComponent();
         // Recuerda los anchos de su tabla aparte de los de la lista: las columnas son otras.
-        AttachedToVisualTree += (_, _) =>
-        {
-            var engine = Services.AppEngine.Current;
-            if (engine != null) GridBehaviors.RememberColumnWidths(TablaMezcla, "OrdenMezclaLista", engine.Config, engine.SaveConfig);
-        };
+        GridBehaviors.EnableWidthMemory(this, "OrdenMezclaLista");
     }
 
     private void Grid_DoubleTapped(object? sender, TappedEventArgs e) => GridBehaviors.AutoFitOnHeaderDoubleTap(sender, e);

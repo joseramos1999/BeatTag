@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Xml.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.LogicalTree;
 using Etiquetador.App.Services;
 using Etiquetador.App.ViewModels;
@@ -80,6 +81,69 @@ public class VistasTests : IDisposable
 
         Assert.Contains(control.GetLogicalDescendants().OfType<DataGrid>().SelectMany(t => t.Columns),
                         c => c.Header?.ToString() == columna && c.Width is { IsAbsolute: true, Value: 333 });
+    }
+
+    // Con el resto de columnas también fijadas, la tabla dejaba de adaptarse a otra ventana; y si no cabía,
+    // no se podía mover ningún borde: el DataGrid no lo permite mientras quede una columna «*».
+    [Fact]
+    public void Mover_un_borde_guarda_solo_esa_columna_y_las_demas_siguen_repartiendose_el_ancho()
+    {
+        var estrella = new DataGridLength(2, DataGridLengthUnitType.Star);
+        var tabla = new DataGrid
+        {
+            MinColumnWidth = 70,
+            Columns =
+            {
+                new DataGridTextColumn { Header = "Archivo", Width = estrella, MinWidth = 100 },
+                new DataGridTextColumn { Header = "Año", Width = new DataGridLength(80), MinWidth = 60 },
+                new DataGridTextColumn { Header = "Título", Width = estrella },   // el mínimo es el de la tabla
+            },
+        };
+        var cabecera = new DataGridColumnHeader { Content = "Año" };
+        Hijos(tabla).Add(cabecera);
+        var guardados = 0;
+        GridBehaviors.RememberColumnWidths(tabla, "Prueba", _motor.Config, () => guardados++);
+
+        // Un clic en la cabecera, para ordenar, no guarda nada.
+        cabecera.RaiseEvent(Pulsar(cabecera));
+        Assert.DoesNotContain(tabla.Columns, c => c.Width.IsStar || c.MinWidth > 30);
+        cabecera.RaiseEvent(Soltar(cabecera));
+        Assert.Equal(0, guardados);
+
+        cabecera.RaiseEvent(Pulsar(cabecera));
+        tabla.Columns[1].Width = new DataGridLength(140);
+        cabecera.RaiseEvent(Soltar(cabecera));
+
+        Assert.Equal(1, guardados);
+        Assert.Equal(new() { ["Año"] = 140 }, _motor.Config.ColumnWidths["Prueba/v2"]);
+        Assert.Equal((140, 140), (tabla.Columns[1].Width.Value, tabla.Columns[1].MinWidth));   // con un mínimo menor, encogería cuando la tabla no cabe
+        Assert.All([tabla.Columns[0], tabla.Columns[2]], c => Assert.True(c.Width is { IsStar: true, Value: 2 }));
+        Assert.Equal((100, 70), (tabla.Columns[0].MinWidth, tabla.Columns[2].MinWidth));
+    }
+
+    private static IList<Visual> Hijos(Visual v)
+        => (IList<Visual>)typeof(Visual).GetProperty("VisualChildren", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(v)!;
+
+    private static PointerPressedEventArgs Pulsar(Control c) => new(c, new Avalonia.Input.Pointer(1, PointerType.Mouse, true), c, default, 0,
+        new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None);
+
+    private static PointerReleasedEventArgs Soltar(Control c) => new(c, new Avalonia.Input.Pointer(1, PointerType.Mouse, true), c, default, 0,
+        new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left);
+
+    // La Ayuda dice que el ancho ajustado se recuerda, sin distinguir tablas.
+    [Fact]
+    public void Todas_las_tablas_recuerdan_sus_anchos_desde_que_se_crea_la_vista()
+    {
+        foreach (var archivo in Directory.GetFiles(Carpeta("Views"), "*.axaml"))
+        {
+            var tablas = XDocument.Load(archivo).Descendants(Av + "DataGrid").Count();
+            if (tablas == 0) continue;
+            var codigo = File.ReadAllText(archivo + ".cs");
+            var llamadas = codigo.Split("GridBehaviors.EnableWidthMemory(").Length - 1;
+            var todas = codigo.Contains("foreach (var tabla in ") && codigo.Contains("GridBehaviors.EnableWidthMemory(tabla, ");
+
+            Assert.True(todas || llamadas == tablas, $"{Path.GetFileName(archivo)}: {tablas} tablas y {llamadas} llamadas a EnableWidthMemory");
+        }
     }
 
     // Diecisiete columnas no caben en una ventana normal. Con algún ancho «*» la tabla llena la ventana si
