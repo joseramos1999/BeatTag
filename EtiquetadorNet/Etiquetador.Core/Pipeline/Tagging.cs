@@ -17,6 +17,14 @@ public static class Tagging
     public static Dictionary<string, FieldChange> ApplyTags(ProcessResult info, bool overwrite, FieldFlags fields, TagLib.Picture? coverPic,
         string? carpetaPortadas = null)
     {
+        var anioValido = TextUtils.Rx(@"^\d{4}$").IsMatch(info.Year);
+        // Un año o un BPM escritos a mano que no se entienden: no se escribe nada y se dice, como en el
+        // Editor. Descartarlos en silencio daba la canción por aplicada sin ellos.
+        if (fields.Year && info.Year.Length > 0 && !anioValido && info.EsEditado(nameof(info.Year)))
+            throw new FormatException($"No se ha escrito nada: el año «{info.Year}» no es válido. Escribe uno de cuatro cifras, como 2004, o deja la celda vacía.");
+        if (fields.Bpm && info.Bpm.Length > 0 && BpmEtiqueta.DeTexto(info.Bpm) == 0 && info.EsEditado(nameof(info.Bpm)))
+            throw new FormatException($"No se ha escrito nada: el BPM «{info.Bpm}» no es válido. Escribe uno como 128 o 127,5, o deja la celda vacía.");
+
         // Con «using»: si algo falla a mitad, el archivo no se queda abierto (y bloqueado en Windows).
         using var f = AbrirParaEscribir(info.FilePath, coverPic?.Data?.Count ?? 0);
         var tag = f.Tag;
@@ -39,7 +47,7 @@ public static class Tagging
         }
         // El mismo año no se reescribe: TagLib dejaría una fecha completa («2019-05-23») en «2019», y
         // deshacer solo puede devolver el año.
-        if (fields.Year && TextUtils.Rx(@"^\d{4}$").IsMatch(info.Year) && (Pisa(nameof(info.Year)) || tag.Year == 0)
+        if (fields.Year && anioValido && (Pisa(nameof(info.Year)) || tag.Year == 0)
             && uint.Parse(info.Year) is var ny && ny != tag.Year)
         {
             log["Year"] = FieldChange.Num(tag.Year, ny);
@@ -64,9 +72,11 @@ public static class Tagging
             // porque es la misma información: si el título no se escribe, esto tampoco.
             // Sale de RemixerTag y no de Remixer: lo que guardó en la caché una versión anterior no
             // lo trae, y su Remixer en bruto no debe acabar en el tag (ver ProcessResult.RemixerTag).
+            // Si el usuario ha corregido el título y ya no lo nombra, ha descartado esa versión.
             var remixer = info.RemixerTag ?? "";
             var conRemixer = SinAgrupar(tag);
-            if (remixer.Length > 0 && (overwrite || string.IsNullOrEmpty(conRemixer.RemixedBy)))
+            if (remixer.Length > 0 && (overwrite || string.IsNullOrEmpty(conRemixer.RemixedBy))
+                && (!info.EsEditado(nameof(info.Title)) || info.Title.Contains(remixer, StringComparison.OrdinalIgnoreCase)))
             {
                 var antes = conRemixer.RemixedBy ?? "";
                 conRemixer.RemixedBy = remixer;

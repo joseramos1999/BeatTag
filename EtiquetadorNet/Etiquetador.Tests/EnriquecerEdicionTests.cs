@@ -91,8 +91,48 @@ public class EnriquecerEdicionTests : IDisposable
         Assert.Equal("titi | bad bunny | un verano | Latin | 2020 | 100", Etiquetas("a.mp3"));
     });
 
+    // Lo que no se entiende se descartaba en silencio, y la canción se daba por aplicada sin ello.
+    [Fact]
+    public Task Un_anio_o_un_bpm_que_no_se_entienden_no_se_dan_por_aplicados() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var (vm, motor) = await MontarAsync("a.mp3", "b.mp3", "c.mp3");
+        (Fila(vm, "a.mp3").Year, Fila(vm, "a.mp3").Bpm) = ("2021 ", " 128");   // con un espacio al pegar
+        Fila(vm, "b.mp3").Year = "21";
+        Fila(vm, "c.mp3").Bpm = "128 bpm";
+
+        await vm.AplicarMarcadasAsync(soloVisibles: false);
+
+        Assert.StartsWith("Aplicados 1 de 3.", vm.Status);
+        Assert.Equal("titi | bad bunny | un verano | Latin | 2021 | 128", Etiquetas("a nueva.mp3"));
+        Assert.StartsWith("⚠ No se ha escrito nada: el año «21» no es válido.", Fila(vm, "b.mp3").RowStatus);
+        Assert.StartsWith("⚠ No se ha escrito nada: el BPM «128 bpm» no es válido.", Fila(vm, "c.mp3").RowStatus);
+        Assert.Equal(new[] { "a nueva.mp3", "b.mp3", "c.mp3" }, EnDisco());
+        Assert.Equal("titi | bad bunny | un verano | Latin | 2020 | 100", Etiquetas("b.mp3"));
+
+        // Con el campo desactivado en Opciones no se iba a escribir: no estorba.
+        vm.WriteYear = false;
+        await vm.AplicarMarcadasAsync(soloVisibles: false);
+        Assert.Equal(new[] { "a nueva.mp3", "b nueva.mp3", "c.mp3" }, EnDisco());
+    });
+
+    // La caché guardaba lo escrito a mano como si lo hubiera propuesto el catálogo.
+    [Fact]
+    public Task Un_intento_fallido_no_cambia_la_propuesta_guardada() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var (vm, motor) = await MontarAsync("a.mp3");
+        var fila = Fila(vm, "a.mp3");
+        (fila.Title, fila.New) = ("A MANO", "un/nombre imposible.mp3");
+        await vm.AplicarMarcadasAsync(soloVisibles: false);
+        Assert.StartsWith("⚠", fila.RowStatus);
+
+        Assert.Equal("", motor.Analysis.Save());
+        var guardada = new AnalysisCache(motor.Paths.AnalysisCachePath).Get(Ruta("a.mp3"), motor.BuildOptions().Signature())!;
+
+        Assert.Equal(("a nueva", "a nueva.mp3", null), (guardada.Title, guardada.New, guardada.Editados));
+    });
+
     // El primer intento no pasa de validar el nombre: al corregirlo y volver a aplicar, el título
-    // sigue contando como escrito a mano aunque la propuesta ya se quedara con él.
+    // sigue contando como escrito a mano.
     [Fact]
     public Task Lo_escrito_a_mano_sigue_valiendo_en_el_segundo_intento() => UnSoloHilo.Ejecutar(async () =>
     {

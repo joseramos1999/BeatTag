@@ -45,13 +45,15 @@ public sealed class ProcessResult
 
     /// <summary>
     /// Los campos que el usuario ha escrito a mano en la tabla («Title», «Year»…), o null. Se escriben
-    /// aunque el archivo ya tenga esa etiqueta y «Sobrescribir» esté desactivado (ver Tagging). Se
-    /// guarda en la caché junto al valor: si aplicar falla, en otra sesión sigue siendo lo que escribió.
+    /// aunque el archivo ya tenga esa etiqueta y «Sobrescribir» esté desactivado (ver Tagging). Solo los
+    /// lleva la copia que se aplica (PreviewRow.ParaAplicar), nunca la propuesta de la caché.
     /// </summary>
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [System.Text.Json.Serialization.JsonIgnore]
     public HashSet<string>? Editados { get; set; }
 
     public bool EsEditado(string campo) => Editados?.Contains(campo) == true;
+
+    public ProcessResult Copia() => (ProcessResult)MemberwiseClone();
 
     public bool Found { get; set; }
     public bool GenreOnly { get; set; }

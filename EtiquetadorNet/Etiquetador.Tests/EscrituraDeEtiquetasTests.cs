@@ -183,6 +183,20 @@ public class EscrituraDeEtiquetasTests : IDisposable
         Assert.Equal((null, null, null), Leer(p, DeXiph));
     }
 
+    // Quitar del título un remix equivocado escribía igualmente su autor en el campo Remixer.
+    [Theory]
+    [InlineData("Losing It", null)]
+    [InlineData("Losing It (BAYNE Edit)", "Bayne")]
+    public void Un_titulo_corregido_que_ya_no_nombra_al_remixer_no_lo_escribe(string titulo, string? remixer)
+    {
+        var p = Mp3();
+        Escribir(p, f => f.Tag.Title = "titi");
+
+        Tagging.ApplyTags(new ProcessResult { FilePath = p, Title = titulo, RemixerTag = "Bayne", Editados = new() { "Title" } }, false, Todos, null);
+
+        Assert.Equal((titulo, remixer), Leer(p, f => (f.Tag.Title, f.Tag.RemixedBy)));
+    }
+
     private static (string?, string?, string?) DeXiph(TagLib.File f)
     {
         var x = (TagLib.Ogg.XiphComment)f.GetTag(TagLib.TagTypes.Xiph);

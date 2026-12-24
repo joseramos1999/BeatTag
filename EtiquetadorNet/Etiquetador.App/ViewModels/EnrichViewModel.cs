@@ -97,28 +97,33 @@ public partial class PreviewRow : ObservableObject, IFilaBuscable
     }
 
     /// <summary>¿Ha escrito el usuario algo en las celdas que no esté aplicado todavía?</summary>
-    public bool Editada => Result.Editados != null || CeldasCambiadas().Any();
+    public bool Editada => Escritos().Any();
 
-    private IEnumerable<string> CeldasCambiadas()
+    /// <summary>Los campos que el usuario ha escrito en las celdas.</summary>
+    private IEnumerable<string> Escritos()
         => new (string Campo, string? Celda, string? Propuesto)[]
         {
             (nameof(New), New, Result.New),
             (nameof(Title), Title, Result.Title), (nameof(Artist), Artist, Result.Artist), (nameof(Album), Album, Result.Album),
             (nameof(Genre), Genre, Result.Genre), (nameof(Year), Year, Result.Year), (nameof(Bpm), Bpm, Result.Bpm),
-        }.Where(c => (c.Celda ?? "") != (c.Propuesto ?? "")).Select(c => c.Campo);
+        }.Where(c => Limpio(c.Celda) != Limpio(c.Propuesto)).Select(c => c.Campo);
+
+    private static string Limpio(string? celda) => (celda ?? "").Trim();
 
     /// <summary>
-    /// Copia los valores editados en la tabla al ProcessResult antes de aplicar, y anota cuáles son: lo
-    /// escrito a mano se escribe aunque la canción ya tenga esa etiqueta (ver Tagging.ApplyTags). Lo
-    /// anotado se acumula: tras un intento fallido la propuesta ya dice lo mismo que la celda.
+    /// La propuesta con lo que dicen las celdas, para aplicarla, y anotado qué ha escrito el usuario: eso se
+    /// escribe aunque la canción ya tenga esa etiqueta (ver Tagging.ApplyTags). Es una copia porque la del
+    /// análisis es la que está en la caché: si aplicar falla, no puede quedar allí lo escrito a mano como si
+    /// lo propusiera el catálogo.
     /// </summary>
-    public void SyncToResult()
+    public ProcessResult ParaAplicar()
     {
-        var cambiadas = CeldasCambiadas().ToList();
-        if (cambiadas.Count > 0) Result.Editados = new(cambiadas.Concat(Result.Editados ?? new()));
-        Result.New = New ?? "";
-        Result.Title = Title ?? ""; Result.Artist = Artist ?? ""; Result.Album = Album ?? "";
-        Result.Genre = Genre ?? ""; Result.Year = Year ?? ""; Result.Bpm = Bpm ?? "";
+        var r = Result.Copia();
+        r.Editados = Escritos().ToHashSet();
+        r.New = Limpio(New);
+        r.Title = Limpio(Title); r.Artist = Limpio(Artist); r.Album = Limpio(Album);
+        r.Genre = Limpio(Genre); r.Year = Limpio(Year); r.Bpm = Limpio(Bpm);
+        return r;
     }
 }
 
@@ -1004,8 +1009,8 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                 tocadas.Add(origen);
                 try
                 {
-                    row.SyncToResult();   // respeta lo editado en la tabla (nombre y tags)
-                    var res = await Task.Run(() => _engine.AplicarUnoAsync(row.Result, Overwrite, fields, CoverMode, png, undoFile, doneLog, ct, aplicada: true), ct);
+                    var info = row.ParaAplicar();   // respeta lo editado en la tabla (nombre y tags)
+                    var res = await Task.Run(() => _engine.AplicarUnoAsync(info, Overwrite, fields, CoverMode, png, undoFile, doneLog, ct, aplicada: true), ct);
                     tocadas.Add(res.FinalPath);
                     row.RowStatus = res is { TagOk: true, RenOk: true }
                         ? (res.UndoErr.Length > 0 ? "✔ aplicado (sin marcha atrás)" : "✔ aplicado")
