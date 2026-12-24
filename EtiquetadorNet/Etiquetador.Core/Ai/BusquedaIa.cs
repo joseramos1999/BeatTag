@@ -325,10 +325,10 @@ public static class BusquedaIa
 
     /// <summary>
     /// «Quita las que no pasen de 120» no pide «hasta 120»: ese «no» no se cuenta. Sí en «no me pongas salsa
-    /// que no soporto la bachata».
+    /// que no soporto la bachata» y donde lo de delante no niega: «al menos que no pase de 125».
     /// </summary>
-    private const string NoRepetido = @"(?:(?<!\b(?:" + Quitar + @"[a-z]*|(?:no|nunca|jamas) (?:(?:me|nos) )?(?:quier|quer|pon|met|pinch|hay)[a-z]*)(?: (?!(?:y|e|o|ni)\b)[a-z]+){0,3} que " +
-        @"|\b(?:sin|menos|salvo|excepto|fuera)(?: tod[oa]s?)?(?: l[oa]s?)?(?: temas?| canciones)? que )|(?=no (?:me|nos|quier|quer|soport|aguant)))";
+    private const string NoRepetido = @"(?:(?<!\b(?:(?<!\b(?:no|nunca|sin) (?:quiero )?)" + Quitar + @"(?!siv)[a-z]*|(?:no|nunca|jamas) (?:(?:me|nos) )?(?:quier|quer|pon|met|pinch|hay)[a-z]*(?! (?:mas que|solo|solamente|nada (?:como|mejor))\b))(?: (?!(?:y|e|o|ni)\b)[a-z]+){0,3} que " +
+        @"|\b(?:sin|(?<!\b(?:mas o|al|por lo|a) )menos|salvo|excepto|fuera)(?: tod[oa]s?)?(?: l[oa]s?)?(?: temas?| canciones)? que )|(?=no (?:me|nos|quier|quer|soport|aguant)))";
 
     /// <summary>
     /// Niega lo que viene detrás. No niegan «más o menos», «al menos», «nada más que» (sí «nada más
@@ -369,7 +369,7 @@ public static class BusquedaIa
     private static readonly string EnlaceYGrado = $"(?:{Enlace}{Grado})*{Enlace}";
 
     /// <summary>Con qué empieza o acaba la sesión no dice nada de toda la colección: «no empezar a más de 110», «no cerrar con techno».</summary>
-    private const string Arranque = "(?:abr|empe[cz]|empie[cz]|comen[cz]|comien[cz]|arran[cq]|cerr|cierr|acab|termin)[a-z]*";
+    private const string Arranque = "(?:abr|empe[cz]|empie[cz]|comen[cz]|comien[cz]|arran[cq]|cerr|cierr|acab|termin)[a-z]*(?: (?:la|el) (?:noche|sesion|fiesta|boda|set|pista))?";
 
     /// <summary>«Sin afro house» no puede acabar en House porque la biblioteca no tenga Afro House.</summary>
     private const string Estilo = @"(?:\b(?:afro|deep|hard|tech|latin|melodic|minimal|progressive|old school|acid|electro|euro|dark|funky|organic|tropical|future|tribal|jackin|bass|uk|g) )?";
@@ -422,7 +422,7 @@ public static class BusquedaIa
         // Lo que es de la palabra se va con ella: «sin baladas de Bad Bunny», «sin baladas en inglés». No en «que no
         // aburra de…» ni en «poco conocidos de…», que hablan de la canción que se busca, ni en «sin salir de…».
         var suyo = @"(?(ajeno)(?!)|(?:(?!salg|(?:ano|genero|titulo|caratula|bpm|letra|horas?|lejos)\b)" +
-                   $@"{palabra}(?<![aei]r(?:se|nos|me)?) ){{1,2}}(?:(?:del?|con) (?:el |la |los |las )?(?:{nombre}|(?<suelto>{Valor}))|en {Idioma}))";
+                   $@"{palabra}(?<![aei]r(?:se|nos|me)?) ){{1,2}}(?:(?:del?|(?<=\bcolabor[a-z]* )con) (?:el |la |los |las )?(?:{nombre}|(?<suelto>{Valor}))|en {Idioma}))";
         var otras = $"(?:{otra}){{1,2}}(?:{EnlaceYGrado}(?:{nombre}|{Cualidad}|(?(pide){Valor}|(?!)))|(?<suelto>{Valor}))" +
                     $@"|(?:{otra}{EnlaceYGrado})?(?:(?!(?:y|sino|solo|si|para|quiero|busco|pon|ponme|dame)\b)[a-z]+ ){{1,5}}" +
                     $"(?(pide)(?:{nombre}|{Cualidad}|(?<suelto>{Valor}|{Idioma}))|(?(dice){nombre}|(?!)))|{suyo}";
@@ -473,7 +473,7 @@ public static class BusquedaIa
     /// <summary>«Que no he pinchado desde 2020» dice cuándo se pinchó, no de qué año es la canción.</summary>
     private static readonly Regex SonoDesde = new(
         @"\b(?:(?:no|nunca) (?:[a-z]+ ){0,2}(?:(?:pinch|escuch|us|toc|pong)(?:o|an?)|suenan?)|sin (?:pinchar|poner|tocar|usar|escuchar|sonar)(?:l[oa]s?)?" +
-        @"|(?:pinch|escuch|son|us|toc|compr|descarg)(?:ad[oa]s?|ando)|puest[oa]s?|poniendo|anadid[oa]s?)(?: (?:en|por)(?: [a-z]+){1,2})? $", IC);
+        @"|(?:pinch|escuch|son|us|toc|compr|descarg)(?:ad[oa]s?|ando)|puest[oa]s?|poniendo|anadid[oa]s?)(?: (?:(?:en|por) )?[a-z]+(?: [a-z]+)?)? $", IC);
 
     /// <summary>
     /// Lo que piden juntos los BPM o los años de la frase; un cero es «sin límite». null si no dejan un

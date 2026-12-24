@@ -374,6 +374,16 @@ public class BusquedaFraseTests
     [InlineData("no pongas nada desde 2010", "anio=0-2009")]
     [InlineData("temas para pinchar desde 2010", "anio=2010-0")]
     [InlineData("música que sonaba antes de 2010", "anio=0-2009")]
+    [InlineData("no he pinchado house desde 2020", "genero=House")]
+    // «Al menos», «más o menos», «exclusivamente» y «no quiero más que» no niegan lo que sigue.
+    [InlineData("house, al menos que no pase de 125 bpm", "genero=House; bpm=0-125")]
+    [InlineData("reggaeton, por lo menos que no sea explícito", "genero=Reggaeton; letra=limpia")]
+    [InlineData("house más o menos que no pase de 128 bpm", "genero=House; bpm=0-128")]
+    [InlineData("exclusivamente house que no pase de 125 bpm", "genero=House; bpm=0-125")]
+    [InlineData("no quiero más que house que no pase de 125 bpm", "genero=House; bpm=0-125")]
+    [InlineData("no empezar la noche a más de 110 bpm", "")]
+    [InlineData("no quiero cerrar la noche con reggaeton", "")]
+    [InlineData("sesión sin cortes con house y techno", "genero=House, Techno")]
     public void La_frase_da_estas_condiciones_y_ninguna_mas(string frase, string esperado)
         => Assert.Equal(esperado, Condiciones(frase));
 
