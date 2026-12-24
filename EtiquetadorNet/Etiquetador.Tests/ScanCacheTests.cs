@@ -84,6 +84,104 @@ public class ScanCacheTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    /// <summary>Una caché ya guardada con esa entrada, con la fecha y el tamaño de ahora del archivo.</summary>
+    private static string CacheCon(string dir, string mp3, ScanCache.Entry e)
+    {
+        var fi = new FileInfo(mp3);
+        e.M = fi.LastWriteTimeUtc.Ticks;
+        e.S = fi.Length;
+        var archivo = Path.Combine(dir, "scan-cache.json");
+        File.WriteAllText(archivo, System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, ScanCache.Entry> { [mp3] = e }));
+        return archivo;
+    }
+
+    // Otro programa (rekordbox, un antivirus) la tenía abierta al escanear: se guardaba vacía con la
+    // fecha y el tamaño buenos, y seguía sin artista ni duración hasta que el archivo cambiase.
+    [Fact]
+    public void Una_cancion_bloqueada_un_momento_no_se_guarda_vacia()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var mp3 = Path.Combine(dir, "Rosalia - Malamente.mp3");
+            Mp3Fixture.WriteMinMp3(mp3);
+            Mp3Fixture.SetTags(mp3, "Malamente", "Rosalía", "El Mal Querer");
+            var cacheFile = Path.Combine(dir, "scan-cache.json");
+            var c = new ScanCache(cacheFile);
+
+            using (new FileStream(mp3, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Assert.True(string.IsNullOrEmpty(c.Read(mp3).Title));
+            c.Save();
+
+            Assert.Equal("Malamente", c.Read(mp3).Title);
+            Assert.Equal("Malamente", new ScanCache(cacheFile).Read(mp3).Title);   // y tras reiniciar
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // Peor: una entrada buena con el BPM por releer, bloqueada justo entonces, se cambiaba por una vacía.
+    [Fact]
+    public void Si_al_releerla_esta_bloqueada_se_queda_lo_que_habia()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var mp3 = Path.Combine(dir, "Rosalia - Malamente.mp3");
+            Mp3Fixture.WriteMinMp3(mp3);
+            Mp3Fixture.SetTags(mp3, "Malamente", "Rosalía", "El Mal Querer");
+            var c = new ScanCache(CacheCon(dir, mp3, new ScanCache.Entry { Ti = "Malamente", Ar = "Rosalía", Du = 150, Sr = 44100, Bp = 955 }));
+
+            using (new FileStream(mp3, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var t = c.Read(mp3);
+                Assert.Equal(("Malamente", 150), (t.Title, t.DurationSeconds));
+                Assert.Equal(0u, t.Bpm);   // el BPM dudoso no se enseña
+            }
+            Assert.Equal("Malamente", c.Guardadas(_ => dir).Single().Title);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // Las que versiones anteriores ya guardaron vacías se recuperan solas en el siguiente escaneo.
+    [Fact]
+    public void Una_entrada_vacia_de_antes_se_relee()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var mp3 = Path.Combine(dir, "Rosalia - Malamente.mp3");
+            Mp3Fixture.WriteMinMp3(mp3);
+            Mp3Fixture.SetTags(mp3, "Malamente", "Rosalía", "El Mal Querer");
+            var c = new ScanCache(CacheCon(dir, mp3, new ScanCache.Entry { Bi = true }));
+
+            Assert.Equal("Malamente", c.Read(mp3).Title);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // Un archivo dañado no va a dar otra cosa: releerlo en cada escaneo obligaría a reescribir la caché entera.
+    [Fact]
+    public void Un_archivo_danado_se_relee_una_sola_vez()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var mp3 = Path.Combine(dir, "danado.flac");
+            File.WriteAllText(mp3, "esto no es audio");
+            var cacheFile = CacheCon(dir, mp3, new ScanCache.Entry { Bi = true });
+            var c = new ScanCache(cacheFile);
+            c.Read(mp3);
+            Assert.Equal("", c.Save());
+
+            var otra = new ScanCache(cacheFile);
+            File.Delete(cacheFile);
+            otra.Read(mp3);
+            otra.Save();
+            Assert.False(File.Exists(cacheFile));   // no había nada nuevo que guardar
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
     // Visto en una biblioteca real: la biblioteca se quedó un rato con otra carpeta, el escaneo
     // borró las 15.000 entradas de la de siempre y volver a ella costó 331 s en vez de ~4 s.
     [Fact]

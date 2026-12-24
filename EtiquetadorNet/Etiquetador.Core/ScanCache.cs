@@ -43,7 +43,18 @@ public sealed class ScanCache
         /// </summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool Bi { get; set; }
+
+        /// <summary>
+        /// Se leyó y no dio nada (ver <see cref="Vacia"/>): un archivo dañado. Las guardadas antes de
+        /// distinguirlo de uno bloqueado por otro programa no la llevan, y esas se releen, una vez. Sin la
+        /// marca, los dañados se releerían en cada escaneo y obligarían a reescribir entera la caché.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool Va { get; set; }
     }
+
+    /// <summary>Una entrada sin nada: ni título, ni artista, ni duración, ni frecuencia.</summary>
+    private static bool Vacia(Entry e) => e.Du == 0 && e.Sr == 0 && string.IsNullOrEmpty(e.Ti) && string.IsNullOrEmpty(e.Ar);
 
     /// <summary>
     /// Por encima de esto, un BPM guardado sin <see cref="Entry.Bi"/> no se da por bueno sin releerlo: un
@@ -86,11 +97,26 @@ public sealed class ScanCache
         Load();
     }
 
-    /// <summary>Devuelve el Track del archivo, desde caché si coincide fecha+tamaño; si no, lo lee y cachea.</summary>
+    /// <summary>La canción de una entrada. Un BPM que puede estar mal leído (ver <see cref="BpmDudoso"/>) no se enseña.</summary>
+    private static Track Pista(string path, Entry e) => new()
+    {
+        FilePath = path,
+        Title = e.Ti, Artist = e.Ar, Album = e.Al, Genre = e.Ge,
+        Year = e.Yr, Bpm = BpmDudoso(e) ? 0 : e.Bp, Key = e.Ke, DurationSeconds = e.Du,
+        Bitrate = e.Br, SampleRate = e.Sr, Channels = e.Ch,
+    };
+
+    /// <summary>
+    /// Devuelve el Track del archivo, desde caché si coincide fecha+tamaño; si no, lo lee y cachea.
+    ///
+    /// Si no se ha podido abrir (lo tiene otro programa, o el disco se ha desconectado), no se guarda nada
+    /// y se devuelve lo que hubiera: el siguiente escaneo lo vuelve a intentar. Antes se guardaba vacío con
+    /// la fecha y el tamaño buenos, y la canción seguía sin artista ni duración hasta que el archivo
+    /// cambiase; también encima de una entrada buena que solo se releía por el BPM.
+    /// </summary>
     public Track Read(string path)
     {
-        long m = 0, s = 0;
-        try { var fi = new FileInfo(path); m = fi.LastWriteTimeUtc.Ticks; s = fi.Length; } catch { }
+        var (m, s) = EnDisco(path);
 
         // Un AIFF guardado sin frecuencia y sin la marca del lector de cabecera es uno que TagLib no pudo
         // abrir (un AIFF-C de macOS) antes de que el escáner supiera leer su cabecera: se vuelve a leer
@@ -101,17 +127,12 @@ public sealed class ScanCache
         Entry? e;
         lock (_cerrojo) _map.TryGetValue(path, out e);
         if (e != null && e.M == m && e.S == s && !(e.Sr == 0 && !e.La && LectorAiff.EsAiff(path))
-            && !BpmDudoso(e))
-            return new Track
-            {
-                FilePath = path,
-                Title = e.Ti, Artist = e.Ar, Album = e.Al, Genre = e.Ge,
-                Year = e.Yr, Bpm = e.Bp, Key = e.Ke, DurationSeconds = e.Du,
-                Bitrate = e.Br, SampleRate = e.Sr, Channels = e.Ch,
-            };
+            && !BpmDudoso(e) && !(Vacia(e) && !e.Va))
+            return Pista(path, e);
 
         // Leer el archivo, fuera del cerrojo: es lo que tarda.
-        var t = LibraryScanner.ReadTrack(path);
+        var t = LibraryScanner.ReadTrack(path, out var pasajero);
+        if (pasajero) return e != null ? Pista(path, e) : t;
         var nueva = new Entry
         {
             M = m, S = s, Ti = t.Title, Ar = t.Artist, Al = t.Album, Ge = t.Genre,
@@ -119,6 +140,7 @@ public sealed class ScanCache
             La = LectorAiff.EsAiff(path),   // ReadTrack ya prueba el lector de cabecera con los AIFF
             Bi = t.Bpm == 0 || t.Bpm > BpmAltoDudoso,   // y el BPM con BpmEtiqueta: ya no hay que releerlo
         };
+        nueva.Va = Vacia(nueva);
         lock (_cerrojo)
         {
             _map[path] = nueva;
@@ -126,6 +148,103 @@ public sealed class ScanCache
         }
         return t;
     }
+
+    /// <summary>La fecha y el tamaño con que se valida una entrada; (0, 0) si no se pueden saber.</summary>
+    private static (long M, long S) EnDisco(string path)
+    {
+        try { var fi = new FileInfo(path); return (fi.LastWriteTimeUtc.Ticks, fi.Length); }
+        catch { return (0, 0); }
+    }
+
+    /// <summary>
+    /// Lo que puede cambiar la fecha de un archivo al moverlo a otro disco: FAT32 la guarda de dos en dos
+    /// segundos y exFAT en centésimas, y son los formatos habituales de un USB para pinchar.
+    /// </summary>
+    private const long RedondeoDeFecha = 2 * TimeSpan.TicksPerSecond;
+
+    /// <summary>
+    /// Las canciones que alguien ha movido por fuera de la aplicación (con el Explorador o Finder): han
+    /// desaparecido de las carpetas recorridas y han aparecido en otro sitio de ellas con el mismo nombre, el
+    /// mismo tamaño y la misma fecha (ver <see cref="RedondeoDeFecha"/>). Su entrada pasa a la ruta nueva, y se
+    /// devuelven para que las siga todo lo demás, con la fecha y el tamaño que tenían si la fecha ha cambiado.
+    /// Hay que llamarlo con el recorrido hecho, ANTES de leer (así no se releen) y de podar.
+    ///
+    /// Solo las inequívocas: una sola desaparecida y una sola aparecida iguales. Una copia no cuenta, porque el
+    /// original sigue ahí; tampoco una que quizá siga en un disco desconectado (ver <see cref="Rutas.YaNoExisten"/>).
+    ///
+    /// Si llega al sitio de otra con su mismo nombre, se mira también adónde ha ido esa: se archiva la versión
+    /// antigua y se pone la nueva en su lugar. Va antes en la lista, para que lo suyo ya no esté cuando llegue lo
+    /// de la nueva. Si no se puede saber cuál es, no se mueve ninguna de las dos.
+    ///
+    /// POR QUÉ. Todo lo que se sabe de una canción va por su ruta, y antes solo la seguía si la movía BeatTag.
+    /// Repartir la música con el Explorador la hacía nueva: había que repetir su huella y su medida de volumen,
+    /// Enriquecer volvía a proponer lo ya aplicado o descartado, su ficha dejaba de verse, y sin la ganancia
+    /// aplicada el siguiente «Ajustar» podía volver a tocar lo mismo.
+    /// </summary>
+    /// <param name="vistas">Los archivos que hay ahora en las carpetas recorridas.</param>
+    /// <param name="raices">Las carpetas recorridas de verdad.</param>
+    public List<(string Origen, string Destino, (long M, long S)? Antes)> SeguirMovidas(ISet<string> vistas, IReadOnlyCollection<string> raices)
+    {
+        var parejas = new List<(string Origen, string Destino, (long M, long S)? Antes)>();
+        var perdidas = new List<(string Ruta, long M, long S)>();
+        var conEseNombre = new List<(string Ruta, (long M, long S)? Guardado)>();
+        lock (_cerrojo)
+        {
+            foreach (var ruta in NoVistas(vistas, raices)) perdidas.Add((ruta, _map[ruta].M, _map[ruta].S));
+            if (perdidas.Count == 0) return parejas;
+            // El nombre, primero: solo se mira el disco de las que pueden casar.
+            var nombres = perdidas.Select(p => Path.GetFileName(p.Ruta)).ToHashSet();
+            foreach (var v in vistas.Where(v => nombres.Contains(Path.GetFileName(v))))
+                conEseNombre.Add((v, _map.TryGetValue(v, out var e) ? (e.M, e.S) : null));
+        }
+
+        // Ha aparecido la que no estaba guardada, y también la que ha ocupado el sitio de otra con su mismo
+        // nombre («Mover y reemplazar» la versión buena sobre la antigua): en el disco ya no es la guardada.
+        var aparecidas = conEseNombre.Select(v => (v.Ruta, v.Guardado, Sello: EnDisco(v.Ruta)))
+                                     .Where(v => v.Guardado != v.Sello).ToList();
+        var porNombre = aparecidas.ToLookup(v => (Path.GetFileName(v.Ruta), v.Sello.S), v => (v.Ruta, v.Sello.M));
+        (long M, long S, List<(string Ruta, long M)> Destinos) Buscar(string ruta, long m, long s)
+            => (m, s, porNombre[(Path.GetFileName(ruta), s)].Where(a => a.Ruta != ruta && Math.Abs(a.M - m) <= RedondeoDeFecha).ToList());
+
+        var candidatas = perdidas.ToDictionary(p => p.Ruta, p => Buscar(p.Ruta, p.M, p.S));
+        var idas = Rutas.YaNoExisten(perdidas.Select(p => p.Ruta).Where(r => candidatas[r].Destinos.Count > 0), raices);
+        var origenes = idas.ToDictionary(r => r, r => candidatas[r]);
+        foreach (var (ruta, guardado, _) in aparecidas)
+            if (guardado is { } g && Buscar(ruta, g.M, g.S) is { Destinos.Count: > 0 } desalojada) origenes[ruta] = desalojada;
+
+        var pretendidas = origenes.Values.SelectMany(o => o.Destinos).ToLookup(d => d.Ruta);
+        foreach (var ida in idas)
+        {
+            // Con la que ocupaba el sitio al que llega, y así hasta uno que estuviera libre: todas o ninguna.
+            var cadena = new List<(string Origen, string Destino, (long M, long S)? Antes)>();
+            for (var ruta = ida; origenes.TryGetValue(ruta, out var o); ruta = o.Destinos[0].Ruta)
+            {
+                var (destino, m) = o.Destinos[0];
+                if (o.Destinos.Count > 1 || pretendidas[destino].Count() > 1) { cadena.Clear(); break; }
+                cadena.Insert(0, (ruta, destino, m == o.M ? null : (o.M, o.S)));
+            }
+            parejas.AddRange(cadena);
+        }
+
+        foreach (var (origen, destino, antes) in parejas)
+        {
+            Mover(origen, destino);
+            if (antes is { } a) Retocar(destino, a.M, a.S);
+        }
+        return parejas;
+    }
+
+    /// <summary>
+    /// Las guardadas dentro de esas carpetas que no están entre las <paramref name="vistas"/>: borradas, movidas,
+    /// o de un enlace que ya no se recorre.
+    /// </summary>
+    public List<string> NoVistas(ISet<string> vistas, IReadOnlyCollection<string> raices)
+    {
+        lock (_cerrojo) return _map.Keys.Where(k => !vistas.Contains(k) && raices.Any(r => Rutas.EstaDentroDe(k, r))).ToList();
+    }
+
+    /// <summary>Hay una entrada para esta ruta, valga o no todavía.</summary>
+    public bool Contiene(string ruta) { lock (_cerrojo) return _map.ContainsKey(ruta); }
 
     /// <summary>
     /// La entrada de un archivo que la aplicación acaba de mover (Organizar por género) pasa a su ruta
@@ -142,6 +261,25 @@ public sealed class ScanCache
         {
             if (!_map.Remove(origen, out var e)) return false;
             _map[destino] = e;
+            _dirty = true;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// La aplicación acaba de escribir en el archivo algo que esta caché no guarda (el volumen, el comentario).
+    /// Si la entrada valía justo antes (fecha y tamaño <paramref name="mAntes"/> y <paramref name="sAntes"/>), se le ponen
+    /// los de ahora. Devuelve si la puso al día.
+    /// </summary>
+    public bool Retocar(string ruta, long mAntes, long sAntes)
+    {
+        var (m, s) = EnDisco(ruta);
+        lock (_cerrojo)
+        {
+            if (m == 0 || !_map.TryGetValue(ruta, out var e) || e.M != mAntes || e.S != sAntes) return false;
+            if (e.M == m && e.S == s) return true;
+            e.M = m;
+            e.S = s;
             _dirty = true;
             return true;
         }
@@ -167,15 +305,9 @@ public sealed class ScanCache
             {
                 var raiz = raizDe(path);
                 if (raiz == null) continue;
-                // Un BPM que puede estar mal leído (955 por «95.5») no se enseña mientras llega la
-                // comprobación, que lo relee (ver Read y BpmDudoso).
-                lista.Add(new Track
-                {
-                    FilePath = path, Folder = raiz,
-                    Title = e.Ti, Artist = e.Ar, Album = e.Al, Genre = e.Ge,
-                    Year = e.Yr, Bpm = BpmDudoso(e) ? 0 : e.Bp, Key = e.Ke, DurationSeconds = e.Du,
-                    Bitrate = e.Br, SampleRate = e.Sr, Channels = e.Ch,
-                });
+                var t = Pista(path, e);
+                t.Folder = raiz;
+                lista.Add(t);
             }
         }
         return lista;
@@ -194,8 +326,7 @@ public sealed class ScanCache
     {
         lock (_cerrojo)
         {
-            var stale = _map.Keys.Where(k => !livePaths.Contains(k) && raices.Any(r => Rutas.EstaDentroDe(k, r))).ToList();
-            foreach (var k in stale) { _map.Remove(k); _dirty = true; }
+            foreach (var k in NoVistas(livePaths, raices)) { _map.Remove(k); _dirty = true; }
         }
     }
 

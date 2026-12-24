@@ -157,7 +157,9 @@ Reescritura en **C# / .NET 10 + Avalonia** de la app original en PowerShell. Win
   restaura en este u otro equipo, también de Windows a macOS, reescribiendo las rutas de la música.
   Cada arranque guarda además una copia automática si algo ha cambiado.
 - **Caché persistente** en tres niveles (respuestas de red, escaneo y análisis): no se reprocesa lo
-  ya hecho salvo que lo pidas.
+  ya hecho salvo que lo pidas. Las canciones que mueves con el Explorador o Finder dentro de la
+  biblioteca se reconocen al escanear y conservan su ficha, sus análisis de audio y de volumen y lo
+  decidido sobre ellas.
 
 ### Mezclas y mashups
 

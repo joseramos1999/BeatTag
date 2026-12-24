@@ -86,7 +86,7 @@ public sealed class IgnoreList
     public string Save()
     {
         if (!_dirty) return "";
-        if (_noSobrescribir && !Releer()) return AvisoCarga;
+        if (!Releer()) return AvisoCarga;
         var error = ArchivoDatos.EscribirJson(_file, _set);
         if (error.Length == 0) _dirty = false;
         return error;
@@ -100,8 +100,9 @@ public sealed class IgnoreList
     /// el antivirus), no se volvía a intentar nunca y todas las decisiones de la sesión se perdían
     /// al cerrar, sin aviso en la interfaz.
     /// </summary>
-    private bool Releer()
+    public bool Releer()
     {
+        if (!_noSobrescribir) return true;
         var leido = ArchivoDatos.LeerJson<HashSet<string>>(_file);
         AvisoCarga = leido.Aviso;
         if (leido.NoSobrescribir) return false;

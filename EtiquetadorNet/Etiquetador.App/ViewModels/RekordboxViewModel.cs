@@ -46,7 +46,7 @@ public sealed class FilaRekordbox : IFilaConArchivo
 
     public string Archivo => Path.GetFileName(RutaArchivo);
     public string Carpeta => Path.GetDirectoryName(RutaArchivo) ?? "";
-    public string Duracion => DuracionSegundos > 0 ? TimeSpan.FromSeconds(DuracionSegundos).ToString(@"m\:ss", CultureInfo.InvariantCulture) : "";
+    public string Duracion => DuracionSegundos > 0 ? $"{DuracionSegundos / 60}:{DuracionSegundos % 60:00}" : "";
 
     /// <summary>«3», «0» o «1 (automático)» para el único hot cue que deja el análisis en el primer tiempo.</summary>
     public string HotCues => Pista == null ? "" : Pista.SoloCueInicial ? "1 (automático)" : Pista.HotCues.ToString(CultureInfo.InvariantCulture);

@@ -237,6 +237,99 @@ public class BibliotecaEscaneoTests : IDisposable
         Assert.Equal(3, store.Tracks.Count);
     }
 
+    // Una carpeta de la biblioteca con un enlace a otra que también está en la lista.
+    [Fact]
+    public async Task Un_enlace_a_otra_carpeta_de_la_lista_no_repite_sus_canciones()
+    {
+        LibraryScannerTests.EnlazarCarpeta(Path.Combine(_a, "Los mashups"), _b);
+        var store = Montar(null, _a, _b);
+
+        await store.ScanAsync();
+
+        Assert.Equal(3, store.Tracks.Count);
+        Assert.Equal(_b, store.Tracks.Single(t => t.FileName == "b1.mp3").Folder);
+    }
+
+    // Dos rutas para el mismo archivo son dos copias para Duplicados, y enviar una a la papelera se lleva el
+    // único que hay. Ninguna de estas disposiciones se ve mirando los enlaces de una sola carpeta.
+    [Theory]
+    [InlineData("dos carpetas de la lista con un enlace al mismo sitio de fuera")]
+    [InlineData("un enlace a una carpeta que contiene otra de la lista")]
+    [InlineData("dos enlaces, uno a una carpeta que contiene la del otro")]
+    [InlineData("una carpeta de la lista que es un enlace a otra")]
+    public async Task Una_cancion_a_la_que_se_llega_por_dos_rutas_entra_una_sola_vez(string caso)
+    {
+        // Sobre la ruta real: en macOS la carpeta temporal cuelga de un enlace (/var), y «Disco» no podría ser la
+        // que no pasa por ninguno.
+        var fuera = Path.Combine(Etiquetador.Core.Rutas.RutaReal(_raiz), "Disco");
+        var house = Directory.CreateDirectory(Path.Combine(fuera, "House")).FullName;
+        var y = Path.Combine(house, "y.mp3");
+        Mp3Fixture.WriteMinMp3(y);
+        var (carpetas, esperada) = (new[] { _a, _b }, "");
+        switch (caso)
+        {
+            case "dos carpetas de la lista con un enlace al mismo sitio de fuera":
+                LibraryScannerTests.EnlazarCarpeta(Path.Combine(_a, "Ext"), fuera);
+                LibraryScannerTests.EnlazarCarpeta(Path.Combine(_b, "Ext"), fuera);
+                esperada = Path.Combine(_a, "Ext", "House", "y.mp3");
+                break;
+            case "un enlace a una carpeta que contiene otra de la lista":
+                LibraryScannerTests.EnlazarCarpeta(Path.Combine(_a, "Todo"), fuera);
+                (carpetas, esperada) = (new[] { _a, house }, y);
+                break;
+            case "dos enlaces, uno a una carpeta que contiene la del otro":
+                LibraryScannerTests.EnlazarCarpeta(Path.Combine(_a, "A House"), house);
+                LibraryScannerTests.EnlazarCarpeta(Path.Combine(_a, "B Todo"), fuera);
+                break;
+            default:
+                var enlace = Path.Combine(_raiz, "D");
+                LibraryScannerTests.EnlazarCarpeta(enlace, fuera);
+                (carpetas, esperada) = (new[] { _a, enlace, fuera }, y);
+                break;
+        }
+        var store = Montar(null, carpetas);
+
+        await store.ScanAsync();
+
+        var unica = Assert.Single(store.Tracks, t => t.FileName == "y.mp3");
+        if (esperada.Length > 0) Assert.Equal(esperada, unica.FilePath);   // la que no pasa por un enlace, o la primera
+        Assert.Contains(store.Tracks, t => t.FileName == "a1.mp3");
+        // Y al abrir la próxima vez, sin escanear entero: que una carpeta no tenga nada a su nombre no quiere decir que falte.
+        var otra = Montar(null, carpetas);
+        Assert.True(await otra.CargarDesdeCacheAsync());
+        Assert.Equal(store.Tracks.Count, otra.Tracks.Count);
+    }
+
+    // El disco se desconecta con la lista de archivos ya hecha y las canciones a medio leer: se
+    // publicaban vacías, sin aviso, y la caché buena se quedaba también vacía.
+    [Fact]
+    public async Task Si_el_disco_se_desconecta_mientras_se_lee_se_conserva_lo_de_antes()
+    {
+        var externo = Path.Combine(_raiz, "USB");
+        Directory.CreateDirectory(externo);
+        var u1 = Path.Combine(externo, "u1.mp3");
+        Mp3Fixture.WriteMinMp3(u1);
+        Mp3Fixture.SetTags(u1, "Provenza", "Karol G", null);
+        var desconectar = false;
+        CarpetaRecorrida Recorrer(string r)
+        {
+            var leida = LibraryScanner.Recorrer(r);
+            if (desconectar && r == externo) Directory.Move(externo, externo + "_desenchufado");
+            return leida;
+        }
+        var store = Montar(Recorrer, _a, externo);
+        await store.ScanAsync();
+        Assert.Equal("Provenza", store.Tracks.Single(t => t.FilePath == u1).Title);
+
+        desconectar = true;
+        await store.ScanAsync();
+
+        Assert.Equal("Provenza", store.Tracks.Single(t => t.FilePath == u1).Title);
+        Assert.Equal(externo, Assert.Single(store.NoDisponibles).Raiz);
+        Assert.Equal(3, store.Tracks.Count);
+        Assert.Equal("Provenza", new ScanCache(CacheFile).Guardadas(p => p == u1 ? externo : null).Single().Title);
+    }
+
     // --- Arranque sin bloquear (M12) ---
 
     [Fact]
@@ -246,7 +339,7 @@ public class BibliotecaEscaneoTests : IDisposable
 
         var llamadas = 0;
         var store = Montar(r => { llamadas++; return LibraryScanner.Recorrer(r); }, _a, _b);
-        Assert.True(store.CargarDesdeCache());
+        Assert.True(await store.CargarDesdeCacheAsync());
 
         Assert.Equal(3, store.Tracks.Count);
         Assert.True(store.IsScanned);
@@ -261,8 +354,66 @@ public class BibliotecaEscaneoTests : IDisposable
 
         var store = Montar(null, _a, _b);
 
-        Assert.False(store.CargarDesdeCache());
+        Assert.False(await store.CargarDesdeCacheAsync());
         Assert.Empty(store.Tracks);
+        Assert.False(store.IsScanned);
+    }
+
+    // La carpeta de descargas ya repartida, o una borrada o en un disco sin conectar: no le falta nada a la
+    // biblioteca, y cada arranque escaneaba entera con las demás pestañas en gris.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Una_carpeta_vacia_o_que_no_esta_no_obliga_a_escanear_al_arrancar(bool existe)
+    {
+        await Montar(null, _a).ScanAsync();
+        var descargas = Path.Combine(_raiz, "Descargas");
+        if (existe) Directory.CreateDirectory(descargas);
+
+        var store = Montar(null, _a, descargas);
+
+        Assert.True(await store.CargarDesdeCacheAsync());
+        Assert.Equal(2, store.Tracks.Count);
+        Assert.True(store.IsScanned);
+    }
+
+    // De antes de que no se pudieran añadir solapadas: las canciones de la de dentro van a nombre de la de fuera.
+    [Fact]
+    public async Task Una_carpeta_dentro_de_otra_no_obliga_a_escanear_al_arrancar()
+    {
+        var carpetas = new[] { _raiz, _a, _b };
+        await Montar(null, carpetas).ScanAsync();
+
+        var store = Montar(null, carpetas);
+
+        Assert.True(await store.CargarDesdeCacheAsync());
+        Assert.Equal(3, store.Tracks.Count);
+    }
+
+    // Mientras se mira el disco, el usuario añade otra carpeta: lo que se iba a publicar ya no es la biblioteca.
+    [Fact]
+    public async Task Si_las_carpetas_cambian_mientras_se_mira_el_disco_no_se_publica_lo_de_antes()
+    {
+        await Montar(null, _a).ScanAsync();
+        LibraryStore store = null!;
+        store = Montar(r => { store.AddFolder(_b); return LibraryScanner.Recorrer(r); }, _a, Path.Combine(_raiz, "Descargas"));
+
+        Assert.False(await store.CargarDesdeCacheAsync());
+        Assert.Empty(store.Tracks);
+        Assert.False(store.IsScanned);
+    }
+
+    // Con todas vacías no hay nada que publicar: una biblioteca «escaneada» y sin canciones abriría la
+    // aplicación entera sobre nada.
+    [Fact]
+    public async Task Si_no_hay_nada_en_la_cache_no_se_publica_una_biblioteca_vacia()
+    {
+        var descargas = Path.Combine(_raiz, "Descargas");
+        Directory.CreateDirectory(descargas);
+
+        var store = Montar(null, descargas);
+
+        Assert.False(await store.CargarDesdeCacheAsync());
         Assert.False(store.IsScanned);
     }
 
@@ -273,7 +424,7 @@ public class BibliotecaEscaneoTests : IDisposable
     {
         await Montar(null, _a, _b).ScanAsync();
         var store = Montar(null, _a, _b);
-        store.CargarDesdeCache();
+        await store.CargarDesdeCacheAsync();
         var antes = store.Tracks.ToList();
         var avisos = 0;
         store.Changed += () => avisos++;
@@ -289,7 +440,7 @@ public class BibliotecaEscaneoTests : IDisposable
     {
         await Montar(null, _a, _b).ScanAsync();
         var store = Montar(null, _a, _b);
-        store.CargarDesdeCache();
+        await store.CargarDesdeCacheAsync();
         var b1 = store.Tracks.Single(t => t.FileName == "b1.mp3");
         File.Move(Path.Combine(_a, "a2.mp3"), Path.Combine(_a, "a2 (Intro).mp3"));   // renombrado fuera
         var avisos = 0;

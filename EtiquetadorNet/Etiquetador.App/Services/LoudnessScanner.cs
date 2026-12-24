@@ -593,6 +593,28 @@ public sealed class LoudnessScanner
     }
 
     /// <summary>
+    /// El mismo archivo se conocía por dos rutas (la de un enlace de carpeta, <paramref name="origen"/>) y ya solo
+    /// cuenta <paramref name="destino"/>: se queda su medida si vale y, si no, la otra. La ganancia aplicada, aunque
+    /// solo la supiera una: sin ella, el nivel ya ajustado contaría como el original al volver a medir.
+    /// </summary>
+    public void Juntar(string origen, string destino)
+    {
+        var vale = Get(destino) != null;
+        lock (_lock)
+        {
+            if (!_map.Remove(origen, out var e)) return;
+            if (_map.TryGetValue(destino, out var suya))
+            {
+                var g = suya.G ?? e.G;
+                if (vale) e = suya;
+                e.G = g;
+            }
+            _map[destino] = e;
+            _dirty = true;
+        }
+    }
+
+    /// <summary>
     /// La aplicación acaba de escribir SOLO etiquetas en el archivo. Si la medida valía justo antes
     /// (fecha y tamaño <paramref name="mAntes"/> y <paramref name="sAntes"/>), se pone al día con
     /// los de ahora; si ya no valía, se deja. Devuelve si la puso al día.
