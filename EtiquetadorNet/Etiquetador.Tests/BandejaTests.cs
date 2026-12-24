@@ -69,12 +69,28 @@ public class BandejaTests : IDisposable
         Assert.Equal(avisa, avisos.Any(a => a.Tipo == TipoAviso.OtraVersion));
     }
 
-    // Con «Artista - Título Remix» en la etiqueta, lo de delante del guion es el artista, no la canción.
-    [Fact]
-    public void El_artista_dentro_del_titulo_no_junta_todas_sus_canciones()
+    // Da igual cuál de las dos lleve el guion.
+    [Theory]
+    [InlineData("Cold Heart - PNAU Remix", "Cold Heart")]
+    [InlineData("Cold Heart - PNAU Remix", "Cold Heart (Purple Disco Machine Remix)")]
+    [InlineData("Billie Jean - 2008 Remaster", "Billie Jean - Remastered 2012")]
+    public void Otra_version_tras_un_guion_en_la_biblioteca_tambien_avisa(string enBiblioteca, string descarga)
     {
-        var biblioteca = new[] { Tema("Anuel AA, Ozuna", "Anuel AA - La Jeepeta Remix", Path.Combine(_dir, "Musica", "b.mp3")) };
-        Assert.Empty(Revisar(Tema("Anuel AA, Ozuna", "Anuel AA - China Remix", Path.Combine(_dir, "Bandeja", "a.mp3")), biblioteca));
+        var aviso = Assert.Single(Revisar(Tema("X", descarga, Path.Combine(_dir, "Bandeja", "a.mp3")),
+                                          new[] { Tema("X", enBiblioteca, Path.Combine(_dir, "Musica", "b.mp3")) }));
+        Assert.Equal(TipoAviso.OtraVersion, aviso.Tipo);
+    }
+
+    // Con «Artista - Título Remix» en la etiqueta, lo de delante del guion es el artista, no la canción,
+    // aunque la etiqueta de artista lleve solo a quien firma la edición o al canal que la subió.
+    [Theory]
+    [InlineData("Anuel AA, Ozuna", "Anuel AA - La Jeepeta Remix", "Anuel AA - China Remix")]
+    [InlineData("DJ Scuff", "Anuel AA - La Jeepeta Remix", "Anuel AA - China Remix")]
+    [InlineData("Black Sabbath", "Black Sabbath", "Black Sabbath - Paranoid Remix")]   // la canción que se llama como el grupo
+    public void El_artista_dentro_del_titulo_no_junta_todas_sus_canciones(string artista, string enBiblioteca, string descarga)
+    {
+        var biblioteca = new[] { Tema(artista, enBiblioteca, Path.Combine(_dir, "Musica", "b.mp3")) };
+        Assert.Empty(Revisar(Tema(artista, descarga, Path.Combine(_dir, "Bandeja", "a.mp3")), biblioteca));
     }
 
     // Si es exacta, no se avisa además de «otra versión»: sería decir lo mismo dos veces.

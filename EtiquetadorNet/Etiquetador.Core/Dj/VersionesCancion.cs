@@ -86,7 +86,8 @@ public sealed class IndiceVersiones
         "varios", "variosartistas", "va", "dj", "djs", "mc",
     };
 
-    private sealed record Entrada(Track Track, TipoPieza Tipo, IReadOnlySet<string> Artistas, bool EsMezcla);
+    /// <param name="Recortada">El título con el que está en la lista es el recortado (ver <see cref="SinVersion"/>).</param>
+    private sealed record Entrada(Track Track, TipoPieza Tipo, IReadOnlySet<string> Artistas, bool EsMezcla, bool Recortada);
 
     private readonly Dictionary<string, List<Entrada>> _porTitulo = new(StringComparer.Ordinal);
 
@@ -143,11 +144,10 @@ public sealed class IndiceVersiones
         {
             var t = canciones[i];
             var d = Describir(t, tipos[i], deEtiqueta[i]);
-            var e = new Entrada(t, d.Tipo, d.Artistas, d.EsMezcla);
-            foreach (var (clave, _) in d.Titulos)
+            foreach (var (clave, _, recortada) in d.Titulos)
             {
                 if (!_porTitulo.TryGetValue(clave, out var l)) _porTitulo[clave] = l = new List<Entrada>();
-                l.Add(e);
+                l.Add(new Entrada(t, d.Tipo, d.Artistas, d.EsMezcla, recortada));
             }
         }
     }
@@ -165,10 +165,14 @@ public sealed class IndiceVersiones
             [consultada.FilePath] = new PiezaVersion(consultada, q.Tipo, true, ""),
         };
 
-        foreach (var (clave, texto) in q.Titulos)
+        foreach (var (clave, texto, recortada) in q.Titulos)
         {
             if (!_porTitulo.TryGetValue(clave, out var lista)) continue;
-            foreach (var e in Aceptadas(clave, q.Artistas, q.EsMezcla, lista))
+            // Los títulos recortados solo cuentan si una canción, esta u otra, se llama así sin recortar.
+            var sinRecortar = lista.Where(e => !e.Recortada).ToList();
+            var confirmado = (!recortada && !q.EsMezcla) || Aceptadas(clave, q.Artistas, q.EsMezcla, sinRecortar).Any(e => !e.EsMezcla);
+            if (recortada && !confirmado) continue;
+            foreach (var e in Aceptadas(clave, q.Artistas, q.EsMezcla, confirmado ? lista : sinRecortar))
                 piezas.TryAdd(e.Track.FilePath, new PiezaVersion(e.Track, e.Tipo, false, q.EsMezcla ? texto : ""));
         }
 
@@ -231,7 +235,7 @@ public sealed class IndiceVersiones
     // --- Qué es cada archivo ---
 
     private sealed record Descripcion(TipoPieza Tipo, IReadOnlySet<string> Artistas, bool EsMezcla,
-                                      IReadOnlyList<(string Clave, string Texto)> Titulos);
+                                      IReadOnlyList<(string Clave, string Texto, bool Recortada)> Titulos);
 
     /// <summary>
     /// ¿El texto es un nombre de artista que la biblioteca conoce (o varios, «Bad Bunny x Daddy
@@ -262,11 +266,17 @@ public sealed class IndiceVersiones
         var artistas = new HashSet<string>(deEtiqueta, StringComparer.Ordinal);
         artistas.UnionWith(ClavesArtista(invertido ? p.FnTitle : p.FnArtist));
 
-        var titulos = new List<(string, string)>();
+        var titulos = new List<(string Clave, string Texto, bool Recortada)>();
+        void Poner(string clave, string texto, bool recortada)
+        {
+            if (clave.Length > 0 && !titulos.Exists(x => x.Clave == clave && x.Recortada == recortada)) titulos.Add((clave, texto, recortada));
+        }
         void Anadir(string? texto)
         {
-            var k = ClaveTitulo(texto, artistas);
-            if (k.Length > 0 && !titulos.Exists(x => x.Item1 == k)) titulos.Add((k, Limpio(texto, artistas)));
+            var (clave, recortada) = ClaveTitulo(texto, artistas);
+            // El recortado, antes: en un mashup es el que da nombre a las piezas («Cold Heart», no «Cold Heart - PNAU»).
+            if (recortada.Length > 0) Poner(recortada, SinVersion(texto, artistas).Recortado, true);
+            Poner(clave, Limpio(texto, artistas), false);
         }
 
         if (esMezcla)
@@ -340,36 +350,45 @@ public sealed class IndiceVersiones
     private static readonly Regex Pool = new(Descriptors.PoolRe);
 
     /// <summary>
-    /// El título sin su versión, vaya entre paréntesis o tras un guion, como la escriben Spotify y Deezer:
-    /// «Cold Heart - PNAU Remix». Si lo que hay delante del guion es uno de los <paramref name="artistas"/>
-    /// («Anuel AA - China Remix»), el guion no separa una versión: quitarla dejaría el nombre del artista
-    /// como título de todas sus canciones.
+    /// El título sin su versión y, si tras un guion lleva una versión firmada, como la escriben Spotify y
+    /// Deezer («Cold Heart - PNAU Remix»), también recortado hasta el guion («Cold Heart»; "" si no hay
+    /// nada que recortar).
+    ///
+    /// El recortado es una posibilidad, no un hecho: «Anuel AA - China Remix» se escribe igual, y ahí lo de
+    /// delante es el artista. Si es uno de los <paramref name="artistas"/> no se recorta, pero la etiqueta
+    /// puede llevar solo a quien firma la edición. Por eso no basta con que dos canciones coincidan
+    /// recortadas: una de las dos tiene que llamarse así sin recortar.
     /// </summary>
-    internal static string SinVersion(string? titulo, IEnumerable<string> artistas)
+    internal static (string Titulo, string Recortado) SinVersion(string? titulo, IEnumerable<string> artistas)
     {
         var directo = Descriptors.CleanTitle(titulo);
-        if (titulo == null || !TextUtils.Rx(@"\s[-–—]\s").IsMatch(titulo)) return directo;
-        var sinColetilla = Descriptors.CleanTitle(Descriptors.CleanDbTitle(titulo, titulo));
-        return ClavesArtista(sinColetilla).Overlaps(artistas) ? directo : sinColetilla;
+        if (titulo == null || !TextUtils.Rx(@"\s[-–—]\s").IsMatch(titulo)) return (directo, "");
+        var recortado = Descriptors.CleanTitle(Descriptors.CleanDbTitle(titulo, titulo));
+        if (recortado == directo || ClavesArtista(recortado).Overlaps(artistas)) return (directo, "");
+        // El año de una remasterización no lo firma nadie: «Billie Jean - 2008 Remaster» es «Billie Jean».
+        return titulo.Contains("remaster", StringComparison.OrdinalIgnoreCase)
+               && directo.StartsWith(recortado, StringComparison.Ordinal) && !directo[recortado.Length..].Any(char.IsLetter)
+            ? (recortado, "")
+            : (directo, recortado);
     }
 
     /// <summary>
-    /// El título sin versión, invitados, BPM ni marcas de pool, normalizado. Parte de
-    /// <see cref="SinVersion"/>, que es lo que usa la bandeja para «otra versión».
+    /// El título sin versión, invitados, BPM ni marcas de pool, normalizado, y lo mismo recortado hasta el
+    /// guion. Parte de <see cref="SinVersion"/>, que es lo que usa la bandeja para «otra versión».
     /// </summary>
     /// <param name="artistas">Las claves de los artistas de la canción (ver <see cref="ClavesArtista"/>).</param>
-    internal static string ClaveTitulo(string? titulo, IEnumerable<string> artistas)
+    internal static (string Clave, string Recortada) ClaveTitulo(string? titulo, IEnumerable<string> artistas)
     {
-        if (string.IsNullOrWhiteSpace(titulo)) return "";
-        var s = SinVersion(Pool.Replace(titulo, " "), artistas);
-        s = Feat.Replace(s, "");
-        return TextUtils.NkSinPerderLetras(s);
+        if (string.IsNullOrWhiteSpace(titulo)) return ("", "");
+        var (s, recortado) = SinVersion(Pool.Replace(titulo, " "), artistas);
+        static string Clave(string x) => TextUtils.NkSinPerderLetras(Feat.Replace(x, ""));
+        return (Clave(s), Clave(recortado));
     }
 
     /// <summary>El título como se enseña: sin versión, paréntesis ni espacios de más («De Lejitos», no «De Lejitos Remix»).</summary>
     private static string Limpio(string? texto, IEnumerable<string> artistas)
     {
-        var limpio = SinVersion(texto, artistas);
+        var limpio = SinVersion(texto, artistas).Titulo;
         return limpio.Length > 0
             ? limpio
             : TextUtils.Rx(@"\s+").Replace(TextUtils.Rx(@"\([^)]*\)?|\[[^\]]*\]?").Replace(texto ?? "", " "), " ").Trim();

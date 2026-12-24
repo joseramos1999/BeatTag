@@ -46,6 +46,7 @@ public sealed class IndiceCanciones
 {
     private readonly Dictionary<string, List<Track>> _exacta = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<Track>> _cancion = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<Track>> _recortada = new(StringComparer.Ordinal);
 
     public static readonly IndiceCanciones Vacio = new(Array.Empty<Track>());
 
@@ -54,7 +55,9 @@ public sealed class IndiceCanciones
         foreach (var t in canciones)
         {
             Anotar(_exacta, RevisionBandeja.ClaveExacta(t), t);
-            Anotar(_cancion, RevisionBandeja.ClaveCancion(t), t);
+            var (clave, recortada) = RevisionBandeja.ClaveCancion(t);
+            Anotar(_cancion, clave, t);
+            Anotar(_recortada, recortada, t);
         }
     }
 
@@ -68,8 +71,15 @@ public sealed class IndiceCanciones
     /// <summary>Las que tienen la misma clave exacta, sin contar el propio archivo.</summary>
     public IReadOnlyList<Track> MismaExacta(Track t) => Otras(_exacta, RevisionBandeja.ClaveExacta(t), t);
 
-    /// <summary>Las que son la misma canción en cualquier versión, sin contar el propio archivo.</summary>
-    public IReadOnlyList<Track> MismaCancion(Track t) => Otras(_cancion, RevisionBandeja.ClaveCancion(t), t);
+    /// <summary>
+    /// Las que son la misma canción en cualquier versión, sin contar el propio archivo. Con el título
+    /// recortado de una y sin recortar de la otra (ver <see cref="IndiceVersiones.SinVersion"/>), también.
+    /// </summary>
+    public IReadOnlyList<Track> MismaCancion(Track t)
+    {
+        var (clave, recortada) = RevisionBandeja.ClaveCancion(t);
+        return Otras(_cancion, clave, t).Union(Otras(_recortada, clave, t)).Union(Otras(_cancion, recortada, t)).ToList();
+    }
 
     private static IReadOnlyList<Track> Otras(Dictionary<string, List<Track>> d, string clave, Track t)
         => clave.Length > 0 && d.TryGetValue(clave, out var l)
@@ -115,13 +125,19 @@ public static class RevisionBandeja
 
     /// <summary>
     /// La canción sin su versión: sin «Extended», «Remix», invitados ni BPM. Sirve para avisar de que
-    /// ya existe OTRA versión, que para un DJ es tan útil de saber como un duplicado exacto.
+    /// ya existe OTRA versión, que para un DJ es tan útil de saber como un duplicado exacto. Con el título
+    /// recortado, aparte (ver <see cref="IndiceVersiones.SinVersion"/>). "" lo que no se pueda saber.
     /// </summary>
-    public static string ClaveCancion(Track t)
+    public static (string Clave, string Recortada) ClaveCancion(Track t)
     {
         var a = TextUtils.NkSinPerderLetras(Descriptors.CleanKeywords(t.Artist));
-        var ti = TextUtils.NkSinPerderLetras(IndiceVersiones.SinVersion(t.Title, IndiceVersiones.ClavesArtista(t.Artist)));
-        return a.Length == 0 || ti.Length == 0 ? "" : a + "|" + ti;
+        var (titulo, recortado) = IndiceVersiones.SinVersion(t.Title, IndiceVersiones.ClavesArtista(t.Artist));
+        string Clave(string s)
+        {
+            var ti = TextUtils.NkSinPerderLetras(s);
+            return a.Length == 0 || ti.Length == 0 ? "" : a + "|" + ti;
+        }
+        return (Clave(titulo), Clave(recortado));
     }
 
     /// <summary>

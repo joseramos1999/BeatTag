@@ -86,12 +86,28 @@ public class VersionesCancionTests
         var indice = new IndiceVersiones(bib);
 
         Assert.Equal(3, indice.De(original).Count);
+        Assert.Equal(3, indice.De(bib[1]).Count);   // desde cualquiera, el mismo grupo
         Assert.Single(indice.De(bib[3]));
         Assert.Single(indice.De(bib[4]));
 
         // Desde un mashup, la columna «Canción» también la enseña sin el remezclador.
         var mashup = T("Mashups/Cold Heart x Titanium (DJ Mashup).mp3", null, "Cold Heart - PNAU Remix x Titanium");
         Assert.Contains(new IndiceVersiones(bib).De(mashup), p => p.Cancion == "Cold Heart");
+    }
+
+    // Un editor que firma sus ediciones y deja al artista en el título: lo de delante del guion no es la canción.
+    [Fact]
+    public void Las_ediciones_de_un_editor_sobre_el_mismo_artista_son_canciones_distintas()
+    {
+        var bib = new List<Track>
+        {
+            T("a.mp3", "El Editor", "Bad Bunny - Monaco Edit"),
+            T("b.mp3", "El Editor", "Bad Bunny - Diles Edit"),
+            T("Mashups/Bad Bunny x Daddy Yankee - Rompe x Diles (DJ Mashup).mp3"),   // «Bad Bunny» parece una de sus canciones
+        };
+        var indice = new IndiceVersiones(bib);
+        Assert.Single(indice.De(bib[0]));
+        Assert.Single(indice.De(bib[2]));
     }
 
     [Fact]
