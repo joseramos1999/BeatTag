@@ -75,7 +75,7 @@ public partial class DuplicatesView : UserControl
         // quedaría sin ninguna copia: puede ser deliberado, pero conviene que no pase inadvertido.
         var ok = await ConfirmDialog.AskAsync(owner,
             objetivo.Count == 1 ? "Se va a enviar 1 archivo a la papelera" : $"Se van a enviar {objetivo.Count} archivos a la papelera",
-            ViewModels.DuplicatesViewModel.CuerpoConfirmarPapelera(vm.Rows),
+            ViewModels.DuplicatesViewModel.CuerpoConfirmarPapelera(vm.Rows, vm.MarcadasOcultas),
             Services.Papelera.NotaConfirmacion(objetivo.Select(r => r.FilePath)),
             "Enviar a la papelera");
 
