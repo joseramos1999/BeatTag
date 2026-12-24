@@ -71,6 +71,7 @@ public sealed class OllamaClient
     /// Cuántos fallos seguidos de <see cref="PedirJsonAsync"/> que no dependen de la canción (no hay
     /// conexión, tiempo agotado, el modelo no está, un error 5xx del servidor) bastan para dejar de
     /// preguntar un rato. Una respuesta 4xx distinta de 404 depende de la petición y no cuenta.
+    /// En <see cref="ParseAsync"/>, cuántos errores seguidos de Ollama bastan para desactivar la IA.
     /// </summary>
     public const int FallosSeguidosParaPausar = 3;
 
@@ -252,6 +253,9 @@ public sealed class OllamaClient
             if (cached.Length == 0) return null;
             try { return FromNode(JsonNode.Parse(cached)); } catch { SinRespuesta = true; /* sigue a la IA */ }
         }
+        // Al repetir una canción (AppEngine.ReanalizarAsync) se le acaba de preguntar por ella: si propuso
+        // algo, ya ha salido de la caché, y si no, volvería a tardar para decir lo mismo.
+        if (VigilanciaCache.Repitiendo) return null;
 
         var body = JsonSerializer.Serialize(new
         {
@@ -273,12 +277,18 @@ public sealed class OllamaClient
             {
                 var det = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 // 404 = el modelo no está descargado: es un fallo de configuración, no algo transitorio.
-                if ((int)resp.StatusCode == 404) Bloquear(MotivoNoDescargado(model, Array.Empty<string>()));
-                else _log?.Log($"        · IA local: error HTTP {(int)resp.StatusCode} · {Trim(det)}", LogKind.Err, fileOnly: true);
+                if ((int)resp.StatusCode == 404) { Bloquear(MotivoNoDescargado(model, Array.Empty<string>())); return null; }
+                _log?.Log($"        · IA local: error HTTP {(int)resp.StatusCode} · {Trim(det)}", LogKind.Err, fileOnly: true);
+                // Uno suelto puede ser de esta canción o de un mal momento. Si se repite es del modelo, y
+                // fallaría en todas: sin desactivarla, cada «Analizar» volvería a mirarlas una a una.
+                if (++_fallosSeguidos >= FallosSeguidosParaPausar)
+                    Bloquear($"La IA local da error una y otra vez con el modelo «{model}». Puede que no quepa en la memoria "
+                           + "del equipo: prueba con otro más pequeño en Ajustes.");
                 return null;
             }
             raw = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             _tiemposAgotadosSeguidos = 0;
+            _fallosSeguidos = 0;
             SinRespuesta = false;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

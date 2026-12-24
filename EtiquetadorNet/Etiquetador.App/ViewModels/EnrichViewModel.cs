@@ -482,7 +482,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             _engine.Logger.Detail($"Firma de opciones: {sig}");
             var seen = new System.Collections.Generic.HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
 
-            var tiempo = new TiempoParaPreguntar();
+            var tiempo = new TiempoParaPreguntar { Queda = _engine.TopeParaPreguntar };
             int i = 0, fromCache = 0, alreadyApplied = 0, sinCambio = 0, yaCorrectas = 0;
             var campos = _engine.BuildFields();
             foreach (var t in tracks)
@@ -543,6 +543,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                    + (yaCorrectas > 0 ? $" · {yaCorrectas} saltadas (nombre y tags ya coinciden)" : "")
                    + (sinCambio > 0 ? $" · {sinCambio} ya estaban bien" : "")
                    + $" · en {TextUtils.FormatEta(sw.Elapsed.TotalSeconds)}."
+                   + tiempo.Aviso
                    + (AvisoIa.Length > 0 ? "  ⚠ " + AvisoIa : "");
             var low = Rows.Count(r => r.RowStatus.StartsWith('⚠'));
             if (alreadyApplied > 0)

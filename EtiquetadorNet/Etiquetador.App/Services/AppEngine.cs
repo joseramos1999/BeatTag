@@ -1282,6 +1282,9 @@ public sealed class AppEngine
         return r is { Found: false, SinIa: true } && opts.Ai && !Ai.AiBlocked ? null : r;
     }
 
+    /// <summary>Cuánto puede alargarse cada tirada volviendo a preguntar por las no encontradas (ver <see cref="ReanalizarAsync"/>).</summary>
+    public TimeSpan TopeParaPreguntar { get; set; } = TimeSpan.FromMinutes(TiempoParaPreguntar.Minutos);
+
     /// <summary>
     /// Analiza de nuevo una canción porque el usuario lo ha pedido. Las respuestas de los catálogos
     /// guardadas valen 30 días, también las que no traen nada: si con ellas la canción sale no
@@ -1297,16 +1300,19 @@ public sealed class AppEngine
     {
         using var respuestas = Api.VigilarCache();
         var r = await Processor.ProcessAsync(filePath, isAcapella: false, opts, ct).ConfigureAwait(false);
-        if (r.Found || r.Skip || r.CleanOnly || !respuestas.HuboViejas || tiempo?.Queda <= TimeSpan.Zero) return r;
+        if (r.Found || r.Skip || r.CleanOnly || !respuestas.HuboViejas) return r;
+        if (tiempo != null && tiempo.Queda <= TimeSpan.Zero) { tiempo.SinTurno++; return r; }
 
         Logger.Detail($"    {Path.GetFileName(filePath)}: no encontrada con respuestas guardadas hace más de un día; se vuelve a preguntar.");
         respuestas.SoloRecientes = true;
         var inicio = System.Diagnostics.Stopwatch.GetTimestamp();
         var otra = await Processor.ProcessAsync(filePath, isAcapella: false, opts, ct).ConfigureAwait(false);
+        otra.SinIa = r.SinIa;   // en la repetición no se le pregunta: vale lo que pasó la primera vez
         if (tiempo != null)
         {
             // shortcut: el tiempo se lo llevan las primeras de la lista; repetir la tirada el mismo día
-            // sigue por las siguientes. Si no basta, ordenar antes por las añadidas hace poco.
+            // sigue por las siguientes, y el estado lo dice (Aviso). Si no basta, ordenar antes por las
+            // añadidas hace poco.
             tiempo.Queda -= System.Diagnostics.Stopwatch.GetElapsedTime(inicio);
             if (tiempo.Queda <= TimeSpan.Zero)
                 Logger.Detail("    Se ha agotado el tiempo de esta tirada para volver a preguntar por las no encontradas; las demás usan las respuestas guardadas.");
@@ -1367,7 +1373,12 @@ public sealed class AppEngine
         // Si el usuario tiene ambas fuentes apagadas se usa Deezer (no necesita clave) para poder listar.
         var dz = Config.UseDeezer || !Config.UseItunes;
         using var respuestas = Api.VigilarCache();
+        using var red = Api.MedirFallos();
         respuestas.SoloRecientes = true;   // busca una canción concreta: que salga también lo publicado hace poco
+        var lista = await Candidates.FindAsync(artist, title, dz, Config.UseItunes);
+        if (!red.HuboFallos || !respuestas.HuboViejas) return lista;
+        // Sin conexión, o con un catálogo caído, vale más lo guardado hace días que decir que no hay nada.
+        respuestas.SoloRecientes = false;
         return await Candidates.FindAsync(artist, title, dz, Config.UseItunes);
     }
 
@@ -1695,5 +1706,13 @@ public sealed class AppEngine
 public sealed class TiempoParaPreguntar
 {
     public const int Minutos = 5;
-    public TimeSpan Queda { get; set; } = TimeSpan.FromMinutes(Minutos);
+    public required TimeSpan Queda { get; set; }
+
+    /// <summary>Las que siguen sin encontrarse y se han quedado sin volver a preguntar.</summary>
+    public int SinTurno { get; set; }
+
+    /// <summary>Lo que se añade al estado final: sin ello, el usuario daría por buscadas las que faltan.</summary>
+    public string Aviso => SinTurno == 0 ? ""
+        : (SinTurno == 1 ? " 1 sin encontrar no se ha vuelto a consultar" : $" {SinTurno} sin encontrar no se han vuelto a consultar")
+          + " por falta de tiempo: pulsa otra vez «Reanalizar todo» para seguir.";
 }

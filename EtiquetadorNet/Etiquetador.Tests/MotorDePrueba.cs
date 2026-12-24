@@ -53,6 +53,7 @@ internal static class MotorDePrueba
         Poner("_relojPunto", System.Diagnostics.Stopwatch.StartNew());
         if (biblioteca != null) Poner("<Library>k__BackingField", biblioteca);
         motor.EnLaInterfaz = a => a();   // en la aplicación, Dispatcher.UIThread.Post
+        motor.TopeParaPreguntar = TimeSpan.FromMinutes(TiempoParaPreguntar.Minutos);
         return motor;
     }
 }

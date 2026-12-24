@@ -746,18 +746,20 @@ public sealed class VigilanciaCache : IDisposable
 
     internal VigilanciaCache() => Actual.Value = this;
 
-    /// <summary>Se ha servido alguna respuesta de catálogo guardada hace más de un día.</summary>
+    /// <summary>Había alguna respuesta de catálogo guardada hace más de un día (se haya servido o no).</summary>
     public bool HuboViejas { get; private set; }
 
     /// <summary>Desde que se pone, las de más de un día no se sirven: se vuelve a preguntar.</summary>
     public bool SoloRecientes { get; set; }
 
+    /// <summary>Se está volviendo a preguntar por algo que se acaba de mirar con las respuestas guardadas.</summary>
+    internal static bool Repitiendo => Actual.Value is { SoloRecientes: true };
+
     internal static bool PuedeServirVieja()
     {
         if (Actual.Value is not { } v) return true;
-        if (v.SoloRecientes) return false;
         v.HuboViejas = true;
-        return true;
+        return !v.SoloRecientes;
     }
 
     public void Dispose() => Actual.Value = null;

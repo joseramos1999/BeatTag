@@ -151,7 +151,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
             var opts = _engine.BuildOptions();
             var sig = opts.Signature();
             var tracks = _engine.Library.Tracks.ToList();
-            var tiempo = new TiempoParaPreguntar();
+            var tiempo = new TiempoParaPreguntar { Queda = _engine.TopeParaPreguntar };
             int i = 0;
             foreach (var t in tracks)
             {
@@ -176,6 +176,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
             var avisoIa = TiradaAnalisis.AvisoIa(_engine.Ai, _engine.Config.UseAi);
             if (avisoIa.Length > 0) _engine.Logger.Err(avisoIa);
             Status = $"{Rows.Count} no encontradas de {tracks.Count} analizadas."
+                   + tiempo.Aviso
                    + (avisoIa.Length > 0 ? "  ⚠ " + avisoIa : "");
         }
         catch (OperationCanceledException) { _engine.Analysis.Save(); RowsView.Refresh(); Status = $"Cancelado ({Rows.Count} no encontradas hasta ahora)."; }
