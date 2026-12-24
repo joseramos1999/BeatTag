@@ -469,7 +469,8 @@ public sealed partial class GeneroPorReglasViewModel : ObservableObject
     /// <summary>
     /// Las filas de las propuestas: primero las marcadas, luego por regla y por ruta. Lo que ya habías
     /// marcado, desmarcado o corregido en una propuesta que sigue igual (la misma canción y el mismo
-    /// género) se conserva.
+    /// género) se conserva. Una casilla que no habías tocado sigue a la regla de ahora: la propuesta
+    /// puede salir ya marcada, o dejar de salirlo, porque entre medias pusiste o quitaste una regla.
     /// </summary>
     internal static List<GeneroReglaFila> Filas(IEnumerable<PropuestaGeneroRegla> propuestas, IReadOnlyDictionary<string, Track> porRuta,
                                                IEnumerable<GeneroReglaFila> antes)
@@ -484,7 +485,7 @@ public sealed partial class GeneroPorReglasViewModel : ObservableObject
             var fila = new GeneroReglaFila(p, t);
             if (previas.TryGetValue(p.Ruta + "|" + p.Genero, out var vieja))
             {
-                fila.Aplicar = vieja.Aplicar;
+                if (vieja.Aplicar != vieja.Propuesta.Marcada) fila.Aplicar = vieja.Aplicar;
                 fila.Genero = vieja.Genero;
             }
             filas.Add(fila);
