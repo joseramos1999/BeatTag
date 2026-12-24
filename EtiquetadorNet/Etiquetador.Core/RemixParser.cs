@@ -94,6 +94,9 @@ public static class RemixParser
         $@"(?<who>[^\-–—\(\)\[\]]{{0,60}}?)\s*\b{KindRe}\s*$",
     };
 
+    /// <summary>La palabra describe la versión y no es el nombre de nadie («extended», «official»).</summary>
+    public static bool EsGenerica(string palabra) => Generic.Contains(palabra);
+
     /// <summary>
     /// Las versiones con autor que van entre paréntesis o corchetes, en el orden en que aparecen.
     /// Sirve para conservarlas TODAS en el nombre propuesto: «CHEVERE (premium remix) (Davidmusic Slam

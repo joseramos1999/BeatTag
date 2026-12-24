@@ -34,15 +34,21 @@ public sealed partial class TrendRow : ObservableObject
     /// </summary>
     [ObservableProperty] private string _durText = "";
 
-    /// <summary>Ruta del archivo de tu biblioteca, si la tienes.</summary>
-    public string FilePath { get; init; } = "";
+    /// <summary>
+    /// Ruta del archivo de tu biblioteca, si la tienes. Cambia con la lista abierta si el archivo se
+    /// renombra, llega o sale de la biblioteca.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FileName), nameof(Tengo), nameof(Estado), nameof(Version), nameof(StateBrush))]
+    private string _filePath = "";
+
     public string FileName => FilePath.Length > 0 ? Path.GetFileName(FilePath) : "";
     public bool Tengo => FilePath.Length > 0;
     public string Estado => Tengo ? "En la biblioteca" : "No disponible";
 
     /// <summary>
     /// Qué copia se ha elegido teniendo varias. Se enseña para que la preferencia no sea invisible:
-    /// si sale «Remix» es que de ese tema no tienes ni la extendida ni la original.
+    /// si sale «Remix» es que la lista pide ese remix o que no tienes ni la extendida ni la original.
     /// </summary>
     public string Version => Tengo ? PrioridadVersion.Nombre(PrioridadVersion.De(FileName)) : "";
 
@@ -106,7 +112,7 @@ public partial class TrendsViewModel : ListaFrenteBibliotecaViewModel
     private ChartSource FuenteElegida
         => Fuente.StartsWith("Spotify", StringComparison.Ordinal) ? ChartSource.Spotify : ChartSource.Deezer;
 
-    public override string NombreSugerido => $"Tendencias {SelectedCountry?.Name} {DateTime.Now:yyyy-MM-dd}";
+    public override string NombreSugerido => $"Tendencias {(_cargado?.Pais ?? SelectedCountry)?.Name} {DateTime.Now:yyyy-MM-dd}";
     protected override string Etiqueta => "Tendencias";
 
     /// <summary>Al cambiar de fuente cambian los países disponibles: hay que rehacer el selector.</summary>
@@ -175,7 +181,11 @@ public partial class TrendsViewModel : ListaFrenteBibliotecaViewModel
     {
         if (IsBusy) return;
         // Red de seguridad: si por lo que sea no se cargaron al abrir la pestaña, se cargan aquí.
-        if (Countries.Count == 0) await EnsureCountriesAsync();
+        if (Countries.Count == 0)
+        {
+            await EnsureCountriesAsync();
+            if (Countries.Count == 0) return;   // ya ha dicho por qué no hay países que elegir
+        }
         if (SelectedCountry is not { } pais) { Status = "Selecciona antes un país."; return; }
         IsBusy = true;
         _cts = new CancellationTokenSource();

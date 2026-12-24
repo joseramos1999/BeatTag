@@ -12,8 +12,11 @@ public class CatalogosTendenciasTests
     private const string UrlEs = "https://kworb.net/spotify/country/es_daily.html";
     private static readonly ChartCountry Espana = new("España", 0, "es");
 
+    /// <summary>Las canciones de esa misma página, leídas como en la aplicación.</summary>
+    internal static IReadOnlyList<ChartTrack> ChartReal() => SpotifyChartsParser.ParseTracks(KworbReal(), 200);
+
     /// <summary>El HTML real del chart de España que ya usan las pruebas del parser.</summary>
-    private static string KworbReal()
+    internal static string KworbReal()
     {
         var dir = AppContext.BaseDirectory;
         for (var i = 0; i < 6 && dir != null; i++, dir = Path.GetDirectoryName(dir))

@@ -208,6 +208,64 @@ public class PendientesTests : IDisposable
         Assert.True(cambios.Vacio);
     }
 
+    // Spotify escribe la versión tras un guion: esa pendiente no se tachaba nunca, y la de un remix la
+    // tachaba la original si iba entre paréntesis.
+    [Theory]
+    [InlineData("UWAIE - Remix")]
+    [InlineData("UWAIE (Remix)")]
+    public void Un_remix_pendiente_lo_tacha_el_remix_y_no_la_original(string titulo)
+    {
+        var a = Almacen();
+        a.Anadir(new[] { new NuevaPendiente("Kapo", titulo, "Top") }, Lunes);
+        var original = Cancion("Kapo - UWAIE.mp3");
+        var remix = Cancion("Kapo - UWAIE (Remix).mp3");
+
+        Assert.True(Cruzar(a, original).Vacio);
+        Assert.Equal(remix.FilePath, Assert.Single(Cruzar(a, original, remix).Conseguidas).Ruta);
+    }
+
+    // La original y el remix son dos canciones que buscar; la misma escrita de otra forma, una.
+    [Fact]
+    public void La_original_y_su_remix_pueden_estar_pendientes_a_la_vez()
+    {
+        var a = Almacen();
+        Assert.Equal(new AltaPendientes(2, 0), a.Anadir(new[]
+        {
+            new NuevaPendiente("Kapo", "UWAIE", "Top"),
+            new NuevaPendiente("Kapo", "UWAIE (Remix)", "Top"),
+        }, Lunes));
+        Assert.Equal(new AltaPendientes(0, 3), a.Anadir(new[]
+        {
+            new NuevaPendiente("Kapo", "UWAIE - Remix", "Otra"),
+            new NuevaPendiente("Kapo", "UWAIE Remix", "Otra"),
+            new NuevaPendiente("Kapo", "UWAIE - Radio Edit", "Otra"),
+        }, Lunes));
+    }
+
+    // Lo guardado por versiones anteriores lleva artista y título, no la clave: se relee entero aunque
+    // dos entradas que antes eran distintas ahora sean la misma canción, y la original y el remix siguen.
+    [Fact]
+    public void Las_pendientes_guardadas_antes_se_conservan_todas()
+    {
+        File.WriteAllText(Archivo, """
+            [
+              { "Id": "a", "Artista": "Avicii", "Titulo": "Levels", "Alta": "2026-10-19T18:00:00" },
+              { "Id": "b", "Artista": "Avicii", "Titulo": "Levels - Radio Edit", "Alta": "2026-10-19T18:00:00" },
+              { "Id": "c", "Artista": "Kapo", "Titulo": "UWAIE - Remix", "Alta": "2026-10-19T18:00:00" }
+            ]
+            """, Encoding.UTF8);
+
+        var a = Almacen();
+        Assert.Equal(new[] { "a", "b", "c" }, a.Todas().Select(p => p.Id));
+        Assert.Equal(2, a.Anadir(new[] { new NuevaPendiente("Avicii", "Levels", "Top"), new NuevaPendiente("Kapo", "UWAIE (Remix)", "Top") }, Lunes).YaEstaban);
+
+        var levels = Cancion("Avicii - Levels.mp3");
+        var remix = Cancion("Kapo - UWAIE (Remix).mp3");
+        var cambios = Cruzar(a, levels, remix);
+        Assert.Equal(3, a.MarcarConseguidas(cambios.Conseguidas, Lunes));
+        Assert.Equal(3, a.Count);
+    }
+
     // El caso de «Volver a pendiente»: un remix con el mismo título la tachó. Ese archivo ya no la
     // tacha; la canción buena, cuando llega, sí.
     [Fact]
@@ -603,7 +661,44 @@ public class PendientesTests : IDisposable
         Assert.Equal(0, a.CambiarDescartados(new[] { (id, falsa.FilePath, otra.FilePath) }));
     }
 
+    // Solo se miraba la mejor copia: si era la descartada, la buena no la tachaba nunca mientras la otra
+    // siguiera en la biblioteca.
+    [Theory]
+    [InlineData("Karol G - Provenza (Intro).mp3", "Karol G - Provenza.mp3")]
+    [InlineData("Karol G - Provenza (Live).mp3", "Karol G - Provenza.mp3")]
+    [InlineData("Karol G - Provenza (A Remix).mp3", "Karol G - Provenza (B Remix).mp3")]
+    public void Una_copia_descartada_no_tapa_a_otra_buena(string descartada, string buena)
+    {
+        var a = Almacen();
+        var falsa = Cancion(descartada);
+        a.VolverAPendiente(Tachada(a, falsa));
+
+        Assert.Equal(Rutas.Archivo(buena), Assert.Single(Cruzar(a, falsa, Cancion(buena)).Conseguidas).Ruta);
+        Assert.Equal(Rutas.Archivo(buena), Assert.Single(Cruzar(a, Cancion(buena), falsa).Conseguidas).Ruta);
+        Assert.True(Cruzar(a, falsa).Vacio);
+    }
+
     // --- interfaz-10: una conseguida cuyo archivo se envía a la papelera vuelve a pendiente ---
+
+    // Teniendo otra copia válida, sigue conseguida con ella aunque la mejor sea una descartada.
+    [Fact]
+    public void Una_conseguida_sigue_con_otra_copia_aunque_la_mejor_este_descartada()
+    {
+        var a = Almacen();
+        var intro = Cancion("Karol G - Provenza (Intro).mp3");
+        var id = Tachada(a, intro);
+        a.VolverAPendiente(id);
+        var borrada = Cancion("Karol G - Provenza.mp3");
+        a.MarcarConseguidas(new[] { (id, borrada.FilePath) }, Lunes);
+        var otra = Cancion("Karol G - Provenza.aiff");
+
+        var indice = IndiceBiblioteca.Construir(new[] { intro, otra });
+        var cambios = CrucePendientes.Calcular(a.Todas(), indice.Buscar, r => r != borrada.FilePath, sinArchivo: _ => true);
+
+        Assert.Empty(cambios.SinArchivo);
+        Assert.Equal((id, otra.FilePath), Assert.Single(cambios.Movidas));
+    }
+
 
     [Fact]
     public void Una_conseguida_cuyo_archivo_ya_no_existe_vuelve_a_pendiente()

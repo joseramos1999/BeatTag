@@ -174,7 +174,7 @@ public partial class MainViewModel : ViewModelBase
         // aunque nadie la abra (equipo «listas», tanda 3).
         Pendientes = new PendientesViewModel(engine);
         // Página rekordbox (equipo «rekordbox», tanda 4): las listas abiertas en otras páginas se las da el shell.
-        Rekordbox = new RekordboxViewModel(engine, ListasAbiertasParaRekordbox);
+        Rekordbox = new RekordboxViewModel(engine, ListasAbiertasParaRekordbox, PonerAlDiaListasAbiertasAsync);
         Novedades = new NovedadesViewModel(engine);   // equipo «novedades», tanda 4 (P5)
         // Nace con el shell: vigila la biblioteca para avisar de que una vista previa ya no vale (B8).
         OrganizarGenero = new OrganizarPorGeneroViewModel(engine);
@@ -733,4 +733,11 @@ public partial class MainViewModel : ViewModelBase
                                                             Asistente.Mezcla.Pasos.Select(p => p.FilePath).ToList()));
         return res;
     }
+
+    /// <summary>
+    /// Antes de exportarlas, esas listas buscan sus archivos en la biblioteca de ahora: las canciones
+    /// renombradas desde que se cargaron se quedaban fuera sin decirlo.
+    /// </summary>
+    private Task PonerAlDiaListasAbiertasAsync(CancellationToken ct)
+        => Task.WhenAll(Trends.PonerAlDiaAsync(ct), Playlists.PonerAlDiaAsync(ct), Novedades.PonerAlDiaAsync(ct));
 }
