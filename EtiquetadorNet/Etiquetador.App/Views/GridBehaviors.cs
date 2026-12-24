@@ -57,6 +57,13 @@ public static class GridBehaviors
         var contenido = (Control)hueco.Content!;
         var minimo = contenido.Height;
         hueco.SizeChanged += (_, e) => contenido.Height = Math.Max(e.NewSize.Height, e.NewSize.Width < 700 ? minimo + 120 : minimo);
+
+        // Al pincharla, la tabla coge el foco y pide verse entera: la página saltaba bajo el puntero y el
+        // siguiente clic caía en otra canción. Si el foco llega con el teclado, sí se la trae a la vista.
+        var pinchando = false;
+        contenido.AddHandler(InputElement.PointerPressedEvent, (_, _) => pinchando = true, RoutingStrategies.Tunnel);
+        contenido.AddHandler(InputElement.PointerPressedEvent, (_, _) => pinchando = false, RoutingStrategies.Bubble, handledEventsToo: true);
+        contenido.AddHandler(Control.RequestBringIntoViewEvent, (_, e) => { if (pinchando && e.TargetObject is DataGrid) e.Handled = true; });
     }
 
     /// <summary>

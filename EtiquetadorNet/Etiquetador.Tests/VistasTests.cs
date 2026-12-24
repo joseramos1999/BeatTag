@@ -191,6 +191,26 @@ public class VistasTests : IDisposable
         Assert.True((double?)contenido.Attribute("Height") >= alMenos, $"{vista}: el contenido de {hueco} no fija su alto");
         Assert.Null(contenido.Attribute("MinHeight"));
         Assert.Contains($"GridBehaviors.DesplazarSiNoCabe({hueco});", File.ReadAllText(Carpeta("Views", vista + ".axaml.cs")));
+        Assert.Empty(contenido.Descendants(Av + "Expander"));   // el alto es fijo: al abrirse, les quitaba el sitio a las tablas
+    }
+
+    // El primer clic en una tabla le da el foco, y al recibirlo pide verse entera: la página se movía bajo el
+    // puntero y el segundo clic marcaba otra canción. Con el teclado sí hay que traerla a la vista.
+    [Fact]
+    public void Pinchar_una_tabla_no_desplaza_la_pagina()
+    {
+        var tabla = new DataGrid();
+        var contenido = new Grid { Height = 600, Children = { tabla } };
+        GridBehaviors.DesplazarSiNoCabe(new ScrollViewer { Content = contenido });
+        var atendidas = new List<bool>();
+        contenido.AddHandler(Control.RequestBringIntoViewEvent, (_, e) => atendidas.Add(e.Handled), handledEventsToo: true);
+        void PedirVerse() => tabla.RaiseEvent(new RequestBringIntoViewEventArgs { RoutedEvent = Control.RequestBringIntoViewEvent, TargetObject = tabla });
+        tabla.PointerPressed += (_, _) => PedirVerse();   // lo que hace al recibir el foco
+
+        tabla.RaiseEvent(Pulsar(tabla));
+        PedirVerse();
+
+        Assert.Equal([true, false], atendidas);
     }
 
     // Un StackPanel horizontal ni pasa de línea ni deja que el texto lo haga: lo que no cabe se queda fuera
