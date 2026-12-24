@@ -162,6 +162,57 @@ public class Mp3GainTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    // con_crc.mp3: 0,6 s sintéticos codificados con «lame -b 96 --resample 48 -p -t»: tramas de 288 bytes,
+    // todas con su CRC. global_gain está dentro de lo que protege, así que hay que recalcularla: antes,
+    // casi todas quedaban mal y un programa que la compruebe descarta esas tramas (silencio).
+    [Fact]
+    public void Un_mp3_con_crc_la_conserva_correcta_y_vuelve_identico()
+    {
+        const int largo = 288;
+        var original = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "con_crc.mp3"));
+        var tramas = original.Length / largo;
+        int CrcMalas(byte[] b) => Enumerable.Range(0, tramas).Count(k => !CrcCorrecta(b.AsSpan(k * largo, largo), sideInfo: 32));
+        Assert.Equal(0, CrcMalas(original));   // la calcula igual que LAME
+
+        ConArchivo(original, p =>
+        {
+            var bajar = Mp3Gain.Apply(p, -2);
+            Assert.True(bajar.Ok, bajar.Error);
+            Assert.Equal(tramas, bajar.Frames);
+            Assert.NotEqual(original, File.ReadAllBytes(p));
+            Assert.Equal(0, CrcMalas(File.ReadAllBytes(p)));
+
+            Assert.True(Mp3Gain.Apply(p, +2).Ok);
+            Assert.Equal(original, File.ReadAllBytes(p));
+        });
+
+        // Las sumas que dejaban mal las versiones anteriores se reparan al ajustar.
+        var mala = (byte[])original.Clone();
+        for (var k = 0; k < tramas; k++) mala[k * largo + 4] ^= 0x55;
+        ConArchivo(mala, p =>
+        {
+            Assert.True(Mp3Gain.Apply(p, -2).Ok);
+            Assert.Equal(0, CrcMalas(File.ReadAllBytes(p)));
+        });
+    }
+
+    /// <summary>
+    /// ¿Es correcta la CRC de la trama? Resto de dividir, bit a bit, lo protegido y su propia suma por
+    /// x^16 + x^15 + x^2 + 1: con la suma detrás, tiene que dar cero.
+    /// </summary>
+    private static bool CrcCorrecta(ReadOnlySpan<byte> trama, int sideInfo)
+    {
+        var resto = 0xFFFF;
+        foreach (var b in (byte[])[.. trama.Slice(2, 2), .. trama.Slice(6, sideInfo), .. trama.Slice(4, 2)])
+            for (var bit = 7; bit >= 0; bit--)
+            {
+                var sale = (resto >> 15) ^ ((b >> bit) & 1);
+                resto = (resto << 1) & 0xFFFF;
+                if (sale == 1) resto ^= 0x8005;
+            }
+        return resto == 0;
+    }
+
     [Fact]
     public void El_tamaño_del_archivo_no_cambia()
     {

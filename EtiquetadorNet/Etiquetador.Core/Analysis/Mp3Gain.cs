@@ -289,11 +289,36 @@ public static class Mp3Gain
                 }
             }
 
+            if (cab.Crc && !ensayo) EscribirCrc(b, i, sideLen);
+
             tramas++;
             i += largo;
             esperada = i;
         }
         return tramas;
+    }
+
+    /// <summary>
+    /// Pone al día la CRC-16 de una trama protegida (polinomio 0x8005 desde 0xFFFF, sobre los bytes 2 y 3
+    /// de la cabecera y el side info): global_gain está dentro de lo que protege, y quien la comprueba
+    /// descarta la trama si no cuadra. Se recalcula también si ya estaba mal: es como la dejaban las
+    /// versiones anteriores de BeatTag, y así se repara en el siguiente ajuste.
+    /// </summary>
+    private static void EscribirCrc(byte[] b, int trama, int sideLen)
+    {
+        var crc = 0xFFFF;
+        Sumar(b.AsSpan(trama + 2, 2));
+        Sumar(b.AsSpan(trama + 6, sideLen));
+        BinaryPrimitives.WriteUInt16BigEndian(b.AsSpan(trama + 4), (ushort)crc);
+
+        void Sumar(ReadOnlySpan<byte> datos)
+        {
+            foreach (var d in datos)
+            {
+                crc ^= d << 8;
+                for (var k = 0; k < 8; k++) crc = (crc & 0x8000) != 0 ? (crc << 1 ^ 0x8005) & 0xFFFF : crc << 1;
+            }
+        }
     }
 
     /// <summary>
