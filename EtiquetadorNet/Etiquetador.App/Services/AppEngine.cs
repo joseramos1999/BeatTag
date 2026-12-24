@@ -321,8 +321,10 @@ public sealed class AppEngine
         Uno("las huellas", () => { EsperarColaDeHuellas(); Fingerprints.Save(); return ""; });
         Uno("la identificación", () => { Identificacion.Save(); return ""; });
         Uno("la calidad real", () => { EspectroCargado?.Save(); return ""; });   // P4 (equipo audio_medido)
-        // La última: si algo de lo anterior ha fallado, lo de las canciones movidas por fuera queda por guardar.
-        Uno("la caché de escaneo", () => fallos.Count == 0 && !_movidasSinLeer ? Library.MovidasGuardadas(Library.AvisosConMovidas) : Library.GuardarCache());
+        // La última: si algo de lo anterior ha fallado, lo de las canciones movidas por fuera queda por guardar,
+        // salvo que repetirlo sea peor.
+        Uno("la caché de escaneo", () => (fallos.Count == 0 && !_movidasSinLeer) || _sinRepetir > Library.GuardadosHasta
+                                         ? Library.MovidasGuardadas(Library.AvisosConMovidas) : Library.GuardarCache());
 
         foreach (var f in fallos) Logger.Err($"No se pudo guardar ({cuando}) {f}");
         if (fallos.Count > 0) Avisos.Poner("guardar", "No se ha podido guardar " + string.Join(" · ", fallos));
@@ -463,11 +465,7 @@ public sealed class AppEngine
                 Library.SeguirArchivo(origen, destino);
                 Identificacion.Mover(origen, destino);
                 Loudness.Mover(origen, destino);
-                if (AudioAceptadas.Contains(origen))
-                {
-                    AudioAceptadas.Remove(origen);
-                    AudioAceptadas.Add(destino);
-                }
+                AudioAceptadas.Mover(origen, destino);
             }
             if (antes.Existe)
             {
@@ -585,6 +583,9 @@ public sealed class AppEngine
     {
         var rutas = movidas.Select(m => (m.Origen, m.Destino)).ToList();
         SeguirExclusionDeVolumen(rutas);
+        // Si su archivo estaba bloqueado al abrir, lo de estas canciones aún no está en memoria y no las seguiría.
+        foreach (var lista in new[] { Applied, Ignored, AudioAceptadas }) lista.Releer();
+        Marks.Releer();
         foreach (var (origen, destino, antes) in movidas)
         {
             SeguirAudio(origen, destino, antes);
@@ -592,10 +593,12 @@ public sealed class AppEngine
             try
             {
                 // Por fuera se puede llegar encima de otra canción, y esa quizá siga existiendo con otro nombre o en
-                // otra carpeta que no está en la biblioteca: su ficha no se pierde, pasa a la ruta que queda libre.
-                var reemplazada = porFuera && Fichas.Obtener(origen) != null ? Fichas.Obtener(destino) : null;
+                // otra carpeta que no está en la biblioteca: su ficha no se pierde. Se aparta como los archivos
+                // ilegibles, donde no pueda haber una canción: en la ruta que queda libre la heredaría la próxima
+                // descarga con ese nombre.
+                if (porFuera && Fichas.Obtener(origen) != null && Fichas.Obtener(destino) is { } reemplazada)
+                    Fichas.Poner($"{destino}.reemplazada_{DateTime.Now:yyyyMMdd_HHmmssfff}", reemplazada);
                 Fichas.Mover(origen, destino);
-                if (reemplazada != null) Fichas.Poner(origen, reemplazada);
                 // Aplicadas, descartadas y casillas no tienen cerrojo: se tocan en el hilo de la interfaz, y
                 // aquí desde el de Organizar por género o el de deshacer, que bloquean el resto de la
                 // aplicación mientras duran (como aplicar en Enriquecer).
@@ -644,22 +647,33 @@ public sealed class AppEngine
     /// </summary>
     internal void TrasEscanear(ArchivosEscaneados e)
     {
-        // Un archivo que no se pudo leer al abrir (bloqueado un momento) no tiene en memoria lo de estas canciones:
-        // seguiría en el disco con la ruta de antes. Se deja para la próxima vez que se abra. Las fichas no se miran
-        // aquí: si no se pudieron leer, guardarlas ya da error.
-        if (Library.MovidasSinGuardar)
-            _movidasSinLeer |= Marks.AvisoCarga.Length > 0
-                            || new[] { Applied, Ignored, AudioAceptadas }.Any(l => l.AvisoCarga.Length > 0);
-        if (e.Movidas.Count > 0) SeguirTraslados(e.Movidas, porFuera: true);
+        // Si algo no se puede leer o guardar, la próxima vez que se abra se vuelven a emparejar, y no pasa nada: en la
+        // ruta de antes ya no queda nada suyo. Salvo si una ha ocupado el sitio de otra también movida: ahí está lo de
+        // la nueva, y pasaría a la otra. A esas se las sigue una sola vez; y si las fichas no se pudieron leer al
+        // abrir, que no se reintenta, ninguna: se dejan enteras para la próxima.
+        var movidas = e.Movidas;
+        var ocupados = movidas.Select(m => m.Origen).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        ocupados.IntersectWith(movidas.Select(m => m.Destino));
+        if (ocupados.Count > 0)
+        {
+            if (Fichas.SoloLectura) movidas = movidas.Where(m => !ocupados.Contains(m.Origen) && !ocupados.Contains(m.Destino)).ToList();
+            else _sinRepetir = Library.AvisosConMovidas;
+        }
+        if (movidas.Count > 0) SeguirTraslados(movidas, porFuera: true);
         SeguirPorEnlace(e.PorEnlace);
-        // Detrás en la cola: la huella de una canción movida ya la ha seguido y no se pierde.
-        EnColaDeHuellas(() =>
+        // Lo de un archivo que sigue sin poderse leer está en el disco con la ruta de antes.
+        if (Library.MovidasSinGuardar)
+            _movidasSinLeer |= Fichas.SoloLectura || Marks.AvisoCarga.Length > 0
+                            || new[] { Applied, Ignored, AudioAceptadas }.Any(l => l.AvisoCarga.Length > 0);
+        // Detrás en la cola: la huella de una canción movida ya la ha seguido y no se pierde. Si alguna se ha dejado
+        // para la próxima vez, la suya sigue en la ruta de antes.
+        if (!_movidasSinLeer) EnColaDeHuellas(() =>
         {
             var quitadas = Fingerprints.Podar(e.Vistas, e.Recorridas);
             if (quitadas > 0) Logger.Detail($"Huellas de audio: se quitan {quitadas} de canciones que ya no existen.");
         });
-        if (e.Movidas.Count > 0)
-            Logger.Detail($"Biblioteca: {e.Movidas.Count} canción(es) movida(s) fuera de BeatTag conservan su ficha, sus medidas y lo decidido sobre ellas.");
+        if (movidas.Count > 0)
+            Logger.Detail($"Biblioteca: {movidas.Count} canción(es) movida(s) fuera de BeatTag conservan su ficha, sus medidas y lo decidido sobre ellas.");
         if (!Library.MovidasSinGuardar) return;
 
         // Lo pequeño, que se toca desde este hilo, se guarda aquí; lo que pesa, fuera. La caché de escaneo va
@@ -682,8 +696,15 @@ public sealed class AppEngine
         }, TaskScheduler.Default);
     }
 
-    // Hay canciones movidas cuya ficha, o lo decidido sobre ellas, no se pudo leer al abrir (ver TrasEscanear).
+    // Hay canciones movidas cuya ficha, o lo decidido sobre ellas, no se ha podido leer (ver TrasEscanear).
     private bool _movidasSinLeer;
+
+    // El último aviso con una canción en el sitio de otra también movida: emparejarlas otra vez cruzaría lo de las
+    // dos, así que al cerrar se guarda la caché de escaneo aunque algo haya fallado. Lo que ha fallado se queda en el
+    // disco con la ruta de antes, sin perderse.
+    // shortcut: si la aplicación se cierra a la fuerza antes de guardarla (cerca de un segundo tras escanear, con
+    // miles de huellas), se repite. Si llega a pasar, anotar en la propia caché lo que queda por seguir.
+    private int _sinRepetir;
 
     /// <summary>
     /// Canciones que estaban en la biblioteca dos veces, por su carpeta y por un enlace a ella, y ahora solo una.

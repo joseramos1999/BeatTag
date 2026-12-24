@@ -202,6 +202,9 @@ public sealed class LibraryStore
     /// <summary>El último aviso a <see cref="AlEscanear"/> con canciones movidas (ver <see cref="MovidasGuardadas"/>).</summary>
     public int AvisosConMovidas => _avisosConMovidas;
 
+    /// <summary>Hasta qué aviso está en el disco lo que las sigue.</summary>
+    public int GuardadosHasta => _guardadosHasta;
+
     /// <summary>
     /// Guarda la caché de escaneo si ha cambiado. "" o el motivo del fallo. Con <see cref="MovidasSinGuardar"/> no
     /// guarda: es lo que permite volver a emparejarlas en el siguiente escaneo si la aplicación se cierra antes, o

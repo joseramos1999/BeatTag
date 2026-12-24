@@ -44,21 +44,14 @@ public class CancionesMovidasTests : IDisposable
     /// <summary>El motor con esa biblioteca, conectados como en la aplicación, y todo lo que se puede saber de la canción.</summary>
     private AppEngine Motor(LibraryStore biblioteca, params string[] conocidas)
     {
-        File.WriteAllText(_paths.LoudnessCachePath, JsonSerializer.Serialize(conocidas.ToDictionary(r => r, r =>
+        void Escribir(string archivo, Func<SelloArchivo, object> entrada)
         {
-            var s = SelloArchivo.De(r);
-            return new { s.M, s.S, Lufs = -12.0, Peak = -3.0, G = -3.0 };
-        })));
-        File.WriteAllText(_paths.FingerprintCachePath, JsonSerializer.Serialize(conocidas.ToDictionary(r => r, r =>
-        {
-            var s = SelloArchivo.De(r);
-            return new { s.M, s.S, D = 200.0, F = new[] { 1, 2, 3 } };
-        })));
-        File.WriteAllText(_paths.IdentificacionCachePath, JsonSerializer.Serialize(conocidas.ToDictionary(r => r, r =>
-        {
-            var s = SelloArchivo.De(r);
-            return new { s.M, s.S, A = "Artista", T = "Tema" };
-        })));
+            if (conocidas.Length > 0)   // sin ninguna, es otra sesión: con lo que haya guardado la anterior
+                File.WriteAllText(archivo, JsonSerializer.Serialize(conocidas.ToDictionary(r => r, r => entrada(SelloArchivo.De(r)))));
+        }
+        Escribir(_paths.LoudnessCachePath, s => new { s.M, s.S, Lufs = -12.0, Peak = -3.0, G = -3.0 });
+        Escribir(_paths.FingerprintCachePath, s => new { s.M, s.S, D = 200.0, F = new[] { 1, 2, 3 } });
+        Escribir(_paths.IdentificacionCachePath, s => new { s.M, s.S, A = "Artista", T = "Tema" });
         var motor = MotorDePrueba.Crear(_paths.DataDir, new Logger(), biblioteca);
         typeof(AppEngine).GetField("<Fichas>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
                          .SetValue(motor, new AlmacenFichas(_paths.FichasDjPath));
@@ -260,7 +253,16 @@ public class CancionesMovidasTests : IDisposable
         Comprobar(motor, b, true);
         Comprobar(motor, a, false);
         // Puede que la reemplazada siga existiendo con otro nombre: su ficha no se pierde.
-        Assert.Equal(2, new AlmacenFichas(_paths.FichasDjPath).Obtener(a)?.Energia);
+        var guardadas = new AlmacenFichas(_paths.FichasDjPath);
+        Assert.Equal(2, guardadas.Obtener(guardadas.Rutas.Single(r => r != b))?.Energia);
+
+        // Y la siguiente versión que se descargue con ese nombre no la hereda, ni se la pasa a la buena.
+        Cancion("Descargas", "Tema.mp3", marcos: 50);
+        await biblioteca.ScanAsync();
+        Assert.Null(motor.Fichas.Obtener(a));
+        File.Move(a, b, overwrite: true);
+        await biblioteca.ScanAsync();
+        Assert.Equal(7, motor.Fichas.Obtener(b)?.Energia);
     }
 
     // Se archiva la versión antigua y se pone la nueva en su lugar; con tres, además se archiva otra. Emparejar
@@ -383,12 +385,12 @@ public class CancionesMovidasTests : IDisposable
         Assert.True(siguiente.Applied.Contains(b));
     }
 
-    // Lo mismo si lo que estaba bloqueado al abrir la aplicación era el archivo que hay que leer. Cada uno por
-    // separado: el de las fichas ya da error al guardar, y el de las aplicadas no tiene nada que guardar.
+    // Lo mismo si lo que está bloqueado, desde que se abre, es el archivo que hay que leer. Cada uno por separado: el
+    // de las fichas ya da error al guardar, y el de las aplicadas no tiene nada que guardar.
     [Theory]
     [InlineData("fichas-dj.json")]
     [InlineData("aplicadas.json")]
-    public async Task Si_al_abrir_no_se_pudieron_leer_se_emparejan_la_proxima_vez(string bloqueado)
+    public async Task Si_no_se_pudieron_leer_se_emparejan_la_proxima_vez(string bloqueado)
     {
         var a = Cancion("Descargas", "Tema.mp3");
         var biblioteca = Biblioteca();
@@ -399,19 +401,76 @@ public class CancionesMovidasTests : IDisposable
         var b = Destino("Pop", "Tema.mp3");
         File.Move(a, b);
 
-        AppEngine bloqueada;
         biblioteca = Biblioteca();
         using (new FileStream(Path.Combine(_paths.DataDir, bloqueado), FileMode.Open, FileAccess.Read, FileShare.None))
-            bloqueada = Motor(biblioteca);
-        await biblioteca.ScanAsync();
-        await bloqueada.GuardadoDeMovidas;
-        Cerrar(bloqueada);
+        {
+            var bloqueada = Motor(biblioteca);
+            await biblioteca.ScanAsync();
+            await bloqueada.GuardadoDeMovidas;
+            Cerrar(bloqueada);
+        }
 
         var otra = Biblioteca();
         var siguiente = Motor(otra);
         await otra.ScanAsync();
         Assert.Equal(7, siguiente.Fichas.Obtener(b)?.Energia);
         Assert.True(siguiente.Applied.Contains(b));
+    }
+
+    // Volver a emparejarlas en la sesión siguiente, porque un archivo de datos estuviera bloqueado, no puede cruzar lo
+    // de la nueva y lo de la que ocupaba su sitio, ni quitarles la ganancia.
+    [Theory]
+    [InlineData("fichas-dj.json", "al abrir")]
+    [InlineData("aplicadas.json", "al abrir")]
+    [InlineData("marcas-aplicar.json", "al abrir")]
+    [InlineData("aplicadas.json", "hasta cerrar")]
+    [InlineData("descartadas.json", "al guardar")]
+    public async Task Al_abrir_otra_vez_no_se_cruza_lo_de_una_y_la_que_ocupaba_su_sitio(string nombre, string bloqueado)
+    {
+        var (a, b) = (Cancion("Descargas", "Tema.mp3"), Cancion("Pop", "Tema.mp3", marcos: 40));
+        var biblioteca = Biblioteca();
+        await biblioteca.ScanAsync();
+        var motor = Motor(biblioteca, a, b);
+        motor.Fichas.Poner(b, new FichaDj { Energia = 2 });
+        Assert.Equal("", motor.Fichas.Guardar());
+        Cerrar(motor);
+        var c = Destino("Antiguas", "Tema.mp3");
+        File.Move(b, c);
+        File.Move(a, b);
+
+        var archivo = Path.Combine(_paths.DataDir, nombre);
+        biblioteca = Biblioteca();
+        using (var retenido = bloqueado == "al guardar" ? null : new FileStream(archivo, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            motor = Motor(biblioteca);
+            if (bloqueado == "al abrir") retenido!.Dispose();
+            if (bloqueado == "al guardar") { File.Move(archivo, archivo + ".aparte"); Directory.CreateDirectory(archivo); }
+            await motor.Fingerprints.CargarAsync();
+            await biblioteca.ScanAsync();
+            await motor.GuardadoDeMovidas;
+            Cerrar(motor);
+        }
+        if (bloqueado == "al guardar") { Directory.Delete(archivo); File.Move(archivo + ".aparte", archivo); }
+
+        var enLaRutaDeAntes = bloqueado == "al abrir" ? "" : nombre;
+        for (var sesion = 0; sesion < 2; sesion++)
+        {
+            biblioteca = Biblioteca();
+            motor = Motor(biblioteca);
+            await biblioteca.ScanAsync();
+            await motor.GuardadoDeMovidas;
+            Cerrar(motor);
+            Assert.Equal(7, motor.Fichas.Obtener(b)?.Energia);
+            Assert.Equal(2, motor.Fichas.Obtener(c)?.Energia);
+            Assert.All(new[] { b, c }, r =>
+            {
+                Assert.Equal(-3, motor.Loudness.Get(r)?.GananciaAplicada);
+                Assert.NotNull(motor.Fingerprints.Get(r));
+                Assert.True(motor.Marks.Get(r));
+                Assert.True(motor.Applied.Contains(r) || enLaRutaDeAntes == "aplicadas.json");
+                Assert.True(motor.Ignored.Contains(r) || enLaRutaDeAntes == "descartadas.json");
+            });
+        }
     }
 
     // «Favoritas» enlaza a «House», y cada canción salía dos veces. Ahora solo sale la de House: la ficha puesta

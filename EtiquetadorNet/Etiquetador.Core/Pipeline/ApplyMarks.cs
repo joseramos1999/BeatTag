@@ -134,7 +134,7 @@ public sealed class ApplyMarks
     public string Save()
     {
         if (!_dirty) return "";
-        if (_noSobrescribir && !Releer()) return AvisoCarga;
+        if (!Releer()) return AvisoCarga;
         var error = ArchivoDatos.EscribirJson(_file, _map);
         if (error.Length == 0) _dirty = false;
         return error;
@@ -151,8 +151,9 @@ public sealed class ApplyMarks
     /// Visto en revisión (T10): sin esto, un marcas-aplicar.json bloqueado un momento al arrancar
     /// hacía perder todas las casillas de la sesión al cerrar.
     /// </summary>
-    private bool Releer()
+    public bool Releer()
     {
+        if (!_noSobrescribir) return true;
         var leido = ArchivoDatos.LeerJson<Dictionary<string, bool>>(_file);
         AvisoCarga = leido.Aviso;
         if (leido.NoSobrescribir) return false;
