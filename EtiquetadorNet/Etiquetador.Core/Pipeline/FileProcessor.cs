@@ -388,11 +388,12 @@ public sealed class FileProcessor
                 var fpr = await _fp.GetAsync(filePath, _http, ct).ConfigureAwait(false);
                 if (fpr is FingerprintResult f)
                 {
-                    var ac = await _ac.LookupAsync(f.Duration, f.Fingerprint, o.AcoustIdKey, ct).ConfigureAwait(false);
-                    if (ac == null || ac.Title.Length == 0)
+                    var (ac, errorAc, _) = await _ac.LookupAsync(f.Duration, f.Fingerprint, o.AcoustIdKey, ct).ConfigureAwait(false);
+                    if (errorAc.Length > 0) _log?.Detail("      huella: calculada, pero " + errorAc);
+                    else if (ac == null)
                         // Lo normal en ediciones de DJ y mezclas: AcoustID solo conoce lanzamientos comerciales.
                         _log?.Detail("      huella: calculada, pero AcoustID no tiene esta grabación");
-                    if (ac != null && ac.Title.Length > 0)
+                    if (ac != null)
                     {
                         variant = "acoustid";
                         _log?.Detail($"      huella: AcoustID -> {ac.Artist} - {ac.Title}");

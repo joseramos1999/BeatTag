@@ -285,7 +285,7 @@ public sealed class IdentificationScanner
                     // --- 1) Motor gratuito ---
                     if (gratisOn)
                     {
-                        var g = await PorAcoustIdAsync(ruta, o.AcoustIdKey.Trim(), inicio, tk).ConfigureAwait(false);
+                        var (g, sinServicio) = await PorAcoustIdAsync(ruta, o.AcoustIdKey.Trim(), inicio, tk).ConfigureAwait(false);
                         if (g.Match != null)
                         {
                             Guardar(ruta, g.Match, pagoIntentado: false, inicio);
@@ -294,11 +294,14 @@ public sealed class IdentificationScanner
                             Avanzar(ruta);
                             return;
                         }
+                        if (g.Detener) { Detener(g.Error); return; }
                         if (g.Error.Length > 0)
                         {
-                            // Un fallo del gratuito no cancela nada: se sigue con el de pago si lo hay.
+                            // Si no se pudo leer el audio o calcular la huella, se sigue con el de pago si
+                            // lo hay. Si el que falla es AcoustID, no: se pagaría lo que reconocerá gratis
+                            // en cuanto vuelva. La canción queda como estaba, para la próxima pasada.
                             _log?.Detail($"    {nombre} · gratis: {g.Error}");
-                            if (!pagoOn)
+                            if (!pagoOn || sinServicio)
                             {
                                 Interlocked.Increment(ref fallidas);
                                 Avanzar(ruta);
@@ -349,13 +352,7 @@ public sealed class IdentificationScanner
                     }
                     finally { BorrarRecorte(fragmento.Ruta); }
 
-                    if (p.Detener)
-                    {
-                        if (Interlocked.CompareExchange(ref errorParada, p.Error, "") == "")
-                            _log?.Err("Identificación: " + p.Error + ". Se detiene la pasada.");
-                        parada.Cancel();
-                        return;
-                    }
+                    if (p.Detener) { Detener(p.Error); return; }
 
                     if (p.Error.Length > 0)
                     {
@@ -394,6 +391,14 @@ public sealed class IdentificationScanner
                 + (errorParada.Length > 0 ? $" · detenida: {errorParada}" : ""));
         return res;
 
+        // Un fallo de la cuenta o de la clave se repetiría en todas las canciones.
+        void Detener(string error)
+        {
+            if (Interlocked.CompareExchange(ref errorParada, error, "") == "")
+                _log?.Err("Identificación: " + error + ". Se detiene la pasada.");
+            parada.Cancel();
+        }
+
         void Avanzar(string ruta)
         {
             var n = Interlocked.Increment(ref hechas);
@@ -408,8 +413,10 @@ public sealed class IdentificationScanner
     /// La duración que se envía es la del tema ENTERO, no la del recorte. Comprobado ejecutando
     /// fpcalc: el «duration» que emite es siempre el del archivo, aunque solo analice los primeros
     /// segundos. Mandar la del recorte describiría mal lo que se envía.
+    ///
+    /// SinServicio: el error es de AcoustID (no contesta, o rechaza la clave), no de esta canción.
     /// </summary>
-    private async Task<RespuestaId> PorAcoustIdAsync(string ruta, string clave, double inicio, CancellationToken ct)
+    private async Task<(RespuestaId Respuesta, bool SinServicio)> PorAcoustIdAsync(string ruta, string clave, double inicio, CancellationToken ct)
     {
         AudioSamples.Recorte? recorte = null;
         try
@@ -420,20 +427,21 @@ public sealed class IdentificationScanner
 
             var fp = await _huellas.GetAsync(recorte.Value.Ruta, _http, ct).ConfigureAwait(false);
             if (fp is not FingerprintResult f || f.Fingerprint.Length == 0)
-                return new RespuestaId(null, "no se pudo calcular la huella");
+                return (new RespuestaId(null, "no se pudo calcular la huella"), false);
 
             await EsperarTurnoAsync(ct).ConfigureAwait(false);
 
-            var hit = await _acoustId.LookupAsync(recorte.Value.SegundosOriginal, f.Fingerprint, clave, ct)
-                                     .ConfigureAwait(false);
-            if (hit == null || hit.Title.Length == 0) return new RespuestaId(null);
+            var (hit, error, detener) = await _acoustId.LookupAsync(recorte.Value.SegundosOriginal, f.Fingerprint, clave, ct)
+                                                       .ConfigureAwait(false);
+            if (error.Length > 0) return (new RespuestaId(null, error, detener), true);
+            if (hit == null) return (new RespuestaId(null), false);
 
-            return new RespuestaId(new Identificado(hit.Artist, hit.Title, hit.Album, "AcoustID"));
+            return (new RespuestaId(new Identificado(hit.Artist, hit.Title, hit.Album, "AcoustID")), false);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception e)
         {
-            return new RespuestaId(null, "no se pudo leer el audio: " + e.Message);
+            return (new RespuestaId(null, "no se pudo leer el audio: " + e.Message), false);
         }
         finally
         {

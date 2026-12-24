@@ -39,7 +39,12 @@ public sealed class Fingerprint
     private readonly AppPaths _paths;
     private readonly Logger? _log;
 
-    public Fingerprint(AppPaths paths, Logger? log = null) { _paths = paths; _log = log; }
+    public Fingerprint(AppPaths paths, Logger? log = null)
+    {
+        _paths = paths;
+        _log = log;
+        FpcalcPath = Path.Combine(paths.LibDir, EsWindows ? "fpcalc.exe" : "fpcalc");
+    }
 
     /// <summary>
     /// Pasado este tiempo, fpcalc está colgado y se le para. Una canción normal tarda uno o dos
@@ -59,8 +64,11 @@ public sealed class Fingerprint
     /// </summary>
     private static readonly SemaphoreSlim UnaDescarga = new(1, 1);
 
-    /// <summary>Ruta del ejecutable. Fuera de Windows no lleva extensión, como todo en Unix.</summary>
-    public string FpcalcPath => Path.Combine(_paths.LibDir, EsWindows ? "fpcalc.exe" : "fpcalc");
+    /// <summary>
+    /// Ruta del ejecutable. Fuera de Windows no lleva extensión, como todo en Unix. Las pruebas ponen
+    /// aquí un programa suyo, para no depender de una descarga.
+    /// </summary>
+    public string FpcalcPath { get; init; }
 
     /// <summary>Devuelve la ruta de fpcalc.exe, descargándolo si hace falta. null si no se pudo.</summary>
     public async Task<string?> EnsureFpcalcAsync(HttpClient http, CancellationToken ct = default)

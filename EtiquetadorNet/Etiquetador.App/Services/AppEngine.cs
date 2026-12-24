@@ -1342,8 +1342,9 @@ public sealed class AppEngine
             if (fp is not FingerprintResult f || f.Fingerprint.Length == 0)
                 return new LinkResolver.Result(null, "No se pudo calcular la huella de este archivo.");
 
-            var hit = await AcoustId.LookupAsync(f.Duration, f.Fingerprint, key).ConfigureAwait(false);
-            if (hit == null || hit.Title.Length == 0)
+            var (hit, error, _) = await AcoustId.LookupAsync(f.Duration, f.Fingerprint, key).ConfigureAwait(false);
+            if (error.Length > 0) return new LinkResolver.Result(null, error + ".");
+            if (hit == null)
                 return new LinkResolver.Result(null, "La huella no coincide con ninguna canción conocida.");
 
             return new LinkResolver.Result(

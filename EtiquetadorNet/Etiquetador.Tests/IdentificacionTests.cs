@@ -264,10 +264,13 @@ public class IdentificacionTests
         Assert.NotEqual("", r.Error);
     }
 
-    [Fact]
-    public void Una_respuesta_ilegible_se_trata_como_error_y_no_como_silencio()
+    // Tampoco un JSON que no dice «success»: guardado como «no la conoce», contaría como ya pagado.
+    [Theory]
+    [InlineData("<html>502 Bad Gateway</html>")]
+    [InlineData("""{"message":"Service temporarily unavailable"}""")]
+    public void Una_respuesta_ilegible_se_trata_como_error_y_no_como_silencio(string cuerpo)
     {
-        var r = AuddProvider.Interpretar("<html>502 Bad Gateway</html>");
+        var r = AuddProvider.Interpretar(cuerpo);
         Assert.Null(r.Match);
         Assert.NotEqual("", r.Error);
     }
