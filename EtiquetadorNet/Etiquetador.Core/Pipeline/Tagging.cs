@@ -17,7 +17,6 @@ public static class Tagging
     public static Dictionary<string, FieldChange> ApplyTags(ProcessResult info, bool overwrite, FieldFlags fields, TagLib.Picture? coverPic,
         string? carpetaPortadas = null)
     {
-        ErroresDeArchivo.ExigirEscribible(info.FilePath);   // aquí se guarda siempre
         // Con «using»: si algo falla a mitad, el archivo no se queda abierto (y bloqueado en Windows).
         using var f = AbrirParaEscribir(info.FilePath);
         var tag = f.Tag;
@@ -86,6 +85,7 @@ public static class Tagging
         }
         EscribirIsrc(tag, info, fields, log);
 
+        ErroresDeArchivo.ExigirEscribible(info.FilePath);
         f.Save();
         f.Dispose();
         AnotarLoReleido(info.FilePath, log);
