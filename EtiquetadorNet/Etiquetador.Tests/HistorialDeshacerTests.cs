@@ -604,6 +604,66 @@ public class HistorialDeshacerTests : IDisposable
         Assert.Equal(("Tema", "Copia", "otra descarga"), (Mp3Fixture.GetTitle(renombrado), Mp3Fixture.GetTitle(tema), Mp3Fixture.GetTitle(copia)));
     }
 
+    // «Tres» deja su nombre a «Dos» y «Dos» el suyo a «Uno». Falta una, y la siguiente no puede volver o aún no se deshace:
+    // el registro de la que falta encontraba a esa en su nombre anterior y le escribía sus etiquetas.
+    [Theory]
+    [InlineData("Tres", false)]
+    [InlineData("Dos", false)]
+    [InlineData("Dos", true)]
+    public void El_registro_de_una_cancion_que_falta_no_se_aplica_a_otra(string falta, bool porPartes)
+    {
+        string R(string n) => Path.Combine(_musica, n);
+        var cadena = new[] { ("Tres", "Tema (Extended).mp3", "Tema (Extended Mix).mp3"), ("Dos", "Tema.mp3", "Tema (Extended).mp3"), ("Uno", "track.mp3", "Tema.mp3") };
+        // El artista aplicado es el mismo en las tres: por él pasaba una por otra.
+        foreach (var (t, antes, despues) in cadena) Mp3Fixture.SetTags(Cancion(despues, t + " nuevo"), t + " nuevo", "Fisher", null);
+        Escribir("run_20261001_100000.jsonl", cadena.Select(c => new UndoRecord
+        {
+            OrigPath = R(c.Item2), FinalPath = R(c.Item3), Renamed = true,
+            Fields = new() { ["Artist"] = FieldChange.Arr(new[] { "artista de " + c.Item1 }, new[] { "Fisher" }), ["Title"] = FieldChange.Str(c.Item1, c.Item1 + " nuevo") },
+        }).ToArray());
+        File.Delete(R(cadena.Single(c => c.Item1 == falta).Item3));
+        var estorbo = Cancion("track.mp3", "otra descarga");   // «Uno» no puede volver
+        var h = Historial;
+        EjecucionDeshacer Ejecucion() => h.Listar().Single();
+        string Artista(string f) { using var t = TagLib.File.Create(f); return t.Tag.FirstPerformer; }
+
+        if (porPartes)
+        {
+            var tres = h.Cambios(Ejecucion()).Single(c => c.Antes == R("Tema (Extended).mp3")).Huella;
+            Assert.Equal(1, new UndoEngine(_paths).DeshacerCambios(Ejecucion().Manifiesto!, new[] { tres }).Reverted);
+        }
+        var plan = h.Analizar(Ejecucion(), null);
+        var res = new UndoEngine(_paths).DeshacerCambios(Ejecucion().Manifiesto!, plan.Huellas);
+        Assert.Single(plan.NoEncontrados);
+        Assert.Equal(1, res.Missing);
+        Assert.All(Directory.GetFiles(_musica).Where(f => f != estorbo), f =>
+        {
+            var suya = Mp3Fixture.GetTitle(f)!.Split(' ')[0];
+            Assert.Contains(Artista(f), new[] { "Fisher", "artista de " + suya });
+        });
+
+        // Sin el estorbo, las que quedan vuelven enteras.
+        File.Delete(estorbo);
+        new UndoEngine(_paths).UndoLastRun(Ejecucion().Manifiesto!);
+        var quedan = cadena.Where(c => c.Item1 != falta).ToList();
+        Assert.Equal(quedan.Select(c => c.Item2).Order(StringComparer.Ordinal), Directory.GetFiles(_musica).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal));
+        Assert.All(quedan, c => Assert.Equal((c.Item1, "artista de " + c.Item1), (Mp3Fixture.GetTitle(R(c.Item2)), Artista(R(c.Item2)))));
+    }
+
+    [Fact]
+    public void Una_carpeta_con_el_nombre_anterior_tambien_lo_ocupa()
+    {
+        var tema = Cancion("tema.mp3", "x");
+        var renombrado = Path.Combine(_musica, "Bad Bunny - Tema.mp3");
+        Escribir("run_20261001_100000.jsonl", Renombrar(tema, renombrado, titulo: "Tema"));
+        Directory.CreateDirectory(tema);
+
+        var e = Historial.Listar().Single();
+        Assert.Single(Historial.Analizar(e, null).NombreOcupado);
+        Assert.Equal(1, new UndoEngine(_paths).UndoLastRun(e.Manifiesto!).Errors);
+        Assert.Equal("Tema", Mp3Fixture.GetTitle(renombrado));
+    }
+
     [Fact]
     public void Se_sabe_si_la_posterior_que_pierde_su_archivo_cambio_el_volumen()
     {

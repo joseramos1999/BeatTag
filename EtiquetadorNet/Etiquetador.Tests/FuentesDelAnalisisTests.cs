@@ -140,7 +140,7 @@ public class FuentesDelAnalisisTests : IDisposable
         Assert.Equal(elegida == "Levitating" ? "La original" : "El remix", r.Album);
     }
 
-    // «Live» también es parte de títulos: sin él se buscaba «Long», y con él cualquier directo contaba como el pedido.
+    // «Live» también es parte de títulos: sin él se buscaba «And Let Die», y con él cualquier directo contaba como el pedido.
     [Theory]
     [InlineData("Taylor Swift", "Long Live", "Long Live (Taylor's Version)", false)]
     [InlineData("Taylor Swift", "Long Live", "Long Live (Taylor's Version)", true)]
@@ -159,8 +159,6 @@ public class FuentesDelAnalisisTests : IDisposable
         var r = await Procesador().ProcessAsync(cancion, isAcapella: false, new ProcessOptions { Deezer = true });
 
         Assert.Equal("La suya", r.Album);
-        if (!porEtiqueta) Assert.Contains(_m.Red.Pedidas, p => Uri.UnescapeDataString(p).Contains(titulo.Split(' ')[^1], StringComparison.OrdinalIgnoreCase)
-                                                             && Uri.UnescapeDataString(p).Contains("Live", StringComparison.OrdinalIgnoreCase));
     }
 
     // Con Spotify en pausa por sus 429 no se le pregunta: guardarla como «no encontrada» la cerraba.

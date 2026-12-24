@@ -229,7 +229,9 @@ public sealed class DeezerProvider
                 if (nRemixer.Length > 2 && tn.Contains(nRemixer))
                 {
                     sc += 9; esLaVersionPedida = true; why.Add($"version de '{expectedRemixer}' +9");
-                    desempate = 1.5;   // si dura lo mismo que la original, que vale un punto más por el título
+                    // Si dura lo mismo que la original, que vale un punto más por el título, gana. Pero de «Despacito Extended»,
+                    // sin paréntesis, se lee que firma «Despacito»: eso lo cumple cualquier versión.
+                    if (!nt.Contains(nRemixer)) desempate = 1.5;
                 }
                 else if (wantRemix && Regex.IsMatch(rt, RemixRe, IC))
                 {
@@ -238,6 +240,7 @@ public sealed class DeezerProvider
                 else if (wantLive && ReglasCatalogo.EsDirecto(rt, title))
                 {
                     sc += 6; esLaVersionPedida = true; why.Add("live pedido +6");
+                    if (tn == nt + "live") desempate = 1.5;   // «Long Live» se busca como «Long»: antes ella que «Long Live (Taylor's Version)»
                 }
                 else if (pideHerramienta && ReglasCatalogo.EsHerramienta(rt))
                 {

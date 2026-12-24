@@ -479,6 +479,7 @@ public partial class DuplicatesViewModel : ScanViewModelBase
     {
         var filas = new List<DupRow>();
         var conPrioridad = 0;
+        var cabeceras = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var gi = 0; gi < groups.Count; gi++)
         {
             var g = groups[gi];
@@ -490,6 +491,7 @@ public partial class DuplicatesViewModel : ScanViewModelBase
 
             var label = $"{(string.IsNullOrWhiteSpace(g.Artist) ? "¿?" : g.Artist)} - {g.Title}{(g.Version.Length > 0 ? $" · {g.Version}" : "")}   "
                         + (ediciones > 1 ? $"({Cuenta(g.Tracks.Count, "archivo", "archivos")} · {ediciones} ediciones)" : $"({g.Tracks.Count} copias)");
+            if (!cabeceras.Add(label)) label += $" · grupo {gi + 1}";   // la tabla agrupa por este texto
 
             // Al agrupar por AUDIO, un grupo reúne el original con sus ediciones de DJ: comparten la
             // grabación pero no son copias sobrantes, son herramientas distintas para pinchar. Por

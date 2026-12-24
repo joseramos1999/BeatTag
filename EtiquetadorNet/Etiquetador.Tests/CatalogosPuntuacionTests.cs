@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using Etiquetador.Core;
+using Etiquetador.Core.Pipeline;
 using Etiquetador.Core.Providers;
 
 namespace Etiquetador.Tests;
@@ -218,6 +220,14 @@ public class CatalogosPuntuacionTests
         Assert.Equal(buscado != elegido, sc >= UmbralRevision);
     }
 
+    // «Hotel California Live», sin paréntesis, sí pide el directo.
+    [Fact]
+    public void Un_Live_al_final_de_la_etiqueta_pide_un_directo()
+    {
+        DeezerProvider.SelectBest(Deezer(("Eagles", "Hotel California (Live On MTV, 1994)", 430)), "Eagles", "Hotel California Live", false, false, 430, false, out var sc);
+        Assert.True(sc >= UmbralRevision, $"Deezer: {sc}");
+    }
+
     [Theory]
     [InlineData("One Kiss (Valentino Khan Extended Remix)", "valentinokhan")]
     [InlineData("One Kiss (Ozuna & Mora Remix)", "ozunamora")]
@@ -225,7 +235,56 @@ public class CatalogosPuntuacionTests
     [InlineData("One Kiss (El Remix)", "")]
     [InlineData("One Kiss (Remix)", "")]
     public void De_quien_es_el_remix_que_nombra_un_titulo(string titulo, string esperado)
-        => Assert.Equal(esperado, ReglasCatalogo.RemixerDelTitulo(titulo));
+        => Assert.Equal(esperado, TextUtils.Nk(ReglasCatalogo.RemixerDelTitulo(titulo)));
+
+    // Cada fuente une las firmas a su manera, y el mismo remix pasaba por el de otro.
+    [Theory]
+    [InlineData("One Kiss (R3HAB & Henry Fong Remix)", "One Kiss (R3hab vs Henry Fong Remix)", "Calvin Harris", false)]
+    [InlineData("One Kiss (DJ Tiesto Remix)", "One Kiss (Tiësto Remix)", "Calvin Harris", false)]
+    [InlineData("Te Bote (Oficial Remix)", "Te Bote (Remix)", "Nio Garcia", false)]
+    [InlineData("Te Bote (Ozuna, Bad Bunny Remix)", "Te Bote (Remix)", "Nio Garcia, Casper Magico, Bad Bunny, Ozuna", false)]
+    [InlineData("Get Up (R3HAB Remix)", "Get Up (KSHMR Remix)", "R3HAB", true)]
+    [InlineData("One Kiss (R3HAB Remix)", "One Kiss (Remix)", "Calvin Harris", true)]
+    [InlineData("One Kiss (R3HAB Remix)", "One Kiss", "Calvin Harris", true)]
+    [InlineData("One Kiss", "One Kiss (Jauz Remix)", "Calvin Harris", false)]
+    public void Cuando_el_catalogo_da_otro_remix(string titulo, string enCatalogo, string artista, bool cambia)
+        => Assert.Equal(cambia, ReglasCatalogo.CambiaElRemix(titulo, enCatalogo, artista));
+
+    // De un nombre sin paréntesis se lee el propio título como firma, y cualquier versión más larga ganaba a la original.
+    [Theory]
+    [InlineData("Luis Fonsi - Despacito Extended.mp3", "Despacito", "Despacito (Version Salsa)")]
+    [InlineData("Tiesto - The Business Extended.mp3", "The Business", "The Business, Pt. II")]
+    [InlineData("Daft Punk - One More Time Intro.mp3", "One More Time", "One More Time (Short Radio Edit)")]
+    public void Lo_que_se_lee_del_propio_titulo_no_es_quien_firma_el_remix(string archivo, string original, string otra)
+    {
+        var n = FileNameParser.Parse(archivo);
+        var firma = RemixParser.PrimeraFirma(Path.GetFileNameWithoutExtension(archivo)).Remixer ?? "";
+        var data = Deezer((n.FnArtist, otra, 240), (n.FnArtist, original, 230));
+        Assert.Equal(original, DeezerProvider.SelectBest(data, n.FnArtist, n.QTitle, false, false, 290, true, out _, expectedRemixer: firma)?["title"]?.ToString());
+    }
+
+    // Seguido de otra palabra, «Live» es del título; al final es la versión, y sin quitarlo no se encontraba la canción.
+    [Theory]
+    [InlineData("Guns N' Roses - Live And Let Die.mp3", "Live And Let Die")]
+    [InlineData("Guns N' Roses - Live And Let Die (Live).mp3", "Live And Let Die")]
+    [InlineData("Rainbow - Long Live Rock 'n' Roll.mp3", "Long Live Rock 'n' Roll")]
+    [InlineData("Radiohead - Creep Live.mp3", "Creep")]
+    [InlineData("Radiohead - Creep Live 1994.mp3", "Creep 1994")]
+    [InlineData("Radiohead - Creep Live Intro.mp3", "Creep")]
+    [InlineData("BTS - 봄날 Live.mp3", "봄날")]
+    [InlineData("Artista - Live.mp3", "Live")]
+    public void El_Live_que_se_busca_es_el_del_titulo(string archivo, string buscado)
+        => Assert.Equal(buscado, FileNameParser.Parse(archivo).QTitle);
+
+    // «(Live)» se perdía si el título ya llevaba esa palabra, y el directo quedaba con el nombre de la de estudio.
+    [Theory]
+    [InlineData("Guns N' Roses - Live And Let Die (Live)", "Live And Let Die", true)]
+    [InlineData("Guns N' Roses - Live And Let Die", "Live And Let Die", false)]
+    [InlineData("Taylor Swift - Long Live", "Long Live", false)]
+    [InlineData("Radiohead - Creep (Live)", "Creep (Live)", false)]
+    public void El_directo_no_pierde_su_Live(string archivo, string titulo, bool seConserva)
+        => Assert.Equal(seConserva, Descriptors.ExtractOtros(archivo, titulo).Contains("Live"));
+
 
     [Fact]
     public void Itunes_y_Spotify_aplican_la_misma_regla()

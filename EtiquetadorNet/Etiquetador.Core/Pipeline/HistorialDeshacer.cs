@@ -547,15 +547,15 @@ public sealed class HistorialDeshacer
         // importación de rekordbox MEDIDA en una biblioteca real (14.948 registros), buscar en ella
         // por cada cambio eran unos 2·10^8 comparaciones, segundos de espera.
         var elegidas = huellas == null ? null : new HashSet<string>(huellas, StringComparer.Ordinal);
-        var elegidos = Cambios(ejecucion)
-            .Where(c => c.Estado == EstadoCambio.Pendiente && c.Legible && (elegidas == null || elegidas.Contains(c.Huella)))
-            .ToList();
+        var pendientes = Cambios(ejecucion).Where(c => c.Estado == EstadoCambio.Pendiente && c.Legible).ToList();
         // Nombres que dejan libres los renombrados de esta misma ejecución que sí se van a deshacer.
         // Por ejemplo, al aplicar: «tema.mp3» pasa a «Artista - Tema.mp3» y, en la misma
         // ejecución, «tema (1).mp3» pasa a «tema.mp3». Deshacer va del último registro al primero,
         // así que el segundo deja libre «tema.mp3» antes de que el primero vuelva a él. En ese orden se miran.
         var liberados = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        elegidos.Reverse();
+        pendientes.Reverse();
+        // Nombres en los que hay una canción de un registro posterior de la ejecución: si falta la que se busca, esa no es ella.
+        var deOtra = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         todas ??= Listar();
         var grupos = Agrupar();
@@ -586,8 +586,11 @@ public sealed class HistorialDeshacer
         var solapes = new List<SolapeDeshacer>();
         var noEncontrados = new List<CambioDeshacer>();
         var nombreOcupado = new List<CambioDeshacer>();
-        foreach (var cambio in elegidos)
+        foreach (var cambio in pendientes)
         {
+            var yaDeOtra = deOtra.Contains(cambio.Antes);
+            if (cambio.Renombra && !MismoNombre(cambio)) deOtra.Add(cambio.Despues);
+            if (elegidas != null && !elegidas.Contains(cambio.Huella)) continue;
             var actual = cambio.Despues;
             var desde = -1;
             BloqueoDeshacer? bloqueo = null;
@@ -635,7 +638,7 @@ public sealed class HistorialDeshacer
             // Solo si sigue donde lo dejó la ejecución: si ya no está ahí y sí en el nombre anterior,
             // es que se devolvió a mano, y deshacer trabaja sobre él allí.
             if (cambio.Renombra && !MismoNombre(cambio) && !liberados.Contains(cambio.Antes)
-                && File.Exists(cambio.Despues) && File.Exists(cambio.Antes))
+                && File.Exists(cambio.Despues) && Path.Exists(cambio.Antes))
             {
                 nombreOcupado.Add(cambio);
                 continue;
@@ -643,7 +646,8 @@ public sealed class HistorialDeshacer
             aDeshacer.Add(cambio);
             if (cambio.Renombra) liberados.Add(cambio.Despues);
             if (tocan.Count > 0) solapes.Add(new SolapeDeshacer(cambio, tocan, compartidos.ToList(), cambio.Renombra, volumen));
-            if (!File.Exists(cambio.Despues) && !File.Exists(cambio.Antes)) noEncontrados.Add(cambio);
+            if (cambio.Renombra && File.Exists(cambio.Despues) || File.Exists(cambio.Antes) && !yaDeOtra) deOtra.Remove(cambio.Antes);
+            else noEncontrados.Add(cambio);
         }
         return new AnalisisDeshacer(ejecucion, aDeshacer, bloqueados, solapes, noEncontrados) { NombreOcupado = nombreOcupado };
     }

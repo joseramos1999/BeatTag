@@ -722,14 +722,27 @@ public sealed class UndoEngine
         var legadoDeAplicar = ManifiestoAntiguoDeAplicar(lineas.Select(l => l.Nodo));
         var procesadas = new List<int>();
         var sinProcesar = 0;
+        // Nombres que siguen ocupando canciones de registros posteriores de esta ejecución que no se han deshecho.
+        var ocupados = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void SigueOcupando(int i)
+        {
+            if (Rutas3(lineas[i].Nodo) is { Renombra: true } r && !string.Equals(r.Antes, r.Despues, StringComparison.OrdinalIgnoreCase)) ocupados.Add(r.Despues);
+        }
         for (var i = lineas.Count - 1; i >= 0; i--)
         {
             // Lo que no se ha elegido (E14) se queda pendiente tal cual, sin mirar el archivo.
-            if (!Elegida(i)) { pendiente[i] = true; continue; }
+            if (!Elegida(i)) { pendiente[i] = true; SigueOcupando(i); continue; }
             if (ct.IsCancellationRequested) { pendiente[i] = true; sinProcesar++; continue; }
-            if (aplazadas.Contains(i)) { pendiente[i] = true; resultado[i] = Outcome.Error; continue; }
+            if (aplazadas.Contains(i)) { pendiente[i] = true; resultado[i] = Outcome.Error; SigueOcupando(i); continue; }
             var node = lineas[i].Nodo;
             if (node == null) continue;
+            // Si la suya no está donde la dejó y en su nombre anterior sigue otra de la ejecución, falta: no se toma a esa por ella.
+            if (Rutas3(node) is { } ru && ocupados.Contains(ru.Antes) && !(ru.Renombra && File.Exists(ru.Despues)))
+            {
+                _log?.Log($"  deshacer: NO encontrado [{Path.GetFileName(ru.Antes)}]", LogKind.Err);
+                pendiente[i] = true; resultado[i] = Outcome.Missing;
+                continue;
+            }
             procesadas.Add(i);
             // Primero la de después y luego la de antes: al deshacer, el archivo acaba en la de antes,
             // y la biblioteca relee la lista del final al principio. Con un cambio solo de mayúsculas
@@ -750,6 +763,7 @@ public sealed class UndoEngine
             }
             resultado[i] = outcome;
             if (outcome is Outcome.Missing or Outcome.Error) pendiente[i] = true;
+            if (outcome == Outcome.Error) SigueOcupando(i);
             if (efecto.Movido) vueltas.Add(new Vuelta(i, efecto.Desde, efecto.Hasta));
             Avisar(efecto);
 
@@ -1197,7 +1211,7 @@ public sealed class UndoEngine
 
         ef.Sellar(path);
         // Antes de tocar nada: si no puede volver a su nombre, se queda entero como lo dejó la ejecución.
-        if (r.Renamed && path == r.FinalPath && !ComparadorRutas.Instancia.Equals(path, r.OrigPath) && File.Exists(r.OrigPath))
+        if (r.Renamed && path == r.FinalPath && !ComparadorRutas.Instancia.Equals(path, r.OrigPath) && Path.Exists(r.OrigPath))
             throw new IOException("ya hay otro archivo con su nombre anterior");
 
         bool restoredAny = false, skippedAny = false, volumenFallido = false, volumenDevuelto = false;
@@ -1493,8 +1507,9 @@ public sealed class UndoEngine
         if (huellaPuesta != null)
         {
             bool EsLaPuesta(TagLib.IPicture p) => p.Data?.Data is { Length: > 0 } d && string.Equals(Sha1(d), huellaPuesta, StringComparison.OrdinalIgnoreCase);
-            // En un M4A, donde esté: la 1.11.0 la dejaba detrás de una imagen que TagLib lee sin tipo.
-            if (tf.Tag.TagTypes.HasFlag(TagLib.TagTypes.Apple)) idx = imagenes.FindIndex(EsLaPuesta);
+            // En un M4A, la 1.11.0 la dejaba detrás de una imagen que TagLib lee sin tipo: en la primera con tipo.
+            if (tf.Tag.TagTypes.HasFlag(TagLib.TagTypes.Apple) && idx >= 0 && !EsLaPuesta(imagenes[idx]))
+                idx = imagenes.FindIndex(p => p.Type == TagLib.PictureType.FrontCover);
             if (idx < 0 || !EsLaPuesta(imagenes[idx]))
             {
                 _log?.Log($"  deshacer: la carátula se cambió después de aplicar; se conserva la actual [{Path.GetFileName(path)}]", LogKind.No);

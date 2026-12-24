@@ -408,7 +408,7 @@ public sealed class FileProcessor
                         if (dz == null && o.Itunes) it = await _it.SearchAsync(ac.Artist, ac.Title, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool).ConfigureAwait(false);
                         primary = dz ?? it;
                         // La huella dice qué grabación es: si es un remix, ni la original ni el remix de otro la sustituyen.
-                        if (primary != null && ReglasCatalogo.CambiaElRemix(ac.Title, primary.Title))
+                        if (primary != null && ReglasCatalogo.CambiaElRemix(ac.Title, primary.Title, primary.Artist))
                             dz = it = primary = null;
                         if (primary == null) acHit = ac;
                     }
@@ -677,7 +677,7 @@ public sealed class FileProcessor
             if (manual) partes.Add(o.SearchSource.Length > 0 ? $"coincidencia elegida por ti en {o.SearchSource}" : "búsqueda dictada por ti");
             why = string.Join(" · ", partes);
 
-            if (variant == "tag" && ReglasCatalogo.CambiaElRemix(tagTitle, winner.Title))
+            if (variant == "tag" && ReglasCatalogo.CambiaElRemix(tagTitle, winner.Title, winner.Artist))
                 revisar.Add("la etiqueta nombra otro remix");
             // Lo que solo encontró una fuente de rescate no se aplica de oficio: MusicBrainz y AcoustID
             // se consultan precisamente cuando los catálogos principales no dan con la canción.

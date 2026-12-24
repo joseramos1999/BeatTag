@@ -153,6 +153,11 @@ public class ListaFrenteBibliotecaTests
     [InlineData("No Te Hagas (Solardo VIP)", "No Te Hagas (Solardo Extended Mix)", false)]
     [InlineData("No Te Hagas (Solardo Bootleg)", "No Te Hagas (Solardo Remix)", false)]
     [InlineData("No Te Hagas (Solardo Bootleg)", "No Te Hagas (Solardo Bootleg)", true)]
+    [InlineData("No Te Hagas (Solardo Dub Mix)", "No Te Hagas (Solardo Remix) [Dub Mix]", true)]
+    [InlineData("No Te Hagas (Solardo Rework)", "No Te Hagas (Solardo Remix)", true)]
+    [InlineData("No Te Hagas (Solardo Flip)", "No Te Hagas (Solardo Remix)", true)]
+    [InlineData("No Te Hagas (Solardo Rework)", "No Te Hagas (Ozuna Rework)", false)]
+    [InlineData("No Te Hagas (Rework)", "No Te Hagas (Ozuna Remix)", false)]
     [InlineData("No Te Hagas (Mora x Ozuna Remix)", "No Te Hagas (Ozuna & Mora Remix)", true)]
     [InlineData("No Te Hagas (Tiësto Remix feat. Mora)", "No Te Hagas (TIESTO Club Remix)", true)]
     // Lo que no dice de quién es no se exige: vale cualquier remix.

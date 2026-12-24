@@ -477,6 +477,34 @@ public class DeshacerRepetibleTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    // La primera la cambió el usuario después, y la segunda, igual a la del catálogo, ya estaba: no se toca ninguna.
+    [Fact]
+    public void En_un_m4a_una_segunda_imagen_igual_a_la_puesta_no_se_cambia()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var paths = new AppPaths(dir);
+            Directory.CreateDirectory(paths.PortadasDir);
+            var cancion = Path.Combine(dir, "pista01.m4a");
+            File.WriteAllBytes(cancion, M4aMinimo());
+            byte[] delUsuario = { 0xFF, 0xD8, 0xFF, 0xE0, 5, 5, 5, 5, 0xFF, 0xD9 };
+            PonerImagenes(cancion, Imagen(delUsuario, TagLib.PictureType.FrontCover, "image/jpeg"), Imagen(PortadaNueva, TagLib.PictureType.FrontCover, "image/jpeg"));
+            var copia = Path.Combine(paths.PortadasDir, "vieja.jpg");
+            File.WriteAllBytes(copia, PortadaVieja);
+            var manifiesto = Path.Combine(dir, "run_20261017_120000.jsonl");
+            File.WriteAllText(manifiesto, Linea(new UndoRecord
+            {
+                OrigPath = cancion, FinalPath = cancion, Fields = new() { [UndoEngine.CoverField] = FieldChange.Portada(copia, PortadaNueva) },
+            }) + "\n");
+
+            Assert.Equal(0, new UndoEngine(paths).UndoLastRun(manifiesto).Reverted);
+
+            Assert.Equal(new[] { delUsuario, PortadaNueva }, Imagenes(cancion).Select(p => p.Data.Data));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
     // En un MP3, lo que llega sin tipo no es una imagen: son datos de otro programa (los de Serato).
     [Fact]
     public void Los_datos_de_otro_programa_en_un_mp3_no_son_la_portada()

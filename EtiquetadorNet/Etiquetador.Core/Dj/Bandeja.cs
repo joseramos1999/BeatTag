@@ -162,9 +162,10 @@ public static class RevisionBandeja
             var describeUnaVersion = PalabraDeVersion.IsMatch(texto)
                 || entreParentesis && (NovedadesDeezer.NombraVersion.IsMatch(texto) || EstiloDeVersion.SoloEstilo.IsMatch(zona));
             palabras.RemoveAll(titulo.Remove);
-            // «(Remix 1)» no es «(Remix 2)». Fuera de paréntesis, dos cifras o más son el BPM o el número de pista.
+            // «(Remix 1)» no es «(Remix 2)», ni «- Live 1985» es «- Live 1986». Fuera de paréntesis, los demás números de dos
+            // cifras o más son el BPM o el número de pista.
             if (describeUnaVersion)
-                version.UnionWith(palabras.Where(p => !NoDistingue.IsMatch(p) || char.IsDigit(p[^1]) && (entreParentesis || p.Length == 1)));
+                version.UnionWith(palabras.Where(p => !NoDistingue.IsMatch(p) || char.IsDigit(p[^1]) && (entreParentesis || p.Length == 1 || Anio.IsMatch(p))));
         }
         // Solo separa el guion con un espacio al lado: el de «tema-dj-x-remix» o «Jay-Z Remix» parte el nombre de quien firma.
         foreach (var zona in TextUtils.Rx(@"\s[-–—]|[-–—]\s").Split(Parentesis.Replace(nombre, " - "))) Mirar(zona, false);
@@ -192,6 +193,8 @@ public static class RevisionBandeja
     private static readonly Regex NoDistingue = new(
         @"^(?:original|mix|version|album|single|main|official|oficial|by|bpm|copia|copy|\d+(?:bpm|[ab])?)$", IC);
 
+    private static readonly Regex Anio = new(@"^(?:19|20)\d\d$");
+
     private static readonly Regex SoloVozOSoloBase = new(@"\b(?:percapella|acapella|instrumental)\b", IC);
 
     /// <summary>Las formas de escribir lo mismo, para que «(Acap)» sea «(Acapella)» y «(Explicit)», «(Dirty)».</summary>
@@ -205,7 +208,9 @@ public static class RevisionBandeja
         (new(@"\btransicion(?:es)?\b", IC), "transition"),
         (new(@"\bextendid[oa]\b", IC), "extended"),
         (new(@"\bremastered\b", IC), "remaster"),
-        (new(@"\b(?:128|160|192|224|256|320)\s*k(?:bps)?\b", IC), " "),   // la calidad del archivo, no la versión
+        // La calidad del archivo, no la versión. La «k» suelta solo pegada: «128 K-391 Remix» es el remix de K-391.
+        (new(@"\b(?:\d{2,3}\s*kb(?:p?s|it)?|(?:128|160|192|224|256|320)k)\b", IC), " "),
+        (new(@"\b(?:19|20)\d\d([-. ])\d\d\1\d\d\b", IC), " "),   // la fecha de descarga: su año no es el de la versión
         (new(Descriptors.PoolRe, IC), " "),
         // Los dos tempos de una transición, en una sola palabra: «100-128» no es «128-100».
         (new(@"\b(\d{2,3})\s*bpm\b", IC), "$1 "),

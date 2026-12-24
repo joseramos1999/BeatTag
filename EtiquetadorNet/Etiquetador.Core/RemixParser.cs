@@ -52,7 +52,7 @@ public static class RemixParser
         "extended", "radio", "club", "original", "album", "single", "short", "quick", "main",
         "clean", "dirty", "explicit", "instrumental", "acapella", "percapella", "intro", "outro",
         "hype", "melodic", "break", "starter", "transition", "segue", "redrum", "dj", "the",
-        "official", "special", "new", "old", "live", "studio", "master", "remaster", "remastered",
+        "official", "oficial", "special", "new", "old", "live", "studio", "master", "remaster", "remastered",
         "version", "mix", "edit", "remix", "bootleg", "rework", "flip", "blend", "vip", "dub",
     };
 

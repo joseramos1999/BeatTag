@@ -66,7 +66,7 @@ public static class DuplicateFinder
                 if (j - i > 1)
                 {
                     var run = sorted.GetRange(i, j - i);
-                    result.Add(new DuplicateGroup(KeyOf(run[0]), run[0].Artist ?? "", run[0].Title ?? "", run, $"{g.Key} {run[0].Duration}".Trim()));
+                    result.Add(new DuplicateGroup(KeyOf(run[0]), run[0].Artist ?? "", run[0].Title ?? "", run, g.Key));
                 }
                 i = j;
             }

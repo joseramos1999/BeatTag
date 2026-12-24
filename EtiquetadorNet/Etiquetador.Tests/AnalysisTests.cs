@@ -103,13 +103,24 @@ public class AnalysisTests
     [InlineData("Fisher - Losing It (Extended Mix)", "Fisher - Losing It Extended Mix 320kbps")]
     [InlineData("Fisher - Losing It (Extended Mix)", "Fisher - Losing It (Extended Mix) 320 kbps")]
     [InlineData("Fisher - Losing It (Remastered 2011)", "Fisher - Losing It (2011 Remaster)")]
+    [InlineData("Fisher - Losing It (Remastered 2011)", "Fisher - Losing It - Remastered 2011")]
+    [InlineData("Fisher - Losing It (Extended Mix)", "Fisher - Losing It Extended Mix 96kbps")]
+    [InlineData("Fisher - Losing It (Extended Mix)", "Fisher - Losing It Extended Mix 320kb")]
+    [InlineData("Fisher - Losing It (Extended Mix)", "2024-12-24 Fisher - Losing It Extended Mix")]
     public void Duplicados_la_misma_version_escrita_de_otra_forma(string a, string b)
         => Assert.Single(DuplicateFinder.Find(new[] { a, b }.Select(n => T($@"C:\a\{n}.mp3", "Fisher", "Losing It"))));
+
+    // El año distingue también fuera de paréntesis, y la «K» de un remezclador no es la de «128k».
+    [Theory]
+    [InlineData("Fisher - Losing It - Live 1985", "Fisher - Losing It - Live 1986")]
+    [InlineData("Fisher - Losing It 128 K-391 Remix", "Fisher - Losing It (Remix)")]
+    public void Duplicados_dos_versiones_que_se_escriben_parecido(string a, string b)
+        => Assert.Empty(DuplicateFinder.Find(new[] { a, b }.Select(n => T($@"C:\a\{n}.mp3", "Fisher", "Losing It"))));
 
     // Dos versiones de la misma canción, cada una con su copia: son dos grupos y salían bajo una sola cabecera.
     [Theory]
     [InlineData(DuplicateMode.ArtistTitle, new[] { "clean", "dirty" })]
-    [InlineData(DuplicateMode.ArtistTitleDuration, new[] { "clean 3:20", "dirty 3:20" })]
+    [InlineData(DuplicateMode.ArtistTitleDuration, new[] { "clean", "dirty" })]
     [InlineData(DuplicateMode.TitleOnly, new[] { "" })]
     public void Duplicados_cada_grupo_dice_su_version(DuplicateMode modo, string[] versiones)
         => Assert.Equal(versiones, DuplicateFinder.Find(new[] { "(Clean)", "(Clean) (1)", "(Dirty)", "(Dirty) (1)" }.Select(v =>

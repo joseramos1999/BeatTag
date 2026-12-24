@@ -1101,16 +1101,16 @@ public sealed class IndiceBiblioteca
     /// <summary>
     /// ¿Es esa copia el remix que pide la lista? «Remix» a secas vale con cualquiera: exigir lo mismo
     /// dejaría fuera «(Ozuna Remix)» cuando Spotify escribe «- Remix». Si nombra a alguien, tiene que ser
-    /// de quien dice, llame a la suya remix o mix, y si nombra otra clase de versión («VIP», «Dub»,
-    /// «Bootleg»), de esa clase.
+    /// de quien dice, llame a la suya remix, mix, rework o flip, y si pide un VIP, un Dub o un Bootleg, tiene
+    /// que serlo, aunque la copia lo diga en otro paréntesis: «(Igor Frank Remix) [Dub Mix]».
     /// </summary>
     private static bool EsEseRemix(Copia copia, string pedido)
     {
-        var exigidas = Autor(pedido).ToHashSet();
-        if (exigidas.Count == 0 && copia.Orden != OrdenRemix) return false;
-        exigidas.UnionWith(pedido.Split(' ').Where(p => p is not ("remix" or "rmx") && EsRemix(p)));
-        return exigidas.Count == 0
-            || copia.Remixes.Any(r => (EsRemix(r) || !EsRemix(pedido) || r.Split(' ').Contains("mix")) && exigidas.IsSubsetOf(r.Split(' ')));
+        var autor = Autor(pedido).ToHashSet();
+        if (autor.Count == 0 && copia.Orden != OrdenRemix) return false;
+        var clase = pedido.Split(' ').Where(p => p is not ("remix" or "rmx") && EsRemix(p) && (autor.Count == 0 || p is "dub" or "vip" or "bootleg")).ToHashSet();
+        var suyas = copia.Remixes.Where(r => EsRemix(r) || !EsRemix(pedido) || r.Split(' ').Contains("mix")).Select(r => r.Split(' ')).ToList();
+        return (autor.Count == 0 || suyas.Any(autor.IsSubsetOf)) && clase.IsSubsetOf(suyas.SelectMany(r => r));
     }
 
     private static readonly Regex Invitados = new(@"\b(?:feat|ft|featuring|with|con)\b.*$", RegexOptions.CultureInvariant);

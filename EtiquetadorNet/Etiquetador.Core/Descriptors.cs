@@ -72,6 +72,7 @@ public static class Descriptors
     }
 
     /// <summary>Limpia un título para query: quita corchetes/paréntesis, descriptores, BPM y clean/dirty.</summary>
+    /// <param name="conLive">Deja el «Live» que sigue con otra palabra («Live And Let Die»); al final («Creep Live») es la versión.</param>
     public static string CleanTitle(string? s, bool conLive = false)
     {
         if (string.IsNullOrEmpty(s)) return "";
@@ -82,6 +83,7 @@ public static class Descriptors
         s = Rep(s, @"\b\d{1,3}\s*bpm\b", " ");
         s = Rep(s, @"\b\d{1,2}[AB]\b", " ");
         s = Rep(s, @"\b(clean|dirty)\b", " ");
+        if (conLive) s = Rep(s, @"\blive(?=[\s\d]*$)", " ");
         return TextUtils.Rx(@"\s+").Replace(s, " ").Trim().Trim('-').Trim();
     }
 
@@ -223,13 +225,14 @@ public static class Descriptors
         foreach (Match m in TextUtils.Rx(DescRe).Matches(origBase))
             found.Add(TextUtils.TitleCase(m.Value));
         var nt = TextUtils.Nk(title);
+        var faltaElDirecto = TextUtils.Rx(@"[(\[][^)\]]*\blive\b", IC).IsMatch(origBase) && !Providers.ReglasCatalogo.EsDirecto(title ?? "", title ?? "");
         var seen = new HashSet<string>();
         var outList = new List<string>();
         foreach (var raw in found)
         {
             var x = NormalizeDescriptor(raw);
             var k = TextUtils.Nk(x);
-            if (k.Length > 0 && !seen.Contains(k) && !nt.Contains(k))
+            if (k.Length > 0 && !seen.Contains(k) && (!nt.Contains(k) || (k == "live" && faltaElDirecto)))
             {
                 seen.Add(k);
                 outList.Add(x);
