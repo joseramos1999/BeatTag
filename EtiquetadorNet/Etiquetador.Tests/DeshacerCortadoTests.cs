@@ -68,6 +68,13 @@ public class DeshacerCortadoTests : IDisposable
 
     private string[] Hechas() => Directory.GetFiles(_paths.UndoDir, "*.hechas");
 
+    /// <summary>El corte, un instante antes: la última canción ya estaba cambiada y aún no se había anotado.</summary>
+    private void SinLaUltimaAnotacion()
+    {
+        var hechas = Assert.Single(Hechas());
+        File.WriteAllLines(hechas, File.ReadAllLines(hechas)[..^1]);
+    }
+
     [Fact]
     public void Tras_un_corte_repetir_no_devuelve_el_volumen_dos_veces()
     {
@@ -86,6 +93,63 @@ public class DeshacerCortadoTests : IDisposable
         Assert.Equal(1 + 2, pasos);
         Assert.Empty(Hechas());
         Assert.True(new UndoEngine(_paths).UndoLastRun().None);
+    }
+
+    // El corte con una canción a medias, antes o después de sustituirla. Aunque entre medias se le
+    // escriban etiquetas y se deshaga otra parte, se sabe si llegó a cambiarse.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Un_corte_con_una_cancion_a_medias_no_repite_ni_olvida_su_volumen(bool llegoACambiar)
+    {
+        var temas = Enumerable.Range(1, 5).Select(i => Bajado($"Tema {i}.mp3", i)).ToList();
+        var mf = Manifiesto("run_20261009_210831.jsonl");
+        Escribir(mf, temas.Select(t => t.Registro));
+        var (ruta, original, _) = temas[4];   // la primera que se deshace
+        var bajada = File.ReadAllBytes(ruta);
+        DeshacerYCortar(tras: 1);
+        SinLaUltimaAnotacion();
+        if (!llegoACambiar) File.WriteAllBytes(ruta, bajada);
+        Mp3Fixture.SetTags(ruta, "Título puesto después", null, null);
+
+        var undo = new UndoEngine(_paths);
+        Assert.Equal(1, undo.DeshacerCambios(mf, new[] { UndoEngine.HuellaLinea(JsonSerializer.Serialize(temas[0].Registro)) }).Reverted);
+        var res = undo.UndoLastRun();
+
+        Assert.Equal((4, 0, true), (res.Reverted, res.Errors, res.Clean));
+        Assert.True(File.ReadAllBytes(ruta).AsSpan().IndexOf(original) > 0, "el audio no ha vuelto a ser el original");
+        Assert.Equal("Título puesto después", Mp3Fixture.GetTitle(ruta));
+        foreach (var t in temas.Where(t => t.Ruta != ruta)) Assert.Equal(t.Original, File.ReadAllBytes(t.Ruta));
+        Assert.Empty(Hechas());
+    }
+
+    // Todo devuelto, pero el historial no se deja reescribir (aquí, porque hay una carpeta con su
+    // nombre): pedir que se repita solo vale si repetir no cambia el volumen otra vez.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Si_el_historial_no_se_reescribe_solo_pide_repetir_cuando_es_seguro(bool sePuedeAnotar)
+    {
+        var temas = Enumerable.Range(1, 3).Select(i => Bajado($"Tema {i}.mp3", i)).ToList();
+        var mf = Manifiesto("run_20261009_210831.jsonl");
+        Escribir(mf, temas.Select(t => t.Registro));
+        var texto = File.ReadAllText(mf);
+        if (!sePuedeAnotar) Directory.CreateDirectory(UndoEngine.RutaHechas(mf));
+        var undo = new UndoEngine(_paths);
+        undo.AlDeshacer = _ => { File.Delete(mf); Directory.CreateDirectory(mf); undo.AlDeshacer = null; };
+
+        var res = undo.UndoLastRun();
+
+        Assert.Equal(3, res.Reverted);
+        Assert.Contains(sePuedeAnotar ? "Vuelve a deshacer esa ejecución" : "NO la vuelvas a deshacer", res.Aviso);
+        if (!sePuedeAnotar) return;
+
+        Directory.Delete(mf);
+        File.WriteAllText(mf, texto);
+        res = undo.UndoLastRun();
+        Assert.Equal((3, ""), (res.Reverted, res.Aviso));
+        foreach (var t in temas) Assert.Equal(t.Original, File.ReadAllBytes(t.Ruta));
+        Assert.Empty(Hechas());
     }
 
     // Elegir en el historial solo una parte tras el corte no puede olvidar lo ya devuelto del resto.
@@ -109,9 +173,11 @@ public class DeshacerCortadoTests : IDisposable
     }
 
     // Al deshacer una ejecución anterior, las líneas de la posterior cambian de ruta para seguir a su
-    // archivo: lo ya devuelto de ellas se tiene que seguir reconociendo.
-    [Fact]
-    public void Lo_ya_devuelto_se_reconoce_aunque_el_archivo_cambie_de_nombre_entre_medias()
+    // archivo: lo ya devuelto de ellas, o a medias, se tiene que seguir reconociendo.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Lo_ya_devuelto_se_reconoce_aunque_el_archivo_cambie_de_nombre_entre_medias(bool aMedias)
     {
         var (final, original, volumen) = Bajado("Rosalia - Despecha.mp3");
         var antes = Path.Combine(_dir, "descarga01.mp3");
@@ -120,6 +186,7 @@ public class DeshacerCortadoTests : IDisposable
         var otra = Bajado("Otra.mp3");
         Escribir(Manifiesto("run_20261002_100000.jsonl"), new[] { otra.Registro, volumen });
         DeshacerYCortar(tras: 1);
+        if (aMedias) SinLaUltimaAnotacion();
 
         var undo = new UndoEngine(_paths);
         Assert.Equal(1, undo.DeshacerCambios(renombrado, null).Reverted);

@@ -224,22 +224,41 @@ public sealed class UndoEngine
     // 0 errores». Por eso cada volumen devuelto se anota al momento junto al manifiesto, en
     // «run_X.hechas», con la huella de su línea. No es .jsonl a propósito: así nadie que liste la
     // carpeta de deshacer lo toma por una ejecución.
+    //
+    // Justo antes de tocar la canción se anota también el audio que tiene, delante de esa huella. Si el
+    // corte llega entre cambiarla y anotarla (MEDIDO: 30 de 666 cortes al azar), al repetir se
+    // compara: si el audio ya no es ese, el volumen está devuelto.
 
     internal static string RutaHechas(string mf) => Path.ChangeExtension(mf, ".hechas");
 
     /// <summary>
-    /// Las huellas anotadas. Si el archivo existe y no se puede leer, lanza: sin él no se sabe qué
-    /// volumen está ya devuelto, y seguir podría cambiarlo otra vez.
+    /// Las huellas de lo ya devuelto y, de lo que se quedó a medias, la huella y el audio que tenía
+    /// antes. Si el archivo existe y no se puede leer, lanza: sin él no se sabe qué volumen está ya
+    /// devuelto, y seguir podría cambiarlo otra vez.
     /// </summary>
-    private static List<string> LeerHechas(string mf)
-        => File.Exists(RutaHechas(mf)) ? File.ReadAllLines(RutaHechas(mf)).ToList() : new List<string>();
+    private static (List<string> Devueltas, Dictionary<string, string> AMedias) LeerHechas(string mf)
+    {
+        var devueltas = new List<string>();
+        var aMedias = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (File.Exists(RutaHechas(mf)))
+            foreach (var l in File.ReadLines(RutaHechas(mf)))
+            {
+                if (l.Split(' ') is [var audio, var huella]) aMedias[huella] = audio;
+                else { devueltas.Add(l); aMedias.Remove(l); }
+            }
+        return (devueltas, aMedias);
+    }
 
-    /// <summary>Anota que el volumen de <paramref name="linea"/> ya está devuelto, volcado al disco.</summary>
-    private static void AnotarHecha(string mf, string linea)
+    /// <summary>
+    /// Anota, volcado al disco, que el volumen de <paramref name="linea"/> ya está devuelto o, con
+    /// <paramref name="audioAntes"/>, que se va a devolver a la canción que ahora tiene ese audio.
+    /// </summary>
+    private static void AnotarHecha(string mf, string linea, string? audioAntes = null)
     {
         using var fs = new FileStream(RutaHechas(mf), FileMode.Append, FileAccess.Write, FileShare.Read);
-        // El salto va delante: si un apagón dejó la última a medias, esta no se pega a ella.
-        fs.Write(Encoding.ASCII.GetBytes("\n" + HuellaLinea(linea)));
+        // El salto va delante: si un apagón dejó la última a medias, esta no se pega a ella. Y el audio,
+        // delante de la huella: a medias no puede pasar por un volumen ya devuelto.
+        fs.Write(Encoding.ASCII.GetBytes("\n" + (audioAntes == null ? "" : audioAntes + " ") + HuellaLinea(linea)));
         fs.Flush(flushToDisk: true);
     }
 
@@ -257,9 +276,13 @@ public sealed class UndoEngine
     {
         try
         {
-            var hechas = LeerHechas(p.Ruta);
+            var (devueltas, aMedias) = LeerHechas(p.Ruta);
             foreach (var k in p.Claves.Keys)
-                if (hechas.Contains(HuellaLinea(p.Lineas![k]))) AnotarHecha(p.Ruta, p.Nuevas![k]);
+            {
+                var huella = HuellaLinea(p.Lineas![k]);
+                if (devueltas.Contains(huella)) AnotarHecha(p.Ruta, p.Nuevas![k]);
+                else if (aMedias.TryGetValue(huella, out var audio)) AnotarHecha(p.Ruta, p.Nuevas![k], audio);
+            }
             return "";
         }
         catch (Exception e) { return e.Message; }
@@ -637,19 +660,26 @@ public sealed class UndoEngine
         var textos = lineas.Select(l => l.Texto).ToList();
         bool Elegida(int i) => seleccion == null || seleccion.Contains(HuellaLinea(lineas[i].Texto));
 
-        // De qué líneas devolvió ya el volumen una pasada anterior que se cortó.
+        // De qué líneas devolvió ya el volumen una pasada anterior que se cortó, y el audio que tenían
+        // antes las que se quedaron a medias.
         var volumenDevuelto = new bool[lineas.Count];
-        var hechas = LeerHechas(mf);
-        if (hechas.Count > 0)
-            for (var i = lineas.Count - 1; i >= 0; i--) volumenDevuelto[i] = hechas.Remove(HuellaLinea(lineas[i].Texto));
+        var audioAntes = new string?[lineas.Count];
+        var (devueltas, aMedias) = LeerHechas(mf);
+        if (devueltas.Count + aMedias.Count > 0)
+            for (var i = lineas.Count - 1; i >= 0; i--)
+            {
+                var huella = HuellaLinea(lineas[i].Texto);
+                volumenDevuelto[i] = devueltas.Remove(huella);
+                if (!volumenDevuelto[i] && aMedias.Remove(huella, out var audio)) audioAntes[i] = audio;
+            }
         var sinAnotar = false;
-        void Anotar(string linea)
+        void Anotar(string linea, string? audio)
         {
-            try { AnotarHecha(mf, linea); }
+            try { AnotarHecha(mf, linea, audio); }
             catch (Exception e)
             {
                 sinAnotar = true;
-                _log?.Log($"  deshacer: no se pudo anotar el volumen ya devuelto: {e.Message}", LogKind.Err);
+                _log?.Log($"  deshacer: no se pudo anotar el volumen devuelto: {e.Message}", LogKind.Err);
             }
         }
 
@@ -704,7 +734,7 @@ public sealed class UndoEngine
             try
             {
                 var isNew = node is JsonObject o && o.ContainsKey("OrigPath");
-                outcome = isNew ? ProcessNew(node.Deserialize<UndoRecord>(Json)!, efecto, volumenDevuelto[i], AlDevolverVolumen)
+                outcome = isNew ? ProcessNew(node.Deserialize<UndoRecord>(Json)!, efecto, volumenDevuelto[i], audioAntes[i], AnotarVolumen)
                                 : ProcessLegacy(node, efecto);
             }
             catch (Exception e)
@@ -717,10 +747,10 @@ public sealed class UndoEngine
             if (efecto.Movido) vueltas.Add(new Vuelta(i, efecto.Desde, efecto.Hasta));
             Avisar(efecto);
 
-            void AlDevolverVolumen()
+            void AnotarVolumen(string? audio)
             {
-                volumenDevuelto[i] = true;
-                Anotar(lineas[i].Texto);
+                if (audio == null) volumenDevuelto[i] = true;
+                Anotar(lineas[i].Texto, audio);
             }
         }
         if (sinProcesar > 0) _log?.Log($"  deshacer: cancelado; {sinProcesar} registro(s) de {Path.GetFileName(mf)} siguen pendientes.", LogKind.No);
@@ -729,8 +759,8 @@ public sealed class UndoEngine
         var quedan = new List<(string Desde, string Hasta)>();
         if (vueltas.Count > 0)
         {
-            var devueltas = SeguirEnPosteriores(posteriores, vueltas, resultado, pendiente, avisos);
-            var siguen = vueltas.Where(v => !devueltas.Contains(v.Desde)).ToList();
+            var noVuelven = SeguirEnPosteriores(posteriores, vueltas, resultado, pendiente, avisos);
+            var siguen = vueltas.Where(v => !noVuelven.Contains(v.Desde)).ToList();
             SeguirEnEsteManifiesto(textos, pendiente, siguen);
             quedan.AddRange(siguen.Select(v => (v.Desde, v.Hasta)));
         }
@@ -759,15 +789,15 @@ public sealed class UndoEngine
             }
         }
 
-        // Lo que sigue pendiente con el volumen ya devuelto (no se eligió, falló al cambiarle el nombre…)
-        // conserva su anotación, también si su línea ha cambiado de ruta.
-        var siguenDevueltas = Enumerable.Range(0, lineas.Count).Where(i => pendiente[i] && volumenDevuelto[i]).ToList();
-        foreach (var i in siguenDevueltas.Where(i => textos[i] != lineas[i].Texto)) Anotar(textos[i]);
+        // Lo que sigue pendiente con el volumen ya devuelto o a medias (no se eligió, falló al cambiarle
+        // el nombre…) conserva su anotación, también si su línea ha cambiado de ruta.
+        var siguenAnotadas = Enumerable.Range(0, lineas.Count).Where(i => pendiente[i] && (volumenDevuelto[i] || audioAntes[i] != null)).ToList();
+        foreach (var i in siguenAnotadas.Where(i => textos[i] != lineas[i].Texto)) Anotar(textos[i], volumenDevuelto[i] ? null : audioAntes[i]);
 
         var clean = err == 0 && missing == 0 && sinProcesar == 0;
         var avisoArchivar = Archivar(mf, textos, pendiente, repetible: !sinAnotar);
         // Si no se ha podido archivar, el manifiesto sigue entero: la anotación es lo que evita repetir.
-        if (avisoArchivar.Length == 0 && siguenDevueltas.Count == 0) BorrarHechas(mf);
+        if (avisoArchivar.Length == 0 && siguenAnotadas.Count == 0) BorrarHechas(mf);
         var aviso = string.Join(" ", new[] { avisoArchivar }.Concat(avisos).Where(t => t.Length > 0));
         var res = new UndoResult(Path.GetFileName(mf), rev, err, missing, manual, clean, false, aviso)
         {
@@ -1148,8 +1178,12 @@ public sealed class UndoEngine
     /// <param name="r">El registro que se deshace.</param>
     /// <param name="ef">Lo que se va haciendo con el archivo.</param>
     /// <param name="volumenYaDevuelto">Una pasada anterior que se cortó ya le devolvió el volumen.</param>
-    /// <param name="alDevolverVolumen">Se llama en cuanto el volumen está devuelto, antes de seguir con nada más.</param>
-    private Outcome ProcessNew(UndoRecord r, Efecto ef, bool volumenYaDevuelto, Action alDevolverVolumen)
+    /// <param name="audioAntes">El audio que tenía cuando una pasada anterior se cortó devolviéndole el volumen, o null.</param>
+    /// <param name="anotarVolumen">
+    /// Se llama con el audio que tiene la canción justo antes de devolverle el volumen, y con null en
+    /// cuanto está devuelto, antes de seguir con nada más.
+    /// </param>
+    private Outcome ProcessNew(UndoRecord r, Efecto ef, bool volumenYaDevuelto, string? audioAntes, Action<string?> anotarVolumen)
     {
         var path = File.Exists(r.FinalPath) ? r.FinalPath
             : (File.Exists(r.OrigPath) ? r.OrigPath : null);
@@ -1166,6 +1200,13 @@ public sealed class UndoEngine
         if (r.Fields is { Count: > 0 } && r.Fields.TryGetValue(VolumeField, out var vol))
         {
             var pasos = (int)vol.NewNum - (int)vol.OldNum;
+            // Por el audio y no por la fecha del archivo: entre el corte y ahora se le puede haber escrito
+            // una etiqueta, y entonces parecería devuelto sin estarlo.
+            if (!volumenYaDevuelto && audioAntes != null && Analysis.Mp3Gain.HuellaAudio(path) != audioAntes)
+            {
+                volumenYaDevuelto = true;
+                anotarVolumen(null);
+            }
             if (volumenYaDevuelto)
             {
                 // Cuenta como devuelto, pero sin pasos: la sonoridad los descontó aquella vez o, si el
@@ -1175,10 +1216,11 @@ public sealed class UndoEngine
             }
             else if (pasos != 0)
             {
+                anotarVolumen(Analysis.Mp3Gain.HuellaAudio(path));
                 var res = Analysis.Mp3Gain.Apply(path, -pasos);
                 if (res.Ok)
                 {
-                    alDevolverVolumen();
+                    anotarVolumen(null);
                     restoredAny = volumenDevuelto = ef.Volumen = true;
                     ef.PasosVolumen += res.Steps;
                     if (r.GananciaAnotada == true) ef.PasosAnotados += res.Steps;   // los de 1.10 no se anotaron
