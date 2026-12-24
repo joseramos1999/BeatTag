@@ -445,7 +445,8 @@ public sealed class NovedadesDeezer
         if (TrasGuion.Match(titulo) is { Success: true } cola) trozos.Add(cola.Groups[1].Value);
         foreach (var t in trozos)
         {
-            var k = Regex.Replace(TextUtils.ToAscii(t).ToLowerInvariant(), "[^a-z0-9]+", " ").Trim();
+            // Con las letras de otros alfabetos: «(Кравц Remix)» no es «(Remix)».
+            var k = Regex.Replace(TextUtils.RemoveDiacritics(TextUtils.AsciiSinPerderLetras(t)).ToLowerInvariant(), @"[^\p{L}\p{N}]+", " ").Trim();
             k = Regex.Replace(VersionNeutra.Replace(k, " "), @"\s+", " ").Trim();
             if (k.Length > 0 && NombraVersion.IsMatch(k)) salida.Add(k);
         }
