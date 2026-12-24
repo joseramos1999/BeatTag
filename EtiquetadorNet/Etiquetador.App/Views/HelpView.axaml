@@ -410,7 +410,7 @@
             <TextBlock Classes="h" Text="💡 Trucos" />
             <TextBlock Classes="li" Text="• Pasa el ratón por cualquier botón para ver qué hace." />
             <TextBlock Classes="li" Text="• Doble clic en una fila la marca o desmarca; doble clic en la cabecera de una columna ajusta esa columna al contenido." />
-            <TextBlock Classes="li" Text="• Las columnas se reparten solas el ancho de la ventana. Si mueves un borde, esa medida se recuerda para la próxima vez." />
+            <TextBlock Classes="li" Text="• Las columnas se reparten solas el ancho de la ventana; si no caben todas, la tabla se desplaza a los lados. Si mueves un borde, esa medida se recuerda para la próxima vez." />
             <TextBlock Classes="li" Text="• Usa Desplegar / Cerrar todo para moverte cómodo cuando tienes muchas carpetas." />
             <TextBlock Classes="li" Text="• Desmarcar todo y marcar solo lo que quieras es más rápido que ir quitando de una en una." />
 

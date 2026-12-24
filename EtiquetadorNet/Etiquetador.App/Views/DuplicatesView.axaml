@@ -134,7 +134,7 @@
                 <!-- Solo con el criterio de audio (A14): qué edición del tema es frente a la de referencia. -->
                 <DataGridTextColumn Header="Edición" Binding="{Binding Edicion}" Width="230" MinWidth="110" IsReadOnly="True" />
                 <DataGridTextColumn Header="Conservar" Binding="{Binding Motivo}" Width="170" MinWidth="110" IsReadOnly="True" />
-                <DataGridTextColumn Header="Calidad" Binding="{Binding Quality}" Width="90" MinWidth="70" IsReadOnly="True" />
+                <DataGridTextColumn Header="Calidad" Binding="{Binding Quality}" Width="90" MinWidth="80" IsReadOnly="True" />
                 <DataGridTextColumn Header="Dur." Binding="{Binding Duration}" Width="70" MinWidth="55" IsReadOnly="True" />
                 <DataGridTextColumn Header="Carpeta" Binding="{Binding Folder}" Width="2*" MinWidth="120" IsReadOnly="True" />
             </DataGrid.Columns>

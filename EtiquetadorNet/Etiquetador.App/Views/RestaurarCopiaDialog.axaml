@@ -40,7 +40,7 @@
                     <DataGridTextColumn Header="Contenido" Binding="{Binding Descripcion}" Width="2*" MinWidth="160" />
                     <DataGridTextColumn Header="Archivo" Binding="{Binding Nombre}" Width="1.4*" MinWidth="120" />
                     <DataGridTextColumn Header="En la copia" Binding="{Binding CopiaTexto}" Width="150" MinWidth="110" />
-                    <DataGridTextColumn Header="Ahora en este equipo" Binding="{Binding ActualTexto}" Width="160" MinWidth="110" />
+                    <DataGridTextColumn Header="Ahora en este equipo" Binding="{Binding ActualTexto}" Width="160" MinWidth="135" />
                     <DataGridTextColumn Header="Al restaurar" Binding="{Binding Accion}" Width="1.6*" MinWidth="130" />
                 </DataGrid.Columns>
             </DataGrid>

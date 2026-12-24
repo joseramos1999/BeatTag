@@ -54,8 +54,8 @@
                 <DataGridTextColumn Header="Voz" Binding="{Binding Voz}" Width="90" MinWidth="60" />
                 <DataGridTextColumn Header="Letra" Binding="{Binding Letra}" Width="80" MinWidth="68" />
                 <DataGridTextColumn Header="Idioma" Binding="{Binding Idioma}" Width="76" MinWidth="72" />
-                <DataGridTextColumn Header="Ambiente" Binding="{Binding Ambiente}" Width="110" MinWidth="60" />
-                <DataGridTextColumn Header="Etiquetas" Binding="{Binding Etiquetas}" Width="110" MinWidth="60" />
+                <DataGridTextColumn Header="Ambiente" Binding="{Binding Ambiente}" Width="110" MinWidth="66" />
+                <DataGridTextColumn Header="Etiquetas" Binding="{Binding Etiquetas}" Width="110" MinWidth="66" />
                 <DataGridTextColumn Header="★" Binding="{Binding ArmaSecreta}" Width="34" MinWidth="30" />
             </DataGrid.Columns>
         </DataGrid>

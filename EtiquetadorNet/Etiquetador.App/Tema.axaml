@@ -69,3 +69,10 @@
     <x:Double x:Key="FilaAltura">34</x:Double>
 
 </ResourceDictionary>
+    <!--
+        El tema reserva 32 píxeles en cada cabecera para la flecha de orden, aunque la columna no esté
+        ordenada: en las estrechas no quedaba sitio para el nombre («Año» se leía «A»). A 0, la flecha
+        ocupa lo suyo solo cuando sale.
+    -->
+    <x:Double x:Key="DataGridSortIconMinWidth">0</x:Double>
+

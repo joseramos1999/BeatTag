@@ -54,14 +54,14 @@
                 <DataGridTextColumn Header="Archivo" Binding="{Binding FileName}" Width="2*" MinWidth="120" />
                 <DataGridTextColumn Header="Título"  Binding="{Binding Title}"    Width="2*" MinWidth="100" />
                 <DataGridTextColumn Header="Artista" Binding="{Binding Artist}"   Width="1.5*" MinWidth="90" />
-                <DataGridTextColumn Header="Álbum"   Binding="{Binding Album}"    Width="1.5*" MinWidth="90" />
+                <DataGridTextColumn Header="Álbum"   Binding="{Binding Album}"    Width="1.5*" MinWidth="75" />
                 <DataGridTextColumn Header="Género"  Binding="{Binding Genre}"    Width="1*" MinWidth="70" />
-                <DataGridTextColumn Header="Año"     Binding="{Binding Year}"     Width="60" MinWidth="50" />
+                <DataGridTextColumn Header="Año"     Binding="{Binding Year}"     Width="60" MinWidth="55" />
                 <DataGridTextColumn Header="BPM"     Binding="{Binding Bpm}"      Width="60" MinWidth="50" />
                 <DataGridTextColumn Header="Clave"   Binding="{Binding KeyName}"    Width="60" MinWidth="50" />
-                <DataGridTextColumn Header="Camelot" Binding="{Binding KeyCamelot}" Width="70" MinWidth="55" />
+                <DataGridTextColumn Header="Camelot" Binding="{Binding KeyCamelot}" Width="70" MinWidth="60" />
                 <DataGridTextColumn Header="Dur."    Binding="{Binding Duration}" Width="70" MinWidth="55" />
-                <DataGridTextColumn Header="Calidad" Binding="{Binding Quality}"  Width="90" MinWidth="70" />
+                <DataGridTextColumn Header="Calidad" Binding="{Binding Quality}"  Width="90" MinWidth="80" />
                 <DataGridTextColumn Header="Explícito" Binding="{Binding Explicit}" Width="80" MinWidth="60" />
             </DataGrid.Columns>
         </DataGrid>

@@ -45,7 +45,7 @@
                 <DataGridTextColumn Header="Título" Binding="{Binding Title}" Width="1.5*" MinWidth="90" />
                 <DataGridTextColumn Header="Artista" Binding="{Binding Artist}" Width="1.2*" MinWidth="80" />
                 <DataGridTextColumn Header="Género" Binding="{Binding Genre}" Width="90" MinWidth="60" />
-                <DataGridTextColumn Header="Año" Binding="{Binding Year}" Width="55" MinWidth="45" />
+                <DataGridTextColumn Header="Año" Binding="{Binding Year}" Width="55" MinWidth="55" />
             </DataGrid.Columns>
         </DataGrid>
     </DockPanel>

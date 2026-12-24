@@ -250,8 +250,8 @@
                               CanUserResizeColumns="True" CanUserSortColumns="True" GridLinesVisibility="Horizontal">
                         <DataGrid.Columns>
                             <DataGridCheckBoxColumn Header="Aceptar" Binding="{Binding Aceptar}" Width="80" />
-                            <DataGridTextColumn Header="Nombre cortado" Binding="{Binding Actual}" Width="1.2*" IsReadOnly="True" />
-                            <DataGridTextColumn Header="Nombre completo" Binding="{Binding Propuesto}" Width="1.4*" />
+                            <DataGridTextColumn Header="Nombre cortado" Binding="{Binding Actual}" Width="1.2*" MinWidth="110" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Nombre completo" Binding="{Binding Propuesto}" Width="1.4*" MinWidth="115" />
                             <DataGridTextColumn Header="De dónde sale" Binding="{Binding Origen}" Width="200" IsReadOnly="True" />
                             <DataGridTextColumn Header="Detalle" Binding="{Binding Detalle}" Width="*" IsReadOnly="True" />
                         </DataGrid.Columns>
@@ -279,12 +279,12 @@
                               Loaded="TablaMezcla_Loaded">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="#" Binding="{Binding Posicion}" Width="50" />
-                            <DataGridTextColumn Header="Artista" Binding="{Binding Artist}" Width="*" />
-                            <DataGridTextColumn Header="Título" Binding="{Binding Title}" Width="*" />
+                            <DataGridTextColumn Header="Artista" Binding="{Binding Artist}" Width="*" MinWidth="100" />
+                            <DataGridTextColumn Header="Título" Binding="{Binding Title}" Width="*" MinWidth="110" />
                             <DataGridTextColumn Header="BPM" Binding="{Binding Bpm}" Width="70" />
-                            <DataGridTextColumn Header="Tono" Binding="{Binding Camelot}" Width="70" />
-                            <DataGridTextColumn Header="Energía" Binding="{Binding Energia}" Width="90" />
-                            <DataGridTextColumn Header="Entrada desde la anterior" Binding="{Binding Transicion}" Width="220" />
+                            <DataGridTextColumn Header="Tono" Binding="{Binding Camelot}" Width="70" MinWidth="50" />
+                            <DataGridTextColumn Header="Energía" Binding="{Binding Energia}" Width="90" MinWidth="60" />
+                            <DataGridTextColumn Header="Entrada desde la anterior" Binding="{Binding Transicion}" Width="220" MinWidth="160" />
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -311,7 +311,7 @@
                                 Background="#16A34A" Foreground="White" FontWeight="SemiBold" />
                         <TextBlock Text="{Binding Resumen}" VerticalAlignment="Center" Margin="0,0,0,4" Foreground="{DynamicResource TextoSecundario}" TextWrapping="Wrap" />
                     </WrapPanel>
-                    <DataGrid Name="TablaPacks" ItemsSource="{Binding Filas}" x:CompileBindings="False" AutoGenerateColumns="False"
+                    <DataGrid Name="TablaPacks" MinColumnWidth="100" ItemsSource="{Binding Filas}" x:CompileBindings="False" AutoGenerateColumns="False"
                               CanUserResizeColumns="True" CanUserSortColumns="True" GridLinesVisibility="Horizontal">
                         <DataGrid.Columns>
                             <DataGridCheckBoxColumn Header="Aplicar" Binding="{Binding Aplicar}" Width="80" />
@@ -350,15 +350,15 @@
                                             ToolTip.Tip="Para dar una regla a una carpeta que agrupa otras: vale para todas sus subcarpetas que no tengan regla propia." />
                                     <TextBlock Text="{Binding ResumenCarpetas}" VerticalAlignment="Center" Margin="0,0,0,4" Foreground="{DynamicResource TextoSecundario}" />
                                 </WrapPanel>
-                                <DataGrid Name="TablaCarpetasGenero" ItemsSource="{Binding Carpetas}" x:CompileBindings="False" AutoGenerateColumns="False"
+                                <DataGrid Name="TablaCarpetasGenero" MinColumnWidth="100" ItemsSource="{Binding Carpetas}" x:CompileBindings="False" AutoGenerateColumns="False"
                                           IsReadOnly="True" SelectionMode="Extended" SelectionChanged="CarpetasGenero_SelectionChanged"
                                           CanUserResizeColumns="True" CanUserSortColumns="True" GridLinesVisibility="Horizontal">
                                     <DataGrid.Columns>
                                         <DataGridTextColumn Header="Carpeta" Binding="{Binding Nombre}" Width="1.2*" />
                                         <DataGridTextColumn Header="Sin género" Binding="{Binding SinGenero}" Width="100" />
                                         <DataGridTextColumn Header="Canciones" Binding="{Binding Canciones}" Width="100" />
-                                        <DataGridTextColumn Header="Lo que llevan las que tienen género" Binding="{Binding Pista}" Width="*" />
-                                        <DataGridTextColumn Header="Género asignado" Binding="{Binding Regla}" Width="160" />
+                                        <DataGridTextColumn Header="Lo que llevan las que tienen género" Binding="{Binding Pista}" Width="*" MinWidth="215" />
+                                        <DataGridTextColumn Header="Género asignado" Binding="{Binding Regla}" Width="160" MinWidth="110" />
                                         <DataGridTextColumn Header="Ubicación" Binding="{Binding Ubicacion}" Width="*" />
                                     </DataGrid.Columns>
                                 </DataGrid>
@@ -381,7 +381,7 @@
                                             ToolTip.Tip="Para un artista que de verdad mezcla estilos: sus canciones no reciben el género que llevan casi todas las demás suyas. Siguen recibiendo el de su carpeta o el que indique la versión." />
                                     <TextBlock Text="{Binding ResumenArtistas}" VerticalAlignment="Center" Margin="0,0,0,4" Foreground="{DynamicResource TextoSecundario}" />
                                 </WrapPanel>
-                                <DataGrid Name="TablaArtistasGenero" ItemsSource="{Binding ArtistasVista}" x:CompileBindings="False" AutoGenerateColumns="False"
+                                <DataGrid Name="TablaArtistasGenero" MinColumnWidth="100" ItemsSource="{Binding ArtistasVista}" x:CompileBindings="False" AutoGenerateColumns="False"
                                           IsReadOnly="True" SelectionMode="Extended" SelectionChanged="ArtistasGenero_SelectionChanged"
                                           CanUserResizeColumns="True" CanUserSortColumns="True" GridLinesVisibility="Horizontal">
                                     <DataGrid.Columns>
@@ -421,17 +421,17 @@
                         <TextBlock Text="Has cambiado reglas o el alcance: vuelve a pulsar «Proponer géneros» para verlo aplicado." IsVisible="{Binding ReglasSinAplicar}"
                                    VerticalAlignment="Center" Margin="0,0,0,4" Foreground="{DynamicResource AvisoTexto}" TextWrapping="Wrap" />
                     </WrapPanel>
-                    <DataGrid Grid.Row="4" Name="TablaGeneroReglas" ItemsSource="{Binding PropuestasVista}" x:CompileBindings="False" AutoGenerateColumns="False"
+                    <DataGrid Grid.Row="4" Name="TablaGeneroReglas" MinColumnWidth="80" ItemsSource="{Binding PropuestasVista}" x:CompileBindings="False" AutoGenerateColumns="False"
                               CanUserResizeColumns="True" CanUserSortColumns="True" GridLinesVisibility="Horizontal">
                         <DataGrid.Columns>
                             <DataGridCheckBoxColumn Header="Aplicar" Binding="{Binding Aplicar}" Width="80" />
-                            <DataGridTextColumn Header="Artista" Binding="{Binding Artist}" Width="*" IsReadOnly="True" />
-                            <DataGridTextColumn Header="Título" Binding="{Binding Title}" Width="*" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Artista" Binding="{Binding Artist}" Width="*" MinWidth="110" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Título" Binding="{Binding Title}" Width="*" MinWidth="110" IsReadOnly="True" />
                             <DataGridTextColumn Header="Ahora" Binding="{Binding Ahora}" Width="110" IsReadOnly="True" />
                             <DataGridTextColumn Header="Género" Binding="{Binding Genero}" Width="130" />
                             <DataGridTextColumn Header="Cambio" Binding="{Binding Cambio}" Width="130" IsReadOnly="True" />
                             <DataGridTextColumn Header="Regla" Binding="{Binding Regla}" Width="120" IsReadOnly="True" />
-                            <DataGridTextColumn Header="Por qué" Binding="{Binding PorQue}" Width="1.5*" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Por qué" Binding="{Binding PorQue}" Width="1.5*" MinWidth="160" IsReadOnly="True" />
                             <DataGridTextColumn Header="Carpeta" Binding="{Binding Carpeta}" Width="120" IsReadOnly="True" />
                         </DataGrid.Columns>
                     </DataGrid>

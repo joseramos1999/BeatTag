@@ -101,7 +101,7 @@
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <TextBlock Text="{Binding Artista}" TextDecorations="{Binding Tachado}"
-                                       VerticalAlignment="Center" Margin="12,0" TextTrimming="CharacterEllipsis" />
+                                       VerticalAlignment="Center" Margin="8,0" TextTrimming="CharacterEllipsis" />
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
@@ -109,7 +109,7 @@
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <TextBlock Text="{Binding Titulo}" TextDecorations="{Binding Tachado}"
-                                       VerticalAlignment="Center" Margin="12,0" TextTrimming="CharacterEllipsis" />
+                                       VerticalAlignment="Center" Margin="8,0" TextTrimming="CharacterEllipsis" />
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>

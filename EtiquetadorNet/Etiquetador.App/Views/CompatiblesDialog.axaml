@@ -66,7 +66,7 @@
                     <DataGridTextColumn Header="Artista" Binding="{Binding Artista}" Width="1.5*" MinWidth="100" />
                     <DataGridTextColumn Header="Tipo" Binding="{Binding Tipo}" Width="120" MinWidth="80" />
                     <DataGridTextColumn Header="BPM" Binding="{Binding Bpm}" SortMemberPath="BpmValor" Width="62" MinWidth="54" />
-                    <DataGridTextColumn Header="Tono (etiquetas)" Binding="{Binding Tono}" Width="110" MinWidth="70" />
+                    <DataGridTextColumn Header="Tono (etiquetas)" Binding="{Binding Tono}" Width="110" MinWidth="106" />
                     <DataGridTextColumn Header="Encaje" Binding="{Binding Encaje}" SortMemberPath="Coste" Width="120" MinWidth="90" />
                     <DataGridTextColumn Header="Diferencia" Binding="{Binding Diferencia}" SortMemberPath="Coste" Width="170" MinWidth="110" />
                 </DataGrid.Columns>

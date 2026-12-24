@@ -8,6 +8,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using Etiquetador.Core;
 
@@ -45,21 +46,22 @@ public static class GridBehaviors
     }
 
     /// <summary>
+    /// Activa la memoria de anchos en una tabla o en la primera de una vista (se llama en su
+    /// constructor, tras InitializeComponent). La tabla se busca en el árbol lógico, que ya está
+    /// completo: en AttachedToVisualTree el contenido de la vista aún no ha entrado en el visual, y en
+    /// una ventana ese evento no vuelve a dispararse después del constructor.
+    /// </summary>
+    public static void EnableWidthMemory(Control view, string tableId)
+    {
+        if (Services.AppEngine.Current is not { } engine) return;
+        RememberColumnWidths(view.GetSelfAndLogicalDescendants().OfType<DataGrid>().FirstOrDefault(), tableId, engine.Config, engine.SaveConfig);
+    }
+
+    /// <summary>
     /// Recuerda el ancho de las columnas que el usuario ajusta a mano: al soltar el ratón se guarda,
     /// y al abrir la tabla se restaura. Así no hay que recolocarlas en cada sesión.
     /// Se identifica cada tabla por <paramref name="tableId"/> y cada columna por su cabecera.
     /// </summary>
-    /// <summary>Activa la memoria de anchos en la tabla de esta vista (se llama en su constructor).</summary>
-    public static void EnableWidthMemory(Control view, string tableId)
-    {
-        view.AttachedToVisualTree += (_, _) =>
-        {
-            var engine = Services.AppEngine.Current;
-            if (engine == null) return;
-            RememberColumnWidths(view.FindDescendantOfType<DataGrid>(), tableId, engine.Config, engine.SaveConfig);
-        };
-    }
-
     public static void RememberColumnWidths(DataGrid? grid, string tableId, AppConfig config, Action saveConfig)
     {
         if (grid == null) return;
@@ -71,22 +73,16 @@ public static class GridBehaviors
         tableId += "/v2";
 
         // Restaurar lo guardado. Si el usuario ya colocó las columnas a su gusto, manda su elección
-        // y NO se reajusta al ancho de la ventana: sería deshacerle el trabajo en cada arranque.
-        var hayGuardados = false;
+        // sobre el reparto del XAML (columnas «*» con su ancho mínimo), que es el que llena la ventana.
         if (config.ColumnWidths.TryGetValue(tableId, out var saved))
         {
             foreach (var col in grid.Columns)
             {
                 var key = col.Header?.ToString();
                 if (key != null && saved.TryGetValue(key, out var w) && w > 20)
-                {
                     col.Width = new DataGridLength(w, DataGridLengthUnitType.Pixel);
-                    hayGuardados = true;
-                }
             }
         }
-
-        if (!hayGuardados) AjustarAlAnchoDisponible(grid);
 
         // Se guarda solo si el usuario ha MOVIDO de verdad un borde: se anotan los anchos al pulsar
         // y se comparan al soltar. Antes se guardaba en cualquier clic sobre la tabla, de modo que
@@ -150,31 +146,6 @@ public static class GridBehaviors
 
     private static bool SameWidths(Dictionary<string, double> a, Dictionary<string, double> b)
         => a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var v) && Math.Abs(v - kv.Value) < 1);
-
-    /// <summary>
-    /// Hace que la tabla ocupe justo el ancho disponible desde el primer momento, conservando las
-    /// proporciones pensadas en el XAML.
-    ///
-    /// Se espera al primer diseño porque hasta entonces ActualWidth vale 0. En ese momento esos
-    /// anchos ya reflejan lo previsto (la columna con «*» se ha quedado con el resto), así que
-    /// convertirlos a peso en estrellas reproduce la misma proporción llenando siempre la ventana:
-    /// si las columnas no cabían se comprimen —adiós barra horizontal— y si sobraba sitio lo
-    /// reparten en lugar de dejar un hueco a la derecha.
-    /// </summary>
-    private static void AjustarAlAnchoDisponible(DataGrid grid)
-    {
-        void AlDisenarse(object? s, EventArgs e)
-        {
-            if (grid.Bounds.Width <= 0) return;                       // aún sin medir
-            var anchos = grid.Columns.Select(c => c.ActualWidth).ToList();
-            if (anchos.Count == 0 || anchos.Any(w => w <= 0)) return; // alguna columna sin medir
-
-            grid.LayoutUpdated -= AlDisenarse;                        // una sola vez
-            for (int i = 0; i < grid.Columns.Count; i++)
-                grid.Columns[i].Width = new DataGridLength(anchos[i], DataGridLengthUnitType.Star);
-        }
-        grid.LayoutUpdated += AlDisenarse;
-    }
 
     /// <summary>
     /// Doble clic en una cabecera: auto-ajusta al contenido SOLO esa columna. Antes las ajustaba
