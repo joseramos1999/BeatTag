@@ -721,20 +721,27 @@ public sealed class AppEngine
     /// Deshace los cambios elegidos de una ejecución (null: todos), con las cachés de audio al día al
     /// terminar. Al cancelar se para entre registro y registro. Fuera del hilo de la interfaz.
     /// </summary>
-    public UndoResult DeshacerCambios(string manifiesto, IReadOnlyCollection<string>? huellas, CancellationToken ct = default)
-        => TrasDeshacer(Undo.DeshacerCambios(manifiesto, huellas, ct));
+    /// <param name="alDeshacer">Lo que hay que dejar hecho en cuanto se deshace, antes de guardar las cachés (ver TrasDeshacer).</param>
+    public UndoResult DeshacerCambios(string manifiesto, IReadOnlyCollection<string>? huellas, CancellationToken ct = default,
+                                      Action<UndoResult>? alDeshacer = null)
+    {
+        var res = Undo.DeshacerCambios(manifiesto, huellas, ct);
+        alDeshacer?.Invoke(res);
+        return TrasDeshacer(res);
+    }
 
     /// <summary>
     /// Guarda lo ligero (identificación, que puede llevar respuestas pagadas, y sonoridad) si el
     /// deshacer tocó algo. Las huellas (más de 150 MB en una biblioteca grande) las guarda el reloj
-    /// cada cinco minutos y el cierre, como tras las herramientas del Asistente.
+    /// cada cinco minutos y el cierre, como tras las herramientas del Asistente. Lo ligero va al final: puede
+    /// tener que esperar a que se lean las huellas, y con el sistema apagándose eso ya no da tiempo.
     /// </summary>
     private UndoResult TrasDeshacer(UndoResult res)
     {
         if (res.None || res.Tocadas.Count == 0) return res;
-        GuardarCachesLigeras();
         // Un traslado deshecho movió en memoria la ficha, lo decidido en Enriquecer y la caché de escaneo.
         if (Interlocked.Exchange(ref _trasladosSinGuardar, 0) == 1) GuardarLoQueSigueAlArchivo();
+        GuardarCachesLigeras();
         return res;
     }
 

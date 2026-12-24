@@ -1087,10 +1087,13 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
 
     /// <summary>
     /// Lo que se hace tras deshacer, venga de «Deshacer última» o del historial (E14): olvidar como
-    /// aplicado lo revertido y releer en la biblioteca lo tocado. Devuelve cuántas canciones vuelven
-    /// a estar pendientes.
+    /// aplicado lo revertido. Devuelve cuántas canciones vuelven a estar pendientes.
+    ///
+    /// Va en el mismo trabajo de fondo que deshace: al apagarse el sistema, la interfaz ya no vuelve a
+    /// ejecutar nada, y lo ya deshecho seguiría constando como aplicado. Repetir el deshacer no lo
+    /// arregla, porque eso ya no está pendiente.
     /// </summary>
-    private async Task<int> AsentarDeshacerAsync(UndoResult res)
+    private int AsentarDeshacer(UndoResult res)
     {
         if (res.None) return 0;
         _engine.Logger.Sum($"Deshacer: {res.Reverted} revertidos · {res.Manual} conservados · {res.Missing} ausentes · {res.Errors} errores"
@@ -1108,9 +1111,6 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             _engine.Marks.Save();
             if (vuelven > 0) _engine.Logger.Detail($"    {vuelven} canciones revertidas dejan de contar como aplicadas.");
         }
-        // M12: refleja el estado revertido releyendo solo esos archivos (las dos rutas de cada
-        // registro), no las 15-20k canciones de todas las carpetas.
-        if (res.Tocadas.Count > 0) await _engine.Library.RefrescarAsync(res.Tocadas);
         return vuelven;
     }
 
@@ -1714,9 +1714,11 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         var vuelven = 0;
         try
         {
-            try { res = await Task.Run(() => _engine.DeshacerCambios(manifiesto, huellas, ct)); }
+            try { res = await Task.Run(() => _engine.DeshacerCambios(manifiesto, huellas, ct, r => vuelven = AsentarDeshacer(r))); }
             catch (Exception e) { NoSeHaDeshecho(e); return Status; }
-            vuelven = await AsentarDeshacerAsync(res);
+            // M12: refleja el estado revertido releyendo solo esos archivos (las dos rutas de cada
+            // registro), no las 15-20k canciones de todas las carpetas.
+            if (res.Tocadas.Count > 0) await _engine.Library.RefrescarAsync(res.Tocadas);
         }
         finally { IsBusy = false; _cts.Dispose(); _cts = null; }
 

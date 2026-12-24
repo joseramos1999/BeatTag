@@ -163,7 +163,7 @@ public class CerrarSinDanarTests : IDisposable
     {
         private readonly System.Collections.Concurrent.BlockingCollection<Action> _cola = new();
         public override void Post(SendOrPostCallback d, object? state) => _cola.Add(() => d(state));
-        public Action Siguiente() => _cola.TryTake(out var a, TimeSpan.FromSeconds(30)) ? a : throw new TimeoutException("el ajuste no ha avanzado");
+        public Action Siguiente() => _cola.TryTake(out var a, TimeSpan.FromSeconds(30)) ? a : throw new TimeoutException("el proceso no ha avanzado");
     }
 
     // Al apagarse el sistema, el hilo de la interfaz ya no vuelve a ejecutar nada: la canción que se
@@ -203,6 +203,47 @@ public class CerrarSinDanarTests : IDisposable
         using var fs = new FileStream(Assert.Single(Directory.GetFiles(_paths.UndoDir, "*.jsonl")), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         Assert.Contains(canciones[0].Nombre, Assert.Single(new StreamReader(fs).ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries)));
         Assert.Equal(-11.5, motor.Loudness.Get(canciones[0].Ruta)!.Value.Lufs, 9);   // y su medida, para que no se repita
+    }
+
+    // Lo mismo al deshacer: si lo devuelto siguiera como aplicado, Analizar no lo volvería a proponer, y
+    // repetir el deshacer no lo arreglaría porque ya no está pendiente.
+    [Fact]
+    public void Lo_deshecho_deja_de_contar_como_aplicado_aunque_la_interfaz_ya_no_responda()
+    {
+        var canciones = Canciones(3);
+        var log = new Logger();
+        var motor = MotorDePrueba.Crear(_paths.DataDir, log, new LibraryStore(new AppConfig(), () => { }, new ScanCache(_paths.ScanCachePath)));
+        foreach (var c in canciones)
+        {
+            Mp3Fixture.SetTags(c.Ruta, "Después", null, null);
+            motor.Applied.Add(c.Ruta);
+        }
+        motor.Applied.Save();
+        File.WriteAllLines(_paths.NuevoManifiesto(), canciones.Select(c => System.Text.Json.JsonSerializer.Serialize(new UndoRecord
+        {
+            OrigPath = c.Ruta, FinalPath = c.Ruta, Aplicada = true, Fields = new() { ["Title"] = FieldChange.Str("Antes", "Después") },
+        })));
+        int Guardadas() => new IgnoreList(_paths.AppliedPath).Count;
+        // Las cachés pueden tardar más de lo que da un apagado: al llegar a ellas ya tiene que estar en el
+        // disco. Se sabe cuándo llega porque una no se puede guardar (hay una carpeta con su nombre).
+        var guardadasAlLlegarALasCaches = -1;
+        motor.AudioAceptadas.Add("otra.mp3");
+        Directory.CreateDirectory(_paths.AudioAceptadasPath);
+        log.OnLog += e => { if (e.Message.Contains("avisos aceptados")) guardadasAlLlegarALasCaches = Guardadas(); };
+
+        var interfaz = new InterfazAMano();
+        var anterior = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(interfaz);
+        try
+        {
+            _ = new EnrichViewModel(motor).DeshacerUltimaAsync(_ => Task.FromResult(true));
+            for (var pendiente = interfaz.Siguiente(); Mp3Fixture.GetTitle(canciones[0].Ruta) != "Antes"; pendiente = interfaz.Siguiente()) pendiente();
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(anterior); }
+
+        Assert.All(canciones, c => Assert.Equal("Antes", Mp3Fixture.GetTitle(c.Ruta)));
+        Assert.Equal(0, Guardadas());
+        Assert.Equal(0, guardadasAlLlegarALasCaches);
     }
 
     // Cerrar la sesión de Windows no llega como apagado, y se quedaba detenida en la pregunta.
