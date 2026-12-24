@@ -102,6 +102,7 @@ public static class Tagging
         EscribirIsrc(SinAgrupar(tag), info, fields, log);
         if (log.Count == 0) return log;   // nada que escribir: el archivo se queda como está
 
+        ErroresDeArchivo.ExigirEscribible(info.FilePath);
         // Aquí y no al abrirlo: una propuesta que solo cambia el nombre no necesita espacio.
         ComprobarEspacio(info.FilePath, coverPic?.Data?.Count ?? 0);
         f.Save();
@@ -135,7 +136,8 @@ public static class Tagging
     /// Abre el archivo con TagLib para cambiar sus etiquetas. Un AIFF-C, que TagLib no sabe abrir,
     /// se rechaza con un texto claro (<see cref="LectorAiff.TextoNoSeEscribe"/>): antes llegaba a la
     /// lista de Enriquecer el «File form type is not AIFF» de TagLib, en inglés y sin decir qué hacer.
-    /// Lo demás lanza lo mismo que TagLib.
+    /// Lo demás lanza lo mismo que TagLib. Uno de solo lectura se abre: antes de escribir en él hay que
+    /// llamar a <see cref="ErroresDeArchivo.ExigirEscribible"/>.
     ///
     /// Con el disco casi lleno también se rechaza (ver <see cref="ComprobarEspacio"/>).
     /// </summary>

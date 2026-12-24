@@ -362,11 +362,11 @@ public class CalidadRealEspectroTests
             QualityViewModel.TextoResumenEspectro(12, 0, 3, 0, 0));
     }
 
-    // Fuera de Windows solo se decodifican MP3, WAV y AIFF: el resto se dice aparte, no como ilegible.
+    // Fuera de Windows no se decodifica todo: el resto se dice aparte, no como ilegible.
     [Fact]
     public void Lo_que_este_sistema_no_decodifica_se_dice_aparte()
     {
-        Assert.EndsWith("En este sistema solo se analizan archivos MP3, WAV y AIFF: 1 archivo de otro formato queda sin analizar.",
+        Assert.EndsWith("En este sistema solo se analizan archivos MP3, WAV, AIFF, FLAC, M4A y AAC: 1 archivo de otro formato queda sin analizar.",
             QualityViewModel.TextoResumenEspectro(5, 0, 0, 0, 1));
         Assert.EndsWith("4 archivos de otros formatos quedan sin analizar.",
             QualityViewModel.TextoResumenEspectro(5, 0, 0, 2, 4));
@@ -378,11 +378,14 @@ public class CalidadRealEspectroTests
     [InlineData("a.WAV", false, true)]
     [InlineData("a.aif", false, true)]
     [InlineData("a.aiff", false, true)]
-    [InlineData("a.flac", false, false)]
-    [InlineData("a.m4a", false, false)]
-    [InlineData("a.flac", true, true)]
-    [InlineData("a.m4a", true, true)]
-    public void Fuera_de_Windows_solo_se_analizan_mp3_wav_y_aiff(string ruta, bool windows, bool esperado)
+    [InlineData("a.flac", false, true)]
+    [InlineData("a.m4a", false, true)]
+    [InlineData("a.AAC", false, true)]
+    [InlineData("a.ogg", false, false)]
+    [InlineData("a.opus", false, false)]
+    [InlineData("a.wma", false, false)]
+    [InlineData("a.wma", true, true)]
+    public void Fuera_de_Windows_no_se_analizan_todos_los_formatos(string ruta, bool windows, bool esperado)
         => Assert.Equal(esperado, EspectroScanner.Analizable(ruta, windows));
 
     // ---------- La caché: por fecha y tamaño, y sigue al archivo ----------

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Etiquetador.App.Services;
 using Etiquetador.Core;
 
 namespace Etiquetador.App.ViewModels;
@@ -286,12 +287,15 @@ public static class AjusteVolumenSeleccion
             _ => $" · {n} sin cambios: no se pudieron leer para medirlas antes del ajuste (ver el registro)",
         };
 
-    /// <summary>Las que no se pudieron ajustar al escribir el archivo, con dónde mirar el motivo. "" si no hay ninguna.</summary>
-    public static string TextoFallidas(int n)
+    /// <summary>
+    /// Las que no se pudieron ajustar al escribir el archivo. Con una sola se dice el motivo
+    /// (<paramref name="motivo"/>); con varias, dónde mirarlo. "" si no hay ninguna.
+    /// </summary>
+    public static string TextoFallidas(int n, string motivo)
         => n switch
         {
             0 => "",
-            1 => " · 1 no se pudo ajustar (ver el registro)",
+            1 => $" · 1 no se pudo ajustar ({(motivo.Length == 0 ? "ver el registro" : char.ToLowerInvariant(motivo[0]) + motivo[1..].TrimEnd('.'))})",
             _ => $" · {n} no se pudieron ajustar (ver el registro)",
         };
 
@@ -309,6 +313,43 @@ public static class AjusteVolumenSeleccion
             _ => $" {n} grabaciones que se aumentarán aún no tienen el pico real medido: se medirá antes de aumentar cada una, "
                + "de una en una, así que algunas pueden quedar con un aumento parcial o sin ninguno, y el ajuste tardará más. "
                + "Analizar lo mide de antemano.",
+        };
+
+    /// <summary>
+    /// Al terminar de analizar, las que no están en la tabla y por qué: antes solo se veía «Analizadas
+    /// 95 de 100». Los formatos que este sistema no lee se dicen aparte: volver a analizar no los
+    /// arregla. "" si están todas.
+    /// </summary>
+    /// <param name="sinMedir">Las que se intentaron medir y no se pudo.</param>
+    /// <param name="noAdmitidas">Las de un formato que este sistema no lee.</param>
+    public static string TextoSinMedir(int sinMedir, int noAdmitidas)
+        => sinMedir switch
+           {
+               <= 0 => "",
+               1 => " 1 no se ha podido medir: está en silencio, dañada o en un formato que no se puede leer (ver el registro).",
+               _ => $" {sinMedir} no se han podido medir: están en silencio, dañadas o en un formato que no se puede leer (ver el registro).",
+           }
+         + noAdmitidas switch
+           {
+               0 => "",
+               1 => $" En este sistema solo se miden archivos {AudioSamples.FormatosFueraDeWindows}: 1 archivo de otro formato queda sin medir.",
+               _ => $" En este sistema solo se miden archivos {AudioSamples.FormatosFueraDeWindows}: {noAdmitidas} archivos de otros formatos quedan sin medir.",
+           };
+
+    /// <summary>
+    /// Al cancelar «Analizar de nuevo». Sin cifra y sin remitir a «Analizar»: las que faltaban por repetir
+    /// siguen teniendo su medida de antes, y «Analizar» la da por buena.
+    /// </summary>
+    public const string TextoRepeticionCancelada =
+        "Análisis cancelado: lo que se ha vuelto a medir queda guardado y las demás grabaciones conservan la medida que ya tuvieran.";
+
+    /// <summary>Al cancelar el análisis: cuántas quedan medidas, porque el siguiente sigue desde ahí.</summary>
+    public static string TextoAnalisisCancelado(int medidas)
+        => medidas switch
+        {
+            0 => "Análisis cancelado antes de medir ninguna grabación.",
+            1 => "Análisis cancelado: 1 grabación medida y guardada; pulsa Analizar para seguir.",
+            _ => $"Análisis cancelado: {medidas} grabaciones medidas y guardadas; pulsa Analizar para seguir.",
         };
 
     /// <summary>Al terminar de analizar, si hubo que volver a medir grabaciones mono.</summary>
@@ -387,9 +428,10 @@ public static class AjusteVolumenSeleccion
             ( > 0, _) => total == 1 ? "Se aumentará su nivel." : $"Se aumentará el nivel de las {suben}.",
             _ => total == 1 ? "Se reducirá su nivel." : $"Se reducirá el nivel de las {bajan}.",
         };
-        var criterio = porSeleccion
-            ? $" Se incluyen solo las seleccionadas que se desvían más de {LoudnessViewModel.UmbralAjuste:0.#} dB del nivel de referencia."
-            : $" Se incluyen solo las marcadas en la columna «Ajustar», que se desvían más de {LoudnessViewModel.UmbralAjuste:0.#} dB del nivel de referencia.";
+        var criterio = (porSeleccion
+            ? " Se incluyen solo las seleccionadas que se desvían"
+            : " Se incluyen solo las marcadas en la columna «Ajustar», que se desvían")
+            + $" más de {LoudnessViewModel.UmbralAjuste:0.#} dB del nivel de referencia ({s.Ajustar[0].Target:0.0} LUFS).";
         var parcial = parciales switch
         {
             0 => "",

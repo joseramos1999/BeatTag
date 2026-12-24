@@ -740,7 +740,7 @@ public sealed class UndoEngine
             catch (Exception e)
             {
                 outcome = Outcome.Error;
-                _log?.Log("  deshacer ERROR: " + e.Message, LogKind.Err);
+                _log?.Log($"  deshacer ERROR [{Path.GetFileName(RutasDe(node).FirstOrDefault())}]: {e.Message}", LogKind.Err);
             }
             resultado[i] = outcome;
             if (outcome is Outcome.Missing or Outcome.Error) pendiente[i] = true;
@@ -1252,7 +1252,7 @@ public sealed class UndoEngine
                     var (restored, skipped) = name == CoverField ? RestoreCover(tf, fc, path) : RestoreField(tf.Tag, name, fc);
                     restoredAny |= restored; skippedAny |= skipped; tocado |= restored;
                 }
-                if (tocado) { tf.Save(); ef.Etiquetas = true; }
+                if (tocado) { ErroresDeArchivo.ExigirEscribible(path); tf.Save(); ef.Etiquetas = true; }
             }
             catch (Exception e) when (volumenDevuelto)
             {
@@ -1298,6 +1298,7 @@ public sealed class UndoEngine
         var tags = J.P(r, "tags");
         if (tags is JsonObject to)
         {
+            ErroresDeArchivo.ExigirEscribible(path);
             var tf = Tagging.AbrirParaEscribir(path);
             if (to.ContainsKey("Title")) tf.Tag.Title = J.S(J.P(tags, "Title"));
             if (to.ContainsKey("Album")) tf.Tag.Album = J.S(J.P(tags, "Album"));

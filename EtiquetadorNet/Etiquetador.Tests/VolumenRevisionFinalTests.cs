@@ -15,7 +15,7 @@ namespace Etiquetador.Tests;
 /// constructor, ver <see cref="MotorDePrueba"/>) y MP3 sintéticos que el ajuste sí cambia.
 ///   · La última barrera decide con la medida vigente del archivo, no con la fila (tras un deshacer
 ///     se subía con el pico de antes y el audio saturaba).
-///   · Si el historial no se puede escribir, lo ya ajustado queda anotado y no se repite.
+///   · Si el historial no se puede escribir, no se toca nada o se devuelve lo recién ajustado.
 ///   · Un archivo que no se puede leer no se atribuye al pico real.
 ///   · Rehacer la tabla avisa una sola vez.
 ///   · «Limpiar» borra las mediciones también en memoria y conserva la ganancia aplicada.
@@ -99,31 +99,84 @@ public class VolumenRevisionFinalTests : IDisposable
     }
 
     // ---------------------------------------------------------------------------------------------
-    // El historial falla: lo ya ajustado queda anotado
+    // El historial falla
     // ---------------------------------------------------------------------------------------------
 
-    // Antes la medida se ponía al día DESPUÉS de anotar el manifiesto. Si este fallaba, la fila volvía
-    // con el nivel de antes y marcada: un segundo «Ajustar» bajaba el archivo otra vez, y la ganancia
-    // aplicada no quedaba anotada.
-    [Fact]
-    public async Task Si_falla_el_historial_lo_ajustado_queda_anotado_y_no_se_vuelve_a_marcar()
+    /// <summary>Un historial que no deja anotar (en la vida real, el disco lleno).</summary>
+    private sealed class HistorialQueFalla(Action? alAnotar = null) : IHistorialDeshacer
+    {
+        public string Anotar(UndoRecord registro) { alAnotar?.Invoke(); return "disco lleno"; }
+    }
+
+    /// <summary>La página a «Nivel de club» con dos MP3 a −7 LUFS, medidos y en la tabla.</summary>
+    private (AppEngine Motor, LoudnessViewModel Vm, LoudnessRow[] Filas) DosParaReducir()
     {
         var motor = MotorDePrueba.Crear(Datos, new Logger());
         var vm = new LoudnessViewModel(motor) { Modo = "Nivel de club" };
-        var b = Mp3("b.mp3");
-        motor.Loudness.Update(b, -7.0, -0.2, -0.1);
-        var fila = Fila(b, -7.0, -0.2, -0.1, vm.Target);
-        vm.Rows.Add(fila);
+        var filas = new[] { Mp3("b.mp3"), Mp3("c.mp3") }.Select(ruta =>
+        {
+            motor.Loudness.Update(ruta, -7.0, -0.2, -0.1);
+            return Fila(ruta, -7.0, -0.2, -0.1, vm.Target);
+        }).ToArray();
+        foreach (var f in filas) vm.Rows.Add(f);
+        return (motor, vm, filas);
+    }
 
-        // El manifiesto no se deja escribir: en su sitio hay una carpeta con su nombre (en la vida real,
-        // la carpeta de datos sin permiso). Se cubren los segundos que puede tardar la prueba.
-        var ahora = DateTime.Now;
-        for (var s = -2; s <= 120; s++)
-            Directory.CreateDirectory(Path.Combine(motor.Paths.UndoDir, $"run_{ahora.AddSeconds(s):yyyyMMdd_HHmmss}.jsonl"));
+    // Sin permiso en la carpeta de datos se ajustaba la primera canción antes de saber que no se podría
+    // deshacer. Ahora, como en el resto de la aplicación, no se toca ninguna.
+    [Fact]
+    public async Task Si_el_historial_no_se_puede_abrir_no_se_toca_ninguna_cancion()
+    {
+        var (motor, vm, filas) = DosParaReducir();
+        var antes = File.ReadAllBytes(filas[0].FilePath);
+        // Donde va la carpeta del historial hay un archivo: no se puede crear nada dentro.
+        if (Directory.Exists(motor.Paths.UndoDir)) Directory.Delete(motor.Paths.UndoDir, true);
+        File.WriteAllText(motor.Paths.UndoDir, "");
 
-        await vm.ApplyAsync(new[] { fila });
+        await vm.ApplyAsync(filas);
+
+        Assert.StartsWith("No se ha tocado ningún archivo: no se pudo crear el historial para deshacer", vm.Status);
+        Assert.Equal(antes, File.ReadAllBytes(filas[0].FilePath));
+        Assert.Equal(-7.0, motor.Loudness.Get(filas[0].FilePath)!.Value.Lufs);
+        Assert.False(vm.IsBusy);
+    }
+
+    // Con el disco lleno el historial se abre y falla al anotar: la canción recién ajustada vuelve a
+    // como estaba, con su medida, y no se sigue con las demás.
+    [Fact]
+    public async Task Si_no_se_puede_anotar_la_cancion_vuelve_a_como_estaba()
+    {
+        var (motor, vm, filas) = DosParaReducir();
+        var antes = filas.Select(f => File.ReadAllBytes(f.FilePath)).ToArray();
+        var ajustada = false;
+        var historial = new HistorialQueFalla(() => ajustada = !antes[0].SequenceEqual(File.ReadAllBytes(filas[0].FilePath)));
+
+        await vm.AjustarAsync(filas, historial, "");
+
+        Assert.True(ajustada);   // se llegó a ajustar, y se devolvió
+        for (var i = 0; i < filas.Length; i++) Assert.Equal(antes[i], File.ReadAllBytes(filas[i].FilePath));
+        var medida = motor.Loudness.Get(filas[0].FilePath)!.Value;
+        Assert.Equal(-7.0, medida.Lufs);
+        Assert.Equal(-0.1, medida.TruePeakDb);
+        Assert.Equal(0, medida.GananciaAplicada);
+        Assert.StartsWith("Ajustadas 0 de 2. Se ha detenido en «b.mp3»", vm.Status);
+        Assert.True(EnLaTabla(vm, filas[0].FilePath).Ajustar);   // sigue pendiente de ajustar
+    }
+
+    // Y si tampoco se puede devolver (aquí, se vuelve de solo lectura a mitad), se dice, y su medida se
+    // pone al día: antes la fila volvía con el nivel de antes y marcada, y un segundo «Ajustar» bajaba
+    // el archivo otra vez.
+    [Fact]
+    public async Task Si_tampoco_se_puede_devolver_se_avisa_y_no_se_vuelve_a_marcar()
+    {
+        var (motor, vm, filas) = DosParaReducir();
+        var b = filas[0].FilePath;
+
+        await vm.AjustarAsync(filas, new HistorialQueFalla(() => File.SetAttributes(b, FileAttributes.ReadOnly)), "");
+        File.SetAttributes(b, FileAttributes.Normal);
 
         Assert.Contains("SE DETUVO", vm.Status);
+        Assert.Contains("NO se puede revertir", vm.Status);
         var guardada = motor.Loudness.Get(b);
         Assert.NotNull(guardada);
         Assert.Equal(-11.5, guardada!.Value.Lufs, 9);              // −7 − 3 pasos
@@ -131,6 +184,43 @@ public class VolumenRevisionFinalTests : IDisposable
         var enTabla = EnLaTabla(vm, b);
         Assert.Equal(-11.5, enTabla.Lufs, 9);
         Assert.False(enTabla.Ajustar);                               // ya está en nivel: no se repite
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // El nivel elegido se conserva
+    // ---------------------------------------------------------------------------------------------
+
+    // Al abrir la aplicación volvía siempre al automático: quien ajusta a «Nivel de club» y no miraba el
+    // desplegable llevaba a otro nivel lo que ya había ajustado.
+    [Fact]
+    public void El_nivel_elegido_se_conserva_al_volver_a_abrir()
+    {
+        var motor = MotorDePrueba.Crear(Datos, new Logger());
+        foreach (var (modo, nivel) in new[] { ("Nivel de club", -11.0), ("Nivel de plataformas de streaming", -14.0), ("Nivel de cine y televisión", -23.0) })
+        {
+            new LoudnessViewModel(motor).Modo = modo;
+            motor.Config.VolumenModo = AppConfig.Load(motor.Paths, out _).VolumenModo;   // lo que quedó en el disco
+
+            var otra = new LoudnessViewModel(motor);
+            Assert.Equal(modo, otra.Modo);
+            Assert.Equal(nivel, otra.Target);
+        }
+
+        new LoudnessViewModel(motor).Modo = LoudnessViewModel.ModoAutomatico;
+        Assert.Equal(LoudnessViewModel.ModoAutomatico, new LoudnessViewModel(motor).Modo);
+    }
+
+    [Fact]
+    public void Abrir_la_pagina_no_reescribe_la_configuracion_y_un_nivel_desconocido_es_el_automatico()
+    {
+        var motor = MotorDePrueba.Crear(Datos, new Logger());
+        motor.Config.VolumenModo = "club";
+        Assert.Equal("Nivel de club", new LoudnessViewModel(motor).Modo);
+
+        motor.Config.VolumenModo = "de otra versión";
+        Assert.Equal(LoudnessViewModel.ModoAutomatico, new LoudnessViewModel(motor).Modo);
+
+        Assert.False(File.Exists(motor.Paths.ConfigPath));
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -458,6 +548,123 @@ public class VolumenRevisionFinalTests : IDisposable
 
         Assert.Single(vm.Rows);
         Assert.Equal(0, enLaInterfaz);
+    }
+
+    // Cancelar decía «0 grabaciones analizadas» con miles ya medidas y guardadas: parecía trabajo
+    // perdido. La tabla sigue sin enseñarse a medias: su referencia saldría de una parte de la música.
+    [Fact]
+    public async Task Al_cancelar_el_analisis_se_dice_cuantas_quedan_medidas()
+    {
+        Tono(Path.Combine(Musica, "a.wav"), 0.3);
+        Tono(Path.Combine(Musica, "b.wav"), 0.3);
+        var biblioteca = new LibraryStore(new AppConfig { Folders = new List<string> { Musica } }, () => { },
+                                          new ScanCache(Path.Combine(Datos, "scan.json")));
+        await biblioteca.ScanAsync();
+        var log = new Logger();
+        var motor = MotorDePrueba.Crear(Datos, log, biblioteca);
+        var vm = new LoudnessViewModel(motor);
+        Assert.True(motor.Loudness.Measure(Path.Combine(Musica, "a.wav"))?.Ok);   // la que dio tiempo a medir
+        log.OnLog += e => { if (e.Message.StartsWith("Volumen: midiendo", StringComparison.Ordinal)) vm.CancelCommand.Execute(null); };
+
+        await vm.MeasureCommand.ExecuteAsync(null);
+
+        Assert.Equal("Análisis cancelado: 1 grabación medida y guardada; pulsa Analizar para seguir.", vm.Status);
+        Assert.Empty(vm.Rows);
+        Assert.Equal("Análisis cancelado: 70 grabaciones medidas y guardadas; pulsa Analizar para seguir.",
+                     AjusteVolumenSeleccion.TextoAnalisisCancelado(70));
+        Assert.Equal("Análisis cancelado antes de medir ninguna grabación.", AjusteVolumenSeleccion.TextoAnalisisCancelado(0));
+    }
+
+    /// <summary>La pestaña con lo que haya en <see cref="Musica"/> ya escaneado.</summary>
+    private async Task<(AppEngine Motor, LoudnessViewModel Vm, Logger Log)> ConLaBiblioteca()
+    {
+        var biblioteca = new LibraryStore(new AppConfig { Folders = new List<string> { Musica } }, () => { },
+                                          new ScanCache(Path.Combine(Datos, "scan.json")));
+        await biblioteca.ScanAsync();
+        var log = new Logger();
+        var motor = MotorDePrueba.Crear(Datos, log, biblioteca);
+        return (motor, new LoudnessViewModel(motor), log);
+    }
+
+    // «Analizar de nuevo» repite medidas que ya estaban: al cancelarlo, contarlas como hechas y remitir a
+    // «Analizar» era falso, porque «Analizar» da por buenas las de antes y no repite ninguna.
+    [Fact]
+    public async Task Al_cancelar_Analizar_de_nuevo_no_se_cuentan_las_medidas_de_antes()
+    {
+        var a = Path.Combine(Musica, "a.wav");
+        Tono(a, 0.3);
+        var (motor, vm, log) = await ConLaBiblioteca();
+        motor.Loudness.Update(a, -30, -20, -20);
+        log.OnLog += e => { if (e.Message.StartsWith("Volumen: midiendo", StringComparison.Ordinal)) vm.CancelCommand.Execute(null); };
+
+        await vm.RemeasureAllCommand.ExecuteAsync(null);
+
+        Assert.Equal(AjusteVolumenSeleccion.TextoRepeticionCancelada, vm.Status);
+        Assert.Equal(-30, motor.Loudness.Get(a)!.Value.Lufs);
+    }
+
+    // En un Mac, los MP3 medidos con los picos falsos del decodificador: «Analizar» los vuelve a medir
+    // (si no, el pico falso se quedaría para siempre), y si se cancela antes no cuentan como medidos.
+    [Fact]
+    public async Task En_macos_Analizar_repite_los_mp3_medidos_antes_y_al_cancelar_no_los_cuenta()
+    {
+        var mp3 = Path.Combine(Musica, "golpes.mp3");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "golpes_vbr.mp3"), mp3);
+        // La medida de la versión 2, para que no entre por la regla de los mono (este MP3 lo es).
+        var f = new FileInfo(mp3);
+        File.WriteAllText(new AppPaths(Datos).LoudnessCachePath, JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            [mp3] = new { M = f.LastWriteTimeUtc.Ticks, S = f.Length, Lufs = -12.0, Peak = 0.0, T = 1.3, V = 2 },
+        }));
+        var (motor, vm, log) = await ConLaBiblioteca();
+        motor.Loudness.FueraDeWindows = true;
+        Assert.Equal(1.3, motor.Loudness.Get(mp3)!.Value.TruePeakDb);
+        var cancelar = true;
+        log.OnLog += e => { if (cancelar && e.Message.StartsWith("Volumen: midiendo", StringComparison.Ordinal)) vm.CancelCommand.Execute(null); };
+
+        await vm.MeasureCommand.ExecuteAsync(null);
+        Assert.Equal("Análisis cancelado antes de medir ninguna grabación.", vm.Status);
+
+        cancelar = false;
+        await vm.MeasureCommand.ExecuteAsync(null);
+        var medida = motor.Loudness.Get(mp3)!.Value;
+        Assert.InRange(medida.PeakDb, -10, -3);
+        Assert.InRange(medida.TruePeakDb!.Value, -10, -3);
+    }
+
+    // El estado remite al registro: ahí tienen que estar, con su nombre, las que no se han podido medir.
+    // Las dañadas solo iban al archivo de registro, y las que están en silencio a ninguna parte.
+    [Fact]
+    public async Task Al_terminar_se_dice_cuantas_no_se_han_podido_medir_y_el_registro_dice_cuales()
+    {
+        Tono(Path.Combine(Musica, "bien.wav"), 0.3);
+        Tono(Path.Combine(Musica, "muda.wav"), 0);
+        File.WriteAllText(Path.Combine(Musica, "rota.wav"), "esto no es un WAV");
+        var (_, vm, log) = await ConLaBiblioteca();
+        var errores = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        log.OnLog += e => { if (e.Kind == LogKind.Err) errores.Enqueue(e.Message); };
+
+        EnElHiloDeLaInterfaz(_ => vm.MeasureCommand.ExecuteAsync(null));   // los avances llegan antes que el estado final
+
+        Assert.StartsWith("Analizadas 1 de 3", vm.Status);
+        Assert.EndsWith(AjusteVolumenSeleccion.TextoSinMedir(2, 0), vm.Status);
+        Assert.Equal(2, errores.Count);
+        Assert.Contains(errores, e => e.StartsWith("Volumen: 'muda.wav' no se puede medir: está en silencio", StringComparison.Ordinal));
+        Assert.Contains(errores, e => e.StartsWith("Volumen: no se pudo medir 'rota.wav': ", StringComparison.Ordinal));
+    }
+
+    // Con una sola que falla, el motivo sale en la pestaña; y sin ninguna ajustada no se ofrece deshacer.
+    [Fact]
+    public async Task Si_la_unica_es_de_solo_lectura_se_dice_y_no_se_ofrece_deshacer()
+    {
+        var (_, vm, filas) = DosParaReducir();
+        File.SetAttributes(filas[0].FilePath, FileAttributes.ReadOnly);
+
+        await vm.ApplyAsync(filas[..1]);
+        File.SetAttributes(filas[0].FilePath, FileAttributes.Normal);
+
+        Assert.StartsWith("Ajustadas 0 de 1 · 1 no se pudo ajustar (el archivo es de solo lectura", vm.Status);
+        Assert.DoesNotContain("Se puede deshacer", vm.Status);
     }
 
     // Lo mismo al fallar a mitad del ajuste: la tabla se rehacía leyendo cada medida en el hilo de la

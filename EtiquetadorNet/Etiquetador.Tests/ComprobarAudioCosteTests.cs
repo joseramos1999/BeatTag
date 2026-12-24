@@ -90,7 +90,6 @@ public class ComprobarAudioCosteTests
 
             Assert.DoesNotContain("Fuera de Windows", ex.Message, StringComparison.OrdinalIgnoreCase);
             Assert.Contains(".flac", ex.Message);
-            if (!OperatingSystem.IsWindows()) Assert.Contains("MP3", ex.Message);
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }

@@ -91,6 +91,9 @@ public static class Mp3Gain
     {
         if (!EsAjustable(path)) return new Mp3GainResult(false, 0, 0, MotivoNoAjustable);
         if (steps == 0) return new Mp3GainResult(true, 0, 0, "");
+        // Se mira antes, y no solo al fallar: en macOS sustituir un archivo de solo lectura sí funciona,
+        // y la protección que le puso el usuario desaparecía sin avisar.
+        if (ErroresDeArchivo.EsSoloLectura(path)) return new Mp3GainResult(false, 0, 0, ErroresDeArchivo.SoloLectura);
         var tmp = path + ".beattag.tmp";
         try
         {
@@ -135,7 +138,7 @@ public static class Mp3Gain
             ConservarFechaYAtributos(path, creado, atributos);
             return new Mp3GainResult(true, steps, n, "", recortadas);
         }
-        catch (Exception e) { return new Mp3GainResult(false, 0, 0, e.Message); }
+        catch (Exception e) { return new Mp3GainResult(false, 0, 0, ErroresDeArchivo.Motivo(path, e)); }
         finally
         {
             // Si la sustitución falla (la canción está abierta en Rekordbox, Serato o VirtualDJ, es
@@ -300,11 +303,36 @@ public static class Mp3Gain
                 }
             }
 
+            if (cab.Crc && !ensayo) EscribirCrc(b, i, sideLen);
+
             tramas++;
             i += largo;
             esperada = i;
         }
         return tramas;
+    }
+
+    /// <summary>
+    /// Pone al día la CRC-16 de una trama protegida (polinomio 0x8005 desde 0xFFFF, sobre los bytes 2 y 3
+    /// de la cabecera y el side info): global_gain está dentro de lo que protege, y quien la comprueba
+    /// descarta la trama si no cuadra. Se recalcula también si ya estaba mal: es como la dejaban las
+    /// versiones anteriores de BeatTag, y así se repara en el siguiente ajuste.
+    /// </summary>
+    private static void EscribirCrc(byte[] b, int trama, int sideLen)
+    {
+        var crc = 0xFFFF;
+        Sumar(b.AsSpan(trama + 2, 2));
+        Sumar(b.AsSpan(trama + 6, sideLen));
+        BinaryPrimitives.WriteUInt16BigEndian(b.AsSpan(trama + 4), (ushort)crc);
+
+        void Sumar(ReadOnlySpan<byte> datos)
+        {
+            foreach (var d in datos)
+            {
+                crc ^= d << 8;
+                for (var k = 0; k < 8; k++) crc = (crc & 0x8000) != 0 ? (crc << 1 ^ 0x8005) & 0xFFFF : crc << 1;
+            }
+        }
     }
 
     /// <summary>

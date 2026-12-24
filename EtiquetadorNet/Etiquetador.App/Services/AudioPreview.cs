@@ -12,8 +12,7 @@ namespace Etiquetador.App.Services;
 /// Reproductor de vista previa: escucha una pista para verificar el match antes de aplicar.
 /// Uno a la vez. Empieza ~25 % dentro del tema (la "chicha").
 ///
-/// En Windows usa MediaFoundationReader + WaveOutEvent, EXACTAMENTE igual que siempre: esa parte no
-/// se ha tocado, cero riesgo de regresión.
+/// En Windows usa MediaFoundationReader + WaveOutEvent.
 ///
 /// Fuera de Windows no hay salida de audio en NAudio -WaveOutEvent es WinMM, una API de Windows-,
 /// así que se recurre a `afplay`, el reproductor de línea de comandos que trae todo macOS de serie.
@@ -50,16 +49,22 @@ public sealed class AudioPreview : IDisposable
     /// <summary>Cómo se lanza el reproductor sobre el WAV recortado. En macOS, `afplay`.</summary>
     private readonly Func<string, ProcessStartInfo> _reproductor;
 
-    public AudioPreview() : this(!OperatingSystem.IsWindows(), null) { }
+    private readonly Logger? _log;
+
+    private readonly Func<IWavePlayer> _salida;
+
+    public AudioPreview(Logger? log = null) : this(!OperatingSystem.IsWindows(), null, log) { }
 
     /// <summary>
     /// Para las pruebas: permite ejercitar el camino de macOS en cualquier sistema cambiando
-    /// `afplay` por otro programa.
+    /// `afplay` por otro programa, y el de Windows sin salida de audio (<paramref name="salida"/>).
     /// </summary>
-    internal AudioPreview(bool caminoMac, Func<string, ProcessStartInfo>? reproductor)
+    internal AudioPreview(bool caminoMac, Func<string, ProcessStartInfo>? reproductor, Logger? log = null, Func<IWavePlayer>? salida = null)
     {
         _caminoMac = caminoMac;
         _reproductor = reproductor ?? Afplay;
+        _log = log;
+        _salida = salida ?? (() => new WaveOutEvent());
     }
 
     private static ProcessStartInfo Afplay(string wav)
@@ -114,18 +119,26 @@ public sealed class AudioPreview : IDisposable
         var aiff = AudioSamples.EsAiff(path);
         _reader = aiff ? AudioSamples.AbrirAiff(path) : new MediaFoundationReader(path);
         try { _reader.CurrentTime = TimeSpan.FromSeconds(_reader.TotalTime.TotalSeconds * 0.25); } catch { }
-        var player = new WaveOutEvent();
-        _out = player;
-        _out.Init(aiff ? AudioSamples.ParaReproducir(_reader) : _reader);
-        // Ignora el evento del reproductor ANTERIOR (podría llegar tras iniciar otro y borrar su estado).
-        _out.PlaybackStopped += (s, _) => { if (ReferenceEquals(s, _out)) { CurrentPath = null; StateChanged?.Invoke(); } };
-        _out.Play();
+        // Sonar hasta el final o fallar al empezar (sin dispositivo de audio) también suelta el archivo:
+        // si no, seguía abierto hasta la siguiente reproducción y otros programas lo daban por en uso.
+        try
+        {
+            _out = _salida();
+            _out.Init(aiff ? AudioSamples.ParaReproducir(_reader) : _reader);
+            // Ignora el evento del reproductor ANTERIOR (podría llegar tras iniciar otro y borrar su estado).
+            _out.PlaybackStopped += (s, _) => { if (ReferenceEquals(s, _out)) Stop(); };
+            _out.Play();
+        }
+        catch { Stop(); throw; }
         CurrentPath = path;
         StateChanged?.Invoke();
     }
 
     private void PlayMac(string path)
     {
+        // Se dice aquí, donde la pantalla que lo pide aún puede enseñarlo: después ya se está en otro hilo.
+        if (!AudioSamples.SeLeeFueraDeWindows(path)) throw new NotSupportedException(AudioSamples.TextoNoSeLeeFueraDeWindows(path));
+
         // Feedback inmediato: decodificar el trozo tarda un instante y el botón no puede quedarse
         // mudo mientras tanto.
         CurrentPath = path;
@@ -141,8 +154,9 @@ public sealed class AudioPreview : IDisposable
         string tmp;
         try { tmp = await Task.Run(() => EscribirRecorte(path, ct), ct).ConfigureAwait(false); }
         catch (OperationCanceledException) { return; }   // Stop() llegó durante la decodificación
-        catch (Exception)
+        catch (Exception e)
         {
+            _log?.Err($"No se pudo reproducir '{Path.GetFileName(path)}': {e.Message}");
             if (string.Equals(CurrentPath, path, StringComparison.OrdinalIgnoreCase)) { CurrentPath = null; StateChanged?.Invoke(); }
             return;
         }
@@ -151,7 +165,7 @@ public sealed class AudioPreview : IDisposable
 
         Process? p;
         try { p = Process.Start(_reproductor(tmp)); }
-        catch (Exception) { p = null; }
+        catch (Exception e) { p = null; _log?.Err($"No se pudo reproducir '{Path.GetFileName(path)}': {e.Message}"); }
 
         if (p == null)
         {
@@ -201,7 +215,7 @@ public sealed class AudioPreview : IDisposable
 
     /// <summary>
     /// Decodifica desde el 25 % del tema el minuto que va a sonar (<see cref="SegundosVistaPrevia"/>)
-    /// y lo escribe a un WAV temporal. Se apoya en <see cref="AudioSamples.AbrirComoWaveStream"/>:
+    /// y lo escribe a un WAV temporal. Se apoya en <see cref="AudioSamples.AbrirComoWaveStream(string, CancellationToken)"/>:
     /// los mismos formatos que ya sabe leer la pestaña Volumen, sin duplicar esa lógica.
     ///
     /// Interno y no privado para que las pruebas puedan comprobar el recorte en sí -que el WAV

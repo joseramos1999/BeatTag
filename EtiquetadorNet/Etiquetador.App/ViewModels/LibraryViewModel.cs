@@ -227,6 +227,7 @@ public partial class LibraryViewModel : ViewModelBase, IEstadoPagina
                 {
                     var cambios = TagEditor.PonerBpmKey(f, RekordboxImporter.ParseBpm(e.Bpm), e.Key, overwrite);
                     if (cambios.Count == 0) continue;
+                    ErroresDeArchivo.ExigirEscribible(ruta);
                     // Antes de guardar: si el historial ya no se puede escribir, esta canción y las
                     // siguientes se quedan como estaban, y lo anterior sigue pudiéndose deshacer.
                     var anotado = historial.Anotar(new UndoRecord

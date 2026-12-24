@@ -63,9 +63,9 @@ Reescritura en **C# / .NET 10 + Avalonia** de la app original en PowerShell. Win
 - **Calidad**: clasifica el audio por bitrate/formato y filtra el de baja calidad. Con **«Analizar
   calidad real»** mide hasta qué frecuencia llega el audio y señala como **sospechosos** los archivos
   que declaran más calidad de la que tienen (un 128 kbps recodificado a 320): es una sospecha que
-  conviene escuchar, no un veredicto, y no modifica ningún archivo. Fuera de Windows solo se miden
-  MP3, WAV y AIFF.
-- **Formatos**: MP3, FLAC, WAV, **AIFF** (.aif y .aiff), M4A, AAC, OGG, Opus y WMA. Los AIFF-C que
+  conviene escuchar, no un veredicto, y no modifica ningún archivo.
+- **Formatos**: MP3, FLAC, WAV, **AIFF** (.aif y .aiff), M4A, AAC, OGG, Opus y WMA. En macOS, los OGG,
+  Opus y WMA no se pueden escuchar ni medir. Los AIFF-C que
   exportan algunas aplicaciones de macOS se pueden escuchar, medir y comprobar, y entran en la
   biblioteca con su duración, su calidad y sus etiquetas, pero BeatTag todavía no escribe en ellos:
   para etiquetarlos, conviértelos a AIFF o WAV sin comprimir.

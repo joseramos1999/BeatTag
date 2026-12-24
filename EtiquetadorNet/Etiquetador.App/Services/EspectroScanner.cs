@@ -73,13 +73,13 @@ public sealed class EspectroScanner
 
     /// <summary>
     /// ¿Se puede analizar este archivo en este sistema? En Windows, todo lo que sabe abrir el
-    /// decodificador del sistema; fuera de Windows, solo MP3, WAV y AIFF (lo que lee
-    /// <see cref="AudioSamples"/> sin códecs del sistema).
+    /// decodificador del sistema; fuera de Windows, solo lo que lee <see cref="AudioSamples"/>
+    /// (<see cref="AudioSamples.SeLeeFueraDeWindows"/>).
     /// </summary>
     public static bool Analizable(string ruta) => Analizable(ruta, OperatingSystem.IsWindows());
 
     internal static bool Analizable(string ruta, bool windows)
-        => windows || Path.GetExtension(ruta).ToLowerInvariant() is ".mp3" or ".wav" or ".aif" or ".aiff";
+        => windows || AudioSamples.SeLeeFueraDeWindows(ruta);
 
     /// <summary>Medida guardada si el archivo no ha cambiado; si no, null.</summary>
     public MedidaEspectro? Get(string path)
@@ -138,7 +138,7 @@ public sealed class EspectroScanner
     /// </summary>
     internal static MedidaEspectro Medir(string path, CancellationToken ct)
     {
-        var lector = AudioSamples.Abrir(path, out var recurso);
+        var lector = AudioSamples.Abrir(path, out var recurso, ct);
         using var _ = recurso;
         var fmt = lector.WaveFormat;
         var acu = new EspectroMedio(fmt.SampleRate, fmt.Channels);
