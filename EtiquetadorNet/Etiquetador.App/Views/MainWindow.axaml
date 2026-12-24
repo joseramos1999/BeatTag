@@ -26,6 +26,9 @@
                 <Button DockPanel.Dock="Right" Content="Entendido" VerticalAlignment="Top" Margin="10,0,0,0"
                         Command="{Binding DescartarAvisosCommand}"
                         ToolTip.Tip="Ocultar estos avisos. Si el problema sigue, volverán a aparecer." />
+                <Button DockPanel.Dock="Right" Content="Ir a la descarga" VerticalAlignment="Top" Margin="10,0,0,0"
+                        IsVisible="{Binding HayVersionNueva}" Command="{Binding AbrirDescargaCommand}"
+                        ToolTip.Tip="Abre en el navegador la página de la última versión. BeatTag no descarga ni instala nada." />
                 <TextBlock DockPanel.Dock="Left" Text="⚠" VerticalAlignment="Top" Margin="0,1,8,0" />
                 <SelectableTextBlock Text="{Binding Avisos}" Foreground="{DynamicResource AvisoTexto}"
                                      TextWrapping="Wrap" VerticalAlignment="Center" />

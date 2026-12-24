@@ -33,6 +33,9 @@ public sealed class AvisosApp
 
     public int Count { get { lock (_cerrojo) return _avisos.Count; } }
 
+    /// <summary>¿Está puesto el aviso de esa clave?</summary>
+    public bool Tiene(string clave) { lock (_cerrojo) return _avisos.Exists(a => a.Clave == clave); }
+
     /// <summary>Pone el aviso de esa clave, o lo sustituye si ya estaba. Un texto vacío lo quita.</summary>
     public void Poner(string clave, string texto)
     {

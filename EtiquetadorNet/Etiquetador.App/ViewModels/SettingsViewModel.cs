@@ -959,6 +959,22 @@ public partial class SettingsViewModel : ViewModelBase, IEstadoPagina
         Status = "Abierta en el navegador la búsqueda de «Daft Punk One More Time». Si sale la página de resultados de tu pool, la dirección es correcta.";
     }
 
+    /// <summary>Avisar al abrir si hay una versión nueva (activado por defecto). Se guarda al momento.</summary>
+    public bool AvisarVersionNueva
+    {
+        get => _engine.Config.AvisarVersionNueva;
+        set
+        {
+            if (_engine.Config.AvisarVersionNueva == value) return;
+            _engine.Config.AvisarVersionNueva = value;
+            if (!value) _engine.Avisos.Quitar(AppEngine.AvisoVersion);
+            Status = _engine.SaveConfig(out var error)
+                ? (value ? "Se avisará cuando haya una versión nueva." : "Ya no se comprobará si hay una versión nueva.")
+                : "⚠ NO se guardó (config anterior intacta): " + error;
+            OnPropertyChanged();
+        }
+    }
+
     // --- Catálogo: ISRC (equipo catalogo_bandeja, C14) ---
     //
     // Como el tema y las tablas compactas, se guarda al momento: es una casilla que no depende de

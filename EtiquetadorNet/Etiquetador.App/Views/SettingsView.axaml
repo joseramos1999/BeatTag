@@ -158,6 +158,8 @@
                 <TextBlock Classes="sec" Text="Mantenimiento" />
                 <CheckBox Content="Usar caché de respuestas (recomendado)" IsChecked="{Binding Cache}"
                           ToolTip.Tip="Guarda las respuestas de las fuentes para que volver a analizar sea inmediato." />
+                <CheckBox Content="Avisar cuando haya una versión nueva" IsChecked="{Binding AvisarVersionNueva}"
+                          ToolTip.Tip="Al abrir BeatTag, como mucho una vez al día, se consulta en GitHub cuál es la última versión publicada. No se envía ningún dato tuyo ni se descarga nada. Se aplica al momento." />
                 <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
                     <Button Content="Vaciar caché" Click="ClearCache_Click" IsEnabled="{Binding !IsBusy}" Classes="gris"
                             ToolTip.Tip="Borra las respuestas guardadas de los catálogos y las cachés de escaneo y de análisis, después de confirmar. El siguiente escaneo y el siguiente análisis tardarán bastante más." />

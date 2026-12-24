@@ -172,6 +172,10 @@ tú.
 La versión compilada (`BeatTag.exe`, ejecutable único y autocontenido) se publica en la página de
 **[Releases](../../releases)**. Descárgala y ejecútala — no requiere instalar .NET.
 
+Al abrirse, BeatTag consulta en GitHub, como mucho una vez al día, si hay una versión nueva, y lo
+avisa con un enlace a la descarga. No envía ningún dato tuyo, no descarga ni instala nada, y se
+desactiva en **Ajustes → Mantenimiento**.
+
 Requisitos: **Windows 10/11 (x64)**.
 
 ## 🔑 Claves de API (opcional)
