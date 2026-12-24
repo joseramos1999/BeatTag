@@ -88,6 +88,8 @@ public class AplicarSinHistorialTests : IDisposable
         Assert.Contains("⚠ Se ha detenido en «vieja 2.mp3»", vm.Status);
         Assert.Contains("Ese archivo y los siguientes se han quedado como estaban; lo anterior sí se puede deshacer", vm.Status);
         Assert.Equal(3, vm.Rows.Count);   // la aplicada sale de la lista; las demás siguen en ella
+        Assert.StartsWith("⚠ no se pudo anotar en el historial para deshacer", vm.Rows[0].RowStatus);
+        Assert.Contains("el archivo se ha quedado como estaba", vm.Rows[0].RowStatus);   // este, no todo el lote
         _retenido!.Dispose();
         Assert.Equal(1, new UndoEngine(_paths).UndoLastRun().Reverted);
         Assert.Equal(0, Cambiadas);

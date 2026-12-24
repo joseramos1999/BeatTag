@@ -803,7 +803,9 @@ public sealed class AppEngine
             // Se comprueba y se cierra: ApplyEngine lo abre por su cuenta para anotar, después de escribir.
             using var historial = ManifiestoDeshacer.Abrir(undoFile, out var error);
             if (historial == null)
-                return new ApplyOneResult(info.FilePath, false, null, false, SinHistorial(error, null), true, "", error);
+                return new ApplyOneResult(info.FilePath, false, null, false,
+                    $"no se pudo anotar en el historial para deshacer ({error}); el archivo se ha quedado como estaba. " +
+                    "Revisa que la carpeta de datos tenga espacio libre y permiso de escritura.", true, "", error);
         }
         var antes = SelloArchivo.De(info.FilePath);
         var res = await Apply.ApplyOneAsync(info, over, fields, coverMode, pngPic, undoFile, doneLogPath, ct, aplicada, origen).ConfigureAwait(false);
