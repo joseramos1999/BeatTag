@@ -106,6 +106,18 @@ public static class GridBehaviors
         // cabecera, todas tienen su ancho fijo y el borde va donde se lleve; al soltarlo se fija esa
         // columna y las demás vuelven a repartirse lo que queda.
         var reparto = new Dictionary<DataGridColumn, (DataGridLength Ancho, double Minimo, double Medida)>();
+        var ajustando = false;
+
+        // Los anchos nuevos no se conocen hasta que la tabla se vuelve a medir.
+        void TrasMedir(Action hacer)
+        {
+            void Medida(object? s, EventArgs _)
+            {
+                grid.LayoutUpdated -= Medida;
+                hacer();
+            }
+            grid.LayoutUpdated += Medida;
+        }
 
         void Soltar(DataGridColumn? menos = null)
         {
@@ -119,11 +131,14 @@ public static class GridBehaviors
 
         void Recoger()
         {
+            if (ajustando || reparto.Count == 0) return;
             var movida = reparto.Where(r => Math.Abs(r.Key.ActualWidth - r.Value.Medida) >= 1).Select(r => r.Key).FirstOrDefault();
             if (movida != null) FijarAncho(movida, Math.Round(movida.ActualWidth));
             foreach (var (c, antes) in reparto) if (c != movida) c.MinWidth = antes.Minimo;
             foreach (var (c, antes) in reparto) if (c != movida) c.Width = antes.Ancho;
             reparto.Clear();
+            // La barra horizontal se calcula con los anchos de paso y se quedaba a la vista sin hacer falta.
+            TrasMedir(grid.InvalidateMeasure);
 
             if (movida?.Header?.ToString() is not { } key || movida.ActualWidth <= 20) return;
             var anchos = config.ColumnWidths.TryGetValue(tableId, out var prev) ? new Dictionary<string, double>(prev) : new();
@@ -144,18 +159,14 @@ public static class GridBehaviors
         grid.AddHandler(InputElement.PointerReleasedEvent, (_, _) => Recoger(), RoutingStrategies.Bubble, handledEventsToo: true);
         grid.PointerExited += (_, e) => { if (!e.GetCurrentPoint(grid).Properties.IsLeftButtonPressed) Recoger(); };
 
-        // El ajuste al contenido por doble clic (AutoFitOnHeaderDoubleTap) también se recuerda. Su ancho no
-        // se conoce hasta que la tabla se vuelve a medir, de ahí la espera.
+        // El ajuste al contenido por doble clic (AutoFitOnHeaderDoubleTap) también se recuerda. Si el botón se
+        // suelta antes de que la tabla se mida, la columna aún está en su mínimo: se espera a la medida.
         grid.DoubleTapped += (_, e) =>
         {
             if (ColumnaDeCabecera(grid, e.Source) is not { } columna) return;
             Soltar(menos: columna);
-            void TrasAjustar(object? s, EventArgs _)
-            {
-                grid.LayoutUpdated -= TrasAjustar;
-                Recoger();
-            }
-            grid.LayoutUpdated += TrasAjustar;
+            ajustando = true;
+            TrasMedir(() => { ajustando = false; Recoger(); });
         };
     }
 

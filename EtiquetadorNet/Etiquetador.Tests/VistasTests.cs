@@ -121,6 +121,60 @@ public class VistasTests : IDisposable
         Assert.Equal((100, 70), (tabla.Columns[0].MinWidth, tabla.Columns[2].MinWidth));
     }
 
+    // Si el botón se soltaba antes de que la tabla se midiera, se guardaba el mínimo rebajado: 30 píxeles.
+    [Fact]
+    public void El_doble_clic_en_la_cabecera_guarda_el_ancho_del_contenido()
+    {
+        var tabla = new DataGrid { Columns = { new DataGridTextColumn { Header = "Título", Width = new DataGridLength(100), MinWidth = 80 } } };
+        var cabecera = new DataGridColumnHeader { Content = "Título" };
+        Hijos(tabla).Add(cabecera);
+        tabla.DoubleTapped += (s, e) => GridBehaviors.AutoFitOnHeaderDoubleTap(s, e);
+        GridBehaviors.RememberColumnWidths(tabla, "Prueba", _motor.Config, () => { });
+        var pulsar = Pulsar(cabecera);
+
+        cabecera.RaiseEvent(pulsar);
+        cabecera.RaiseEvent(new TappedEventArgs(InputElement.DoubleTappedEvent, pulsar));
+        cabecera.RaiseEvent(Soltar(cabecera));
+        Assert.Empty(_motor.Config.ColumnWidths);
+
+        tabla.Columns[0].Width = new DataGridLength(240);   // lo que mide el contenido
+        TerminarMedida(tabla);
+
+        Assert.Equal(new() { ["Título"] = 240 }, _motor.Config.ColumnWidths["Prueba/v2"]);
+    }
+
+    // La tabla calcula la barra horizontal con los anchos de paso: al sacar el puntero de la cabecera se
+    // quedaba a la vista, tapando la última fila, aunque todo cupiera.
+    [Fact]
+    public void Al_salir_de_la_cabecera_la_tabla_se_vuelve_a_medir()
+    {
+        var tabla = new DataGrid { Columns = { new DataGridTextColumn { Header = "Título", Width = new DataGridLength(1, DataGridLengthUnitType.Star) } } };
+        var cabecera = new DataGridColumnHeader { Content = "Título" };
+        Hijos(tabla).Add(cabecera);
+        GridBehaviors.RememberColumnWidths(tabla, "Prueba", _motor.Config, () => { });
+
+        cabecera.RaiseEvent(Pulsar(cabecera));
+        cabecera.RaiseEvent(Soltar(cabecera));
+        Medir();
+        Assert.False(tabla.IsMeasureValid);
+
+        Medir();
+        tabla.RaiseEvent(Soltar(tabla));   // en una fila, lejos de la cabecera
+        Medir();
+        Assert.True(tabla.IsMeasureValid);   // una vez, no en cada medida ni en cada clic
+
+        void Medir()
+        {
+            for (var i = 0; i < 2; i++) tabla.Measure(new Size(500, 300));   // la primera coloca las columnas y pide otra
+            Assert.True(tabla.IsMeasureValid);
+            TerminarMedida(tabla);
+        }
+    }
+
+    /// <summary>El aviso de que la ventana ha terminado de medirse, que sin ventana no llega.</summary>
+    private static void TerminarMedida(Control c)
+        => ((EventHandler?)typeof(Avalonia.Layout.Layoutable).GetField("_layoutUpdated", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(c))?.Invoke(c, EventArgs.Empty);
+
     private static IList<Visual> Hijos(Visual v)
         => (IList<Visual>)typeof(Visual).GetProperty("VisualChildren", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(v)!;
 
