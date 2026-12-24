@@ -18,27 +18,23 @@ public sealed class ConnectionTester
         var sb = new StringBuilder();
 
         // Deezer (sin clave)
-        try { var r = await _api.GetAsync("https://api.deezer.com/search?q=bad%20bunny&limit=1", null, 0, ct, useCache: false); sb.AppendLine(J.A(J.P(r, "data")) is { Count: > 0 } ? "Deezer: OK" : "Deezer: responde pero sin datos"); }
-        catch { sb.AppendLine("Deezer: ERROR de conexión"); }
+        var dz = await PedirAsync("https://api.deezer.com/search?q=bad%20bunny&limit=1", null, ct);
+        sb.AppendLine("Deezer: " + (Fallo(dz) ?? (J.A(J.P(dz.Json(), "data")) is { Count: > 0 } ? "OK" : "responde pero sin datos")));
 
         // Apple Music / iTunes (sin clave)
-        try { var r = await _api.GetAsync("https://itunes.apple.com/search?term=bad+bunny&limit=1&entity=song", null, 0, ct, useCache: false); sb.AppendLine(r != null ? "Apple Music/iTunes: OK" : "Apple Music/iTunes: responde raro"); }
-        catch { sb.AppendLine("Apple Music/iTunes: ERROR de conexión"); }
+        sb.AppendLine("Apple Music/iTunes: " + (Fallo(await PedirAsync("https://itunes.apple.com/search?term=bad+bunny&limit=1&entity=song", null, ct)) ?? "OK"));
 
         // MusicBrainz (requiere User-Agent)
-        try { var r = await _api.GetAsync("https://musicbrainz.org/ws/2/recording?query=gasolina&fmt=json&limit=1", new Dictionary<string, string> { ["User-Agent"] = AppInfo.MusicBrainzUserAgent }, 0, ct, useCache: false); sb.AppendLine(r != null ? "MusicBrainz: OK" : "MusicBrainz: responde sin datos"); }
-        catch { sb.AppendLine("MusicBrainz: ERROR o límite (429)"); }
+        sb.AppendLine("MusicBrainz: " + (Fallo(await PedirAsync("https://musicbrainz.org/ws/2/recording?query=gasolina&fmt=json&limit=1",
+            new Dictionary<string, string> { ["User-Agent"] = AppInfo.MusicBrainzUserAgent }, ct)) ?? "OK"));
 
         // Discogs (token opcional)
         var tk = cfg.DiscogsToken.Trim();
-        try
-        {
-            var h = new Dictionary<string, string> { ["User-Agent"] = "Tagger/1.0" };
-            if (tk.Length > 0) h["Authorization"] = "Discogs token=" + tk;
-            var r = await _api.GetAsync("https://api.discogs.com/database/search?q=test&per_page=1", h, 0, ct, useCache: false);
-            sb.AppendLine(r != null ? (tk.Length > 0 ? "Discogs: OK (con token)" : "Discogs: OK (sin token)") : "Discogs: sin respuesta");
-        }
-        catch { sb.AppendLine("Discogs: ERROR o límite de peticiones"); }
+        var h = new Dictionary<string, string> { ["User-Agent"] = "Tagger/1.0" };
+        if (tk.Length > 0) h["Authorization"] = "Discogs token=" + tk;
+        var dc = await PedirAsync("https://api.discogs.com/database/search?q=test&per_page=1", h, ct);
+        sb.AppendLine("Discogs: " + (tk.Length > 0 && dc.Codigo == 401 ? "token RECHAZADO"
+                                     : Fallo(dc) ?? (tk.Length > 0 ? "OK (con token)" : "OK (sin token)")));
 
         // Spotify (credenciales)
         var id = cfg.SpotifyId.Trim(); var sec = cfg.SpotifySecret.Trim();
@@ -61,9 +57,10 @@ public sealed class ConnectionTester
         var ak = cfg.AcoustIdKey.Trim();
         if (ak.Length > 0)
         {
-            var r = await _api.GetAsync($"https://api.acoustid.org/v2/lookup?format=json&client={TextUtils.UrlEnc(ak)}&duration=120&fingerprint=AQAAAA", null, 0, ct, useCache: false);
+            var r = await PedirAsync($"https://api.acoustid.org/v2/lookup?format=json&client={TextUtils.UrlEnc(ak)}&duration=120&fingerprint=AQAAAA", null, ct);
             var err = _api.LastApiError;
-            if (r != null && J.S(J.P(r, "status")) == "ok") sb.AppendLine("AcoustID: OK (clave aceptada)");
+            if (r.FalloDeRed) sb.AppendLine("AcoustID: " + Fallo(r));
+            else if (J.S(J.P(r.Json(), "status")) == "ok") sb.AppendLine("AcoustID: OK (clave aceptada)");
             else if (err.Contains("invalid api key", StringComparison.OrdinalIgnoreCase)) sb.AppendLine("AcoustID: clave RECHAZADA");
             else if (err.Contains("invalid fingerprint", StringComparison.OrdinalIgnoreCase)) sb.AppendLine("AcoustID: OK (clave aceptada; huella de prueba inválida, esperado)");
             else sb.AppendLine("AcoustID: respuesta inesperada. " + err);
@@ -71,22 +68,22 @@ public sealed class ConnectionTester
         else sb.AppendLine("AcoustID: sin clave");
 
         // IA local (Ollama): no hay clave que validar, solo disponibilidad del servicio y del modelo.
-        var modelos = await _ai.ListModelsAsync(ct);
-        if (modelos == null)
-            sb.AppendLine($"IA local: Ollama no responde en {_ai.Host}. Instálalo desde https://ollama.com y déjalo en marcha.");
-        else if (modelos.Count == 0)
-            sb.AppendLine($"IA local: Ollama responde, pero no hay ningún modelo descargado (ejecuta: ollama pull {OllamaClient.DefaultModel}).");
-        else
-        {
-            var eleg = cfg.AiModel.Trim();
-            if (eleg.Length == 0)
-                sb.AppendLine($"IA local: OK — {modelos.Count} modelo(s) disponible(s). Sin modelo seleccionado; se usará «{modelos[0]}».");
-            else if (modelos.Any(m => m == eleg || m.StartsWith(eleg + ":", StringComparison.OrdinalIgnoreCase)))
-                sb.AppendLine($"IA local: OK — modelo {eleg}");
-            else
-                sb.AppendLine($"IA local: el modelo «{eleg}» no está descargado. Disponibles: {string.Join(", ", modelos)}");
-        }
+        var ia = await _ai.ComprobarModeloAsync(cfg.AiModel, ct);
+        sb.AppendLine("IA local: " + (!ia.Disponible ? ia.Motivo
+            : cfg.AiModel.Trim().Length > 0 ? $"OK — modelo {ia.Modelo}"
+            : $"OK — {ia.Instalados.Count} modelo(s) disponible(s). Sin modelo seleccionado; se usará «{ia.Modelo}»."));
 
         return sb.ToString().TrimEnd();
     }
+
+    private Task<RespuestaApi> PedirAsync(string url, Dictionary<string, string>? cabeceras, CancellationToken ct)
+        => _api.GetRespuestaAsync(url, cabeceras, 0, ct, useCache: false);
+
+    /// <summary>Por qué no hay una respuesta válida, o null si la hay. Con código, el servicio sí ha contestado.</summary>
+    private string? Fallo(RespuestaApi r)
+        => r.Codigo == 0 ? "no responde o no hay conexión. " + _api.LastApiError
+         : r.FalloDeRed && r.Codigo == 200 ? "no disponible en este momento. " + _api.LastApiError
+         : r.FalloDeRed ? $"no disponible en este momento (HTTP {r.Codigo})"
+         : r.Codigo != 200 ? $"responde con un error (HTTP {r.Codigo})"
+         : null;
 }
