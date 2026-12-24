@@ -24,9 +24,12 @@ usó.
   ni empaquetar — se prefirió a ffmpeg porque la biblioteca del autor es MP3 casi en su totalidad
   (14.653 de 14.674 archivos) y así no hace falta distribuir ~80 MB de ffmpeg por plataforma.
   **Verificado contra 60 MP3 reales de la biblioteca del autor: medidas idénticas, bit a bit, a las
-  de antes del cambio.** El pico sin recortar se sale de ±1 con NLayer (el códec de Windows recorta
-  a 16 bits por el camino); se recorta a mano para que Windows y macOS midan lo mismo y no se
-  desentonen con las 6.629 medidas ya guardadas.
+  de antes del cambio.** El pico sin recortar puede salirse de ±1 con NLayer en un MP3 muy alto (el
+  códec de Windows recorta a 16 bits por el camino); se recorta a mano para que Windows y macOS midan
+  lo mismo y no se desentonen con las 6.629 medidas ya guardadas. Otra cosa eran los picos falsos, de
+  más de 10 dB, en VBR y en algunos CBR: un fallo de NLayer con los bloques cortos, que se corrige al
+  crear el decodificador (`AudioSamples.DescompresorMp3`). Con la corrección, la salida coincide
+  muestra a muestra con la de ffmpeg, y los MP3 medidos antes en un Mac se vuelven a medir una vez.
 - **Escuchar el fragmento** (`AudioPreview`): en Windows sigue exactamente igual (MediaFoundationReader
   + WaveOutEvent, ni una línea tocada). Fuera de Windows usa **`afplay`**, el reproductor de línea de
   comandos que trae macOS de serie — mismo patrón que ya usa la aplicación para fpcalc: proceso

@@ -415,6 +415,10 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
             if (mono is { Count: > 0 })
                 _engine.Logger.Detail($"Volumen: {mono.Count} grabaciones mono se vuelven a medir como se escuchan (mono doble)");
 
+            var mp3 = force ? null : _engine.Loudness.Mp3PorVolverAMedir(rutas);
+            if (mp3 is { Count: > 0 })
+                _engine.Logger.Detail($"Volumen: {mp3.Count} MP3 se vuelven a medir, una sola vez, con la decodificación corregida");
+
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var prog = new Progress<(int done, int total, string file)>(p =>
             {
@@ -422,7 +426,7 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
                 Status = $"Analizando {p.done} de {p.total}…  {p.file}";
             });
 
-            await _engine.Loudness.MeasureManyAsync(rutas, force, prog, _cts.Token, mono);
+            await _engine.Loudness.MeasureManyAsync(rutas, force, prog, _cts.Token, mono?.Union(mp3!).ToHashSet(StringComparer.OrdinalIgnoreCase));
 
             // Las medidas se leen fuera del hilo de la interfaz (ver MedidasGuardadasAsync); las filas
             // se montan después, en él.

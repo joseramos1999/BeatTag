@@ -20,3 +20,4 @@
 *.jpg       binary
 *.exe       binary
 *.dll       binary
+*.mp3       binary

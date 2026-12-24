@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using NAudio.Wave;
 using NLayer.NAudioSupport;
@@ -88,7 +89,7 @@ public static class AudioSamples
         if (ext == ".mp3")
             // El decodificador gestionado va como parámetro: sin él, NAudio buscaría el códec del
             // sistema y en macOS no hay ninguno.
-            return new Mp3FileReaderBase(path, wf => new Mp3FrameDecompressor(wf));
+            return new Mp3FileReaderBase(path, DescompresorMp3);
 
         if (ext == ".wav") return new WaveFileReader(path);
 
@@ -101,6 +102,40 @@ public static class AudioSamples
         if (OperatingSystem.IsWindows()) return AbrirConMediaFoundation(path, ext);
 
         throw new NotSupportedException($"En este sistema solo se pueden leer archivos MP3, WAV y AIFF (este es {ext}).");
+    }
+
+    /// <summary>
+    /// NLayer con su tabla de bloques cortos completa. En los golpes, un MP3 puede dar una ganancia propia
+    /// a cada una de las tres ventanas del bloque («subblock_gain»), y NLayer busca de qué ventana es cada
+    /// coeficiente en una tabla que solo rellena hasta la penúltima banda: a los agudos de la última les
+    /// aplica siempre la de la primera ventana. El resultado son picos que no están en la canción. MEDIDO
+    /// con LAME V2 y un pico real de −9,0 dB: NLayer daba +1,3; con la tabla completa sale muestra a muestra
+    /// lo mismo que ffmpeg en V0, V2 y V4, en CBR de 128 (también afectado) y en 320. La 3.0.0 falla igual.
+    /// Se rellena por reflexión porque NLayer no la expone; las bandas que ya rellenaba no cambian.
+    /// </summary>
+    private static IMp3FrameDecompressor DescompresorMp3(WaveFormat formato)
+    {
+        const BindingFlags privado = BindingFlags.Instance | BindingFlags.NonPublic;
+        var descompresor = new Mp3FrameDecompressor(formato);
+        var mpeg = typeof(Mp3FrameDecompressor).GetField("_decoder", privado)!.GetValue(descompresor)!;
+        var capa3 = mpeg.GetType().GetField("_layerIIIDecoder", privado)!;
+        var decodificador = Activator.CreateInstance(capa3.FieldType, nonPublic: true)!;
+        var ventanas = (byte[])capa3.FieldType.GetField("_cbwLookupS", privado)!.GetValue(decodificador)!;
+
+        // Dónde empieza la última banda corta en cada ventana (ISO 11172-3 y 13818-3, tabla B.8).
+        var inicio = 3 * formato.SampleRate switch
+        {
+            44100 => 136,
+            48000 => 126,
+            32000 or 24000 => 180,
+            8000 => 166,
+            _ => 174,
+        };
+        var ancho = (ventanas.Length - inicio) / 3;
+        for (var i = inicio; i < ventanas.Length; i++) ventanas[i] = (byte)((i - inicio) / ancho);
+
+        capa3.SetValue(mpeg, decodificador);
+        return descompresor;
     }
 
     /// <summary>¿Es un AIFF (.aif o .aiff)? Se abre con el lector de NAudio en los dos sistemas (M15).</summary>
@@ -333,7 +368,8 @@ public static class AudioSamples
     /// No es un capricho: el decodificador de Windows pasa por 16 bits y recorta ahí; NLayer
     /// entrega el float tal cual, y un MP3 muy alto puede salirse de la escala. Medido sobre 25
     /// canciones reales, el LUFS coincide (peor diferencia 0,067) pero el PICO no: donde el viejo
-    /// decía -0,00 dB, el nuevo llegaba a +3,7.
+    /// decía -0,00 dB, el nuevo llegaba a +3,7 (con el fallo de NLayer que corrige
+    /// <see cref="DescompresorMp3"/>, que entonces no se conocía, todavía dentro).
     ///
     /// El pico sin recortar es más fiel a lo que hay dentro del archivo, pero cambiar eso ahora
     /// tendría dos efectos malos: las 6.629 medidas ya guardadas quedarían mezcladas con otras de

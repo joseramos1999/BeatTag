@@ -56,6 +56,23 @@ public class AudioSamplesTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    // golpes_vbr.mp3: 2 s sintéticos de bombo y ruido en LAME V2 mono, con el pico en −9,0 dB (0,356).
+    // Sus golpes llevan una ganancia distinta en cada ventana del bloque corto, y NLayer los
+    // decodificaba con un pico de +11,4 dB (3,7), que Volumen tomaba por falta de margen.
+    [Fact]
+    public void Un_mp3_con_golpes_no_gana_picos_que_no_tiene()
+    {
+        using var s = AudioSamples.AbrirComoWaveStream(Path.Combine(AppContext.BaseDirectory, "Fixtures", "golpes_vbr.mp3"));
+        var muestras = NAudio.Wave.WaveExtensionMethods.ToSampleProvider(s);
+        var buf = new float[44100];
+        float pico = 0;
+        int n;
+        while ((n = muestras.Read(buf, 0, buf.Length)) > 0)
+            for (var i = 0; i < n; i++) pico = Math.Max(pico, Math.Abs(buf[i]));
+
+        Assert.InRange(pico, 0.35, 0.36);
+    }
+
     // En Windows manda el codec del sistema: es lo que garantiza que las medidas ya guardadas y las
     // nuevas signifiquen lo mismo. Si alguien cambia eso, esta prueba lo canta.
     [WindowsFact]

@@ -23,10 +23,11 @@ public sealed class LoudnessScanner
 {
     /// <summary>
     /// Versión de la medida que se guarda ahora: 2 = con pico real (dBTP) y con los archivos mono
-    /// medidos como mono doble. Las medidas sin versión son de BeatTag 1.10 o anterior: su sonoridad
-    /// sigue valiendo, salvo la de los archivos mono (ver <see cref="MonoPorVolverAMedir"/>).
+    /// medidos como mono doble; 3 = MP3 medidos fuera de Windows sin los picos falsos del decodificador
+    /// (ver <see cref="Mp3PorVolverAMedir"/>). Las medidas sin versión son de BeatTag 1.10 o anterior: su
+    /// sonoridad sigue valiendo, salvo la de los archivos mono (ver <see cref="MonoPorVolverAMedir"/>).
     /// </summary>
-    public const int VersionActual = 2;
+    public const int VersionActual = 3;
 
     /// <summary>
     /// Un pico de muestra a partir de aquí es el tope del decodificador (16 bits): la señal estaba
@@ -340,7 +341,27 @@ public sealed class LoudnessScanner
     }
 
     /// <summary>La regla de <see cref="MonoPorVolverAMedir"/>: un mono medido antes de la versión 2.</summary>
-    internal static bool MonoSinDoble(int? version, int canales) => canales == 1 && (version ?? 1) < VersionActual;
+    internal static bool MonoSinDoble(int? version, int canales) => canales == 1 && (version ?? 1) < 2;
+
+    /// <summary>Los MP3 se miden con NLayer y no con el códec de Windows. Se cambia solo en las pruebas.</summary>
+    internal bool FueraDeWindows { get; init; } = !OperatingSystem.IsWindows();
+
+    /// <summary>
+    /// Los MP3 que hay que volver a medir fuera de Windows: su medida es anterior a la versión 3, cuando
+    /// NLayer añadía picos falsos a algunos (ver AudioSamples.DescompresorMp3) y se quedaban sin aumentar
+    /// por un margen que sí tenían. Sin decodificarlos no se sabe a cuáles, así que se miden todos, una
+    /// vez. En Windows no hay ninguno.
+    /// </summary>
+    public HashSet<string> Mp3PorVolverAMedir(IEnumerable<string> rutas)
+    {
+        var r = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!FueraDeWindows) return r;
+        lock (_lock)
+            foreach (var ruta in rutas)
+                if (Path.GetExtension(ruta).Equals(".mp3", StringComparison.OrdinalIgnoreCase)
+                    && _map.TryGetValue(ruta, out var e) && (e.V ?? 1) < 3) r.Add(ruta);
+        return r;
+    }
 
     private static double? Finito(double? v) => v is { } x && double.IsFinite(x) ? x : null;
 
@@ -385,9 +406,12 @@ public sealed class LoudnessScanner
             {
                 lock (_lock)
                 {
-                    // La ganancia que BeatTag ya le había aplicado sigue valiendo si el audio es el mismo.
+                    // La ganancia que BeatTag ya le había aplicado sigue valiendo si el audio es el mismo:
+                    // lo dice el nivel, o que el archivo no se haya tocado desde la medida anterior (lo que
+                    // ha cambiado entonces es cómo se decodifica).
                     var g = _map.TryGetValue(path, out var anterior)
                         ? GananciaTrasMedir(anterior.G, anterior.V, anterior.Lufs, r.Lufs, fmt.Channels)
+                          ?? (anterior.M == m && anterior.S == s ? anterior.G : null)
                         : null;
                     _map[path] = new Entry { M = m, S = s, Lufs = r.Lufs, Peak = r.PeakDb, T = r.TruePeakDb, V = VersionActual, G = g };
                     _dirty = true;
