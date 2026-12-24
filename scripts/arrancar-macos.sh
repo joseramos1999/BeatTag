@@ -17,6 +17,12 @@ EJECUTABLE="$TEMPORAL/BeatTag.app/Contents/MacOS/BeatTag"
 trap 'rm -rf "$TEMPORAL"' EXIT
 
 tar -xzf "$PAQUETE" -C "$TEMPORAL"
+# La firma de lo que no es un ejecutable (las DLL) va en atributos extendidos, que se pueden perder al
+# comprimir. Aquí arrancaría igual, sin cuarentena; a quien la descarga, macOS puede dársela por dañada.
+codesign --verify --deep --strict "$TEMPORAL/BeatTag.app" || {
+    echo "::error title=Firma rota::La firma local de $(basename "$PAQUETE") no es válida una vez descomprimido"
+    exit 1
+}
 if [ "$(lipo -archs "$EJECUTABLE")" != "$(uname -m)" ]; then
     echo "::error title=Procesador distinto::$PAQUETE es para $(lipo -archs "$EJECUTABLE") y este equipo es $(uname -m)"
     exit 1
@@ -33,14 +39,14 @@ for _ in $(seq 20); do
     kill -0 "$pid" 2>/dev/null || break
 done
 
-# Un fallo al montar el motor no cierra la aplicación: se explica en la pantalla de carga y deja un
-# informe. Por eso no basta con que el proceso siga vivo.
+# Un fallo al montar el motor o al pintar la ventana no cierra la aplicación: deja un informe. Por eso
+# no basta con que el proceso siga vivo. La carpeta personal empieza vacía: cualquier informe es de ahora.
 motivo=""
 if ! kill -0 "$pid" 2>/dev/null; then
     codigo=0; wait "$pid" || codigo=$?
     motivo="se ha cerrado al arrancar (código $codigo)"
-elif grep -rq --include='crash_*.log' "— Arranque" "$HOME"; then
-    motivo="sigue en marcha, pero no ha podido arrancar"
+elif [ -n "$(find "$HOME" -name 'crash_*.log')" ]; then
+    motivo="sigue en marcha, pero ha dejado un informe de error"
 fi
 kill -9 "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
