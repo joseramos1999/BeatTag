@@ -516,7 +516,8 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
     public void PonerEnergiaRapida(int energia)
     {
         if (Seleccion.Count == 0) return;
-        AplicarFicha(new CambiosFicha { Energia = Math.Clamp(energia, 0, Fichas.EnergiaMaxima) });
+        // Con lo escrito en el panel, que al releer la ficha se perdería.
+        AplicarFicha(Editor.Cambios() with { Energia = Math.Clamp(energia, 0, Fichas.EnergiaMaxima) });
     }
 
     private void AplicarFicha(CambiosFicha cambios)
@@ -535,6 +536,7 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
 
     private void RefrescarFichas()
     {
+        GuardarLoEscrito("antes de actualizar las fichas");
         foreach (var r in Rows) r.Actualizar(_engine.Fichas.Obtener(r.FilePath));
         _sel.Recargar();
     }
@@ -543,6 +545,7 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
     {
         if (IsBusy || Seleccion.Count == 0) return;
         var rutas = Seleccion.Select(r => r.FilePath).ToList();
+        GuardarLoEscrito("antes de escribir el comentario");
         IsBusy = true;
         Status = $"Escribiendo la ficha en el comentario de {Canciones(rutas.Count)}…";
         try

@@ -177,12 +177,13 @@ public partial class FichasViewModel : ScanViewModelBase, IPaginaVisible
 
     /// <summary>
     /// Energía con el teclado: con varias seleccionadas, pulsar un número la pone en todas. Fichar
-    /// una biblioteca grande a golpe de ratón no es realista; así se hace con una mano.
+    /// una biblioteca grande a golpe de ratón no es realista; así se hace con una mano. Lo escrito en el
+    /// panel se guarda a la vez: al releer la ficha se perdería.
     /// </summary>
     public void PonerEnergiaRapida(int energia)
     {
         if (Seleccion.Count == 0) return;
-        Aplicar(new CambiosFicha { Energia = Math.Clamp(energia, 0, Fichas.EnergiaMaxima) });
+        Aplicar(Editor.Cambios() with { Energia = Math.Clamp(energia, 0, Fichas.EnergiaMaxima) });
     }
 
     private void Aplicar(CambiosFicha cambios)
@@ -217,6 +218,8 @@ public partial class FichasViewModel : ScanViewModelBase, IPaginaVisible
     {
         if (IsBusy || Seleccion.Count == 0) return;
         var rutas = Seleccion.Select(r => r.FilePath).ToList();
+        // Después de tomar las rutas: con un filtro puesto, guardar puede vaciar la selección.
+        GuardarLoEscrito("antes de escribir el comentario");
         IsBusy = true;
         Status = $"Escribiendo la ficha en el comentario de {rutas.Count} canción(es)…";
         try
@@ -252,13 +255,15 @@ public partial class FichasViewModel : ScanViewModelBase, IPaginaVisible
 
     /// <summary>
     /// Otra página ha cambiado fichas: se releen todas las filas, sin rehacer la tabla, así que la
-    /// selección y la posición se conservan.
+    /// selección y la posición se conservan. Lo escrito en el panel se guarda antes: se pone encima de lo
+    /// que cambió la otra página, solo en los campos tocados.
     /// </summary>
     private void RefrescarFichas()
     {
+        var guardado = GuardarLoEscrito("antes de actualizar las fichas");
         Releer(Rows);
         _sel.Recargar();
-        ActualizarEstado();
+        if (!guardado) ActualizarEstado();
         if (Filtro != "Todas") AplicarFiltro();
     }
 
