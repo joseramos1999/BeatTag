@@ -198,6 +198,9 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
         "Nivel de cine y televisión",
     };
 
+    /// <summary>Con qué se guarda cada uno de los <see cref="Modos"/>, en el mismo orden (ver AppConfig.VolumenModo).</summary>
+    private static readonly string[] ClavesDeModo = { "", "club", "streaming", "cine" };
+
     /// <summary>
     /// El modo recomendado. Se llamaba «Nivel medio de la biblioteca», pero la referencia ya no es la
     /// mediana: es el nivel que alcanza sin distorsión casi toda la colección (ver
@@ -240,6 +243,13 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
         // Si la referencia cambia, OnTargetChanged ya rehace la tabla.
         ExplicarModo();
         AvisarPicoRealPendiente();
+
+        // Volver siempre al automático llevaba a otro nivel lo que ya se había ajustado al elegido. Al
+        // restaurarlo coincide con lo guardado y no se reescribe la configuración.
+        var i = Array.IndexOf(Modos, value);
+        if (i < 0 || ClavesDeModo[i] == _engine.Config.VolumenModo) return;
+        _engine.Config.VolumenModo = ClavesDeModo[i];
+        _engine.SaveConfig();
     }
 
     private void ExplicarModo()
@@ -346,6 +356,7 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
         RefrescarListaExclusiones();
         RecontarMarcadas();
         ExplicarModo();
+        Modo = Modos[Math.Max(0, Array.IndexOf(ClavesDeModo, engine.Config.VolumenModo))];   // con la tabla ya montada
         engine.Loudness.Borradas += () => engine.EnLaInterfaz(MedidasBorradas);
     }
 

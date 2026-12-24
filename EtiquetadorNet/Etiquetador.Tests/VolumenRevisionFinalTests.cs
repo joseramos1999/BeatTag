@@ -134,6 +134,43 @@ public class VolumenRevisionFinalTests : IDisposable
     }
 
     // ---------------------------------------------------------------------------------------------
+    // El nivel elegido se conserva
+    // ---------------------------------------------------------------------------------------------
+
+    // Al abrir la aplicación volvía siempre al automático: quien ajusta a «Nivel de club» y no miraba el
+    // desplegable llevaba a otro nivel lo que ya había ajustado.
+    [Fact]
+    public void El_nivel_elegido_se_conserva_al_volver_a_abrir()
+    {
+        var motor = MotorDePrueba.Crear(Datos, new Logger());
+        foreach (var (modo, nivel) in new[] { ("Nivel de club", -11.0), ("Nivel de plataformas de streaming", -14.0), ("Nivel de cine y televisión", -23.0) })
+        {
+            new LoudnessViewModel(motor).Modo = modo;
+            motor.Config.VolumenModo = AppConfig.Load(motor.Paths, out _).VolumenModo;   // lo que quedó en el disco
+
+            var otra = new LoudnessViewModel(motor);
+            Assert.Equal(modo, otra.Modo);
+            Assert.Equal(nivel, otra.Target);
+        }
+
+        new LoudnessViewModel(motor).Modo = LoudnessViewModel.ModoAutomatico;
+        Assert.Equal(LoudnessViewModel.ModoAutomatico, new LoudnessViewModel(motor).Modo);
+    }
+
+    [Fact]
+    public void Abrir_la_pagina_no_reescribe_la_configuracion_y_un_nivel_desconocido_es_el_automatico()
+    {
+        var motor = MotorDePrueba.Crear(Datos, new Logger());
+        motor.Config.VolumenModo = "club";
+        Assert.Equal("Nivel de club", new LoudnessViewModel(motor).Modo);
+
+        motor.Config.VolumenModo = "de otra versión";
+        Assert.Equal(LoudnessViewModel.ModoAutomatico, new LoudnessViewModel(motor).Modo);
+
+        Assert.False(File.Exists(motor.Paths.ConfigPath));
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Rehacer la tabla, con un solo aviso
     // ---------------------------------------------------------------------------------------------
 

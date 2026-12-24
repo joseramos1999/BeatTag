@@ -421,9 +421,10 @@ public static class AjusteVolumenSeleccion
             ( > 0, _) => total == 1 ? "Se aumentará su nivel." : $"Se aumentará el nivel de las {suben}.",
             _ => total == 1 ? "Se reducirá su nivel." : $"Se reducirá el nivel de las {bajan}.",
         };
-        var criterio = porSeleccion
-            ? $" Se incluyen solo las seleccionadas que se desvían más de {LoudnessViewModel.UmbralAjuste:0.#} dB del nivel de referencia."
-            : $" Se incluyen solo las marcadas en la columna «Ajustar», que se desvían más de {LoudnessViewModel.UmbralAjuste:0.#} dB del nivel de referencia.";
+        var criterio = (porSeleccion
+            ? " Se incluyen solo las seleccionadas que se desvían"
+            : " Se incluyen solo las marcadas en la columna «Ajustar», que se desvían")
+            + $" más de {LoudnessViewModel.UmbralAjuste:0.#} dB del nivel de referencia ({s.Ajustar[0].Target:0.0} LUFS).";
         var parcial = parciales switch
         {
             0 => "",

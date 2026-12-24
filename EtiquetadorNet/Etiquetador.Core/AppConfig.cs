@@ -483,6 +483,12 @@ public sealed class AppConfig
     /// <summary>Canciones sueltas que no se ajustan en Volumen, por su ruta.</summary>
     public List<string> VolumenCancionesExcluidas { get; set; } = new();
 
+    /// <summary>
+    /// El nivel de referencia elegido en Volumen: «» (el automático), «club», «streaming» o «cine». Es una
+    /// clave y no el texto del desplegable, que puede cambiar. Un valor desconocido cuenta como automático.
+    /// </summary>
+    public string VolumenModo { get; set; } = "";
+
     // --- rekordbox: cruce y exportación (equipo «rekordbox», tanda 4, P3 y P11) ---
 
     /// <summary>

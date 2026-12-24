@@ -183,6 +183,7 @@ public class VolumenExclusionesTests
         Assert.Equal("Se va a ajustar el volumen de 2 grabaciones", t2);
         Assert.Contains("Se aumentará el nivel de 1 y se reducirá el de 1.", c2);
         Assert.Contains("marcadas en la columna «Ajustar»", c2);
+        Assert.Contains($"más de 1 dB del nivel de referencia ({una.Target:0.0} LUFS).", c2);   // a qué nivel
         Assert.Contains("En 1 el aumento será parcial, porque no admite más sin distorsionar.", c2);
         Assert.EndsWith("Quedan fuera 4 desmarcadas y 1 excluida del ajuste.", c2);
 
