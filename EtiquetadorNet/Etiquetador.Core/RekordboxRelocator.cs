@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Xml;
 using Etiquetador.Core.Pipeline;
 
@@ -48,7 +49,7 @@ public static class RekordboxRelocator
     /// toca) y una Location que hubiera llegado a apuntar a B vuelve a A. AppEngine.ReubicarFichas
     /// usa este mismo mapa y sigue devolviendo las fichas de B a A.
     /// </summary>
-    public static Dictionary<string, string> ReadRenames(string undoDir) => LeerRenombrados(undoDir, conDeshechos: true);
+    public static Dictionary<string, string> ReadRenames(string undoDir) => Encadenar(LeerPasos(undoDir, conDeshechos: true));
 
     /// <summary>
     /// Solo los renombrados que siguen VIGENTES: los A→B de ejecuciones que no se han deshecho,
@@ -60,43 +61,68 @@ public static class RekordboxRelocator
     /// Ajustes contaba de más los 12 de run_20260920_230254.deshecho.jsonl, que ya estaban en su
     /// nombre original.
     /// </summary>
-    public static Dictionary<string, string> RenombradosVigentes(string undoDir) => LeerRenombrados(undoDir, conDeshechos: false);
+    public static Dictionary<string, string> RenombradosVigentes(string undoDir) => Encadenar(LeerPasos(undoDir, conDeshechos: false));
 
-    private static Dictionary<string, string> LeerRenombrados(string undoDir, bool conDeshechos)
+    /// <summary>Un renombrado o traslado del historial, o la vuelta de uno que se deshizo.</summary>
+    /// <param name="Cuando">Cuándo empezó la ejecución que lo hizo; en una vuelta, cuándo se deshizo.</param>
+    /// <param name="AplicacionDeshecha">Ida o vuelta de una propuesta de Enriquecer que se deshizo: la canción dejó de contar como aplicada.</param>
+    internal readonly record struct PasoHistorial(DateTime Cuando, string De, string A, bool AplicacionDeshecha);
+
+    /// <summary>Los pasos del historial, del más antiguo al más reciente.</summary>
+    internal static List<PasoHistorial> LeerPasos(string undoDir, bool conDeshechos)
     {
-        var mapa = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (!Directory.Exists(undoDir)) return mapa;
+        if (!Directory.Exists(undoDir)) return new();
 
-        var pasos = new List<(DateTime Cuando, int Fase, string Manifiesto, int Orden, string De, string A)>();
+        var pasos = new List<(DateTime Cuando, int Fase, string Manifiesto, int Orden, string De, string A, bool Olvidada)>();
         foreach (var mf in new DirectoryInfo(undoDir).EnumerateFiles("run_*.jsonl"))
         {
-            if (!conDeshechos && mf.Name.Contains(".deshecho", StringComparison.OrdinalIgnoreCase)) continue;
-            var renombrados = new List<UndoRecord>();
+            var seDeshizo = mf.Name.Contains(".deshecho", StringComparison.OrdinalIgnoreCase);
+            if (!conDeshechos && seDeshizo) continue;
+            var registros = new List<JsonNode?>();
+            var renombrados = new List<(string OrigPath, string FinalPath, JsonNode? Registro)>();
             foreach (var linea in File.ReadLines(mf.FullName))
             {
                 if (string.IsNullOrWhiteSpace(linea)) continue;
-                var r = LeerRenombrado(linea);
+                var r = LeerRenombrado(linea, out var registro);
+                registros.Add(registro);
                 if (r == null || !r.Renamed) continue;
                 if (string.IsNullOrEmpty(r.OrigPath) || string.IsNullOrEmpty(r.FinalPath)) continue;
                 if (string.Equals(r.OrigPath, r.FinalPath, StringComparison.OrdinalIgnoreCase)) continue;
-                renombrados.Add(r);
+                renombrados.Add((r.OrigPath, r.FinalPath, registro));
             }
             if (renombrados.Count == 0) continue;
+            var antiguoDeAplicar = seDeshizo && UndoEngine.ManifiestoAntiguoDeAplicar(registros);
+            bool Olvidada(int i) => seDeshizo && UndoEngine.DioPorAplicada(renombrados[i].Registro, antiguoDeAplicar);
 
             // El nombre lleva la fecha de la ejecución; la fecha de modificación del archivado es la
             // del deshacer (o, en los archivados antiguos, la de la propia ejecución).
             var hecho = FechaDelNombre(mf.Name) ?? mf.LastWriteTime;
             for (var i = 0; i < renombrados.Count; i++)
-                pasos.Add((hecho, 0, mf.Name, i, renombrados[i].OrigPath, renombrados[i].FinalPath));
+                pasos.Add((hecho, 0, mf.Name, i, renombrados[i].OrigPath, renombrados[i].FinalPath, Olvidada(i)));
 
-            if (mf.Name.Contains(".deshecho", StringComparison.OrdinalIgnoreCase))
+            if (seDeshizo)
             {
                 // Deshacer recorre el manifiesto al revés, así que las vueltas van en orden inverso.
                 var deshecho = mf.LastWriteTime > hecho ? mf.LastWriteTime : hecho;
                 for (int i = renombrados.Count - 1, k = 0; i >= 0; i--, k++)
-                    pasos.Add((deshecho, 1, mf.Name, k, renombrados[i].FinalPath, renombrados[i].OrigPath));
+                    pasos.Add((deshecho, 1, mf.Name, k, renombrados[i].FinalPath, renombrados[i].OrigPath, Olvidada(i)));
             }
         }
+        return pasos.OrderBy(p => p.Cuando).ThenBy(p => p.Fase)
+                    .ThenBy(p => p.Manifiesto, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Orden)
+                    .Select(p => new PasoHistorial(p.Cuando, p.De, p.A, p.Olvidada)).ToList();
+    }
+
+    /// <summary>
+    /// De cada ruta de la que salió algún archivo, adónde ha ido a parar, con los pasos encadenados.
+    ///
+    /// Por una misma ruta pueden haber pasado dos canciones (un nombre de descarga repetido, como
+    /// «track.mp3»). Normalmente manda la última que salió de ella. Con <paramref name="laDelPrincipio"/>,
+    /// la que estaba ahí antes del primer paso: es la canción a la que se refiere lo guardado entonces.
+    /// </summary>
+    internal static Dictionary<string, string> Encadenar(IEnumerable<PasoHistorial> pasos, bool laDelPrincipio = false)
+    {
+        var mapa = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         // Quién apunta a cada ruta (de destino a orígenes), para encadenar sin recorrer el mapa entero
         // en cada paso. MEDIDO en un historial real (7.529 renombrados anotados): recorriéndolo entero
@@ -110,14 +136,15 @@ public static class RekordboxRelocator
             deDestino.Add(origen);
         }
 
-        foreach (var p in pasos.OrderBy(p => p.Cuando).ThenBy(p => p.Fase)
-                               .ThenBy(p => p.Manifiesto, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Orden))
+        foreach (var p in pasos)
         {
             // Si algo ya apuntaba a la ruta que este cambio deja atrás, se reencamina al destino
             // nuevo para que la cadena quede resuelta de una vez.
-            if (apuntan.TryGetValue(p.De, out var previos))
-                foreach (var k in previos.ToList()) Apuntar(k, p.A);
+            var llegados = apuntan.TryGetValue(p.De, out var previos) ? previos.ToList() : new();
+            foreach (var k in llegados) Apuntar(k, p.A);
 
+            // Si había llegado otra, la que sale es esa; si ya salió una, la del principio era aquella.
+            if (laDelPrincipio && (llegados.Count > 0 || mapa.ContainsKey(p.De))) continue;
             Apuntar(p.De, p.A);
         }
 
@@ -147,12 +174,13 @@ public static class RekordboxRelocator
     /// antiguo guarda la ruta ACTUAL en "new" y solo el NOMBRE original en "orig", de modo que la
     /// ruta de partida se reconstruye con la carpeta de la actual.
     /// </summary>
-    private static UndoRecord? LeerRenombrado(string linea)
+    private static UndoRecord? LeerRenombrado(string linea, out JsonNode? nodo)
     {
+        nodo = null;
         try
         {
-            var nodo = System.Text.Json.Nodes.JsonNode.Parse(linea);
-            if (nodo is not System.Text.Json.Nodes.JsonObject o) return null;
+            nodo = JsonNode.Parse(linea);
+            if (nodo is not JsonObject o) return null;
 
             if (o.ContainsKey("OrigPath"))
                 return System.Text.Json.JsonSerializer.Deserialize<UndoRecord>(linea);
@@ -161,7 +189,7 @@ public static class RekordboxRelocator
             var nombreOriginal = o["orig"]?.GetValue<string>() ?? "";
             if (actual.Length == 0 || nombreOriginal.Length == 0) return null;
 
-            var renombrado = o["renamed"] is System.Text.Json.Nodes.JsonValue v
+            var renombrado = o["renamed"] is JsonValue v
                              && v.TryGetValue<bool>(out var b) && b;
 
             return new UndoRecord

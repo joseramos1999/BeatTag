@@ -852,9 +852,9 @@ public static class CopiaSeguridad
         {
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
             Directory.CreateDirectory(dir);
-            var renombrados = new Dictionary<string, string>();
+            var pasos = new List<RekordboxRelocator.PasoHistorial>();
             if (existe != null)
-                try { renombrados = RekordboxRelocator.ReadRenames(p.UndoDir); }
+                try { pasos = RekordboxRelocator.LeerPasos(p.UndoDir, conDeshechos: true); }
                 catch (Exception e)
                 {
                     avisos.Add($"no se ha podido leer el historial de cambios ({e.Message}), así que lo guardado de las canciones renombradas o movidas después de la copia conserva su ubicación anterior");
@@ -873,10 +873,13 @@ public static class CopiaSeguridad
                 var cambia = false;
                 // Las sustituciones de la Bandeja guardan a la vez de dónde vino la descarga y dónde quedó:
                 // seguir los renombrados llevaría las dos rutas al mismo sitio y ya no se podrían deshacer.
-                var sigue = renombrados.Count > 0 && !Igual(nombre, Path.GetFileName(Dj.AlmacenSustituciones.RutaEn(p.DataDir)));
+                var sigue = pasos.Count > 0 && !Igual(nombre, Path.GetFileName(Dj.AlmacenSustituciones.RutaEn(p.DataDir)));
                 if (!mapa.Vacio || sigue)
                 {
-                    var r = RutasJson.Reescribir(nodo, sigue ? ConRenombrados(nodo, mapa, renombrados, existe!) : s => mapa.Traducir(s, existe));
+                    // Una aplicación deshecha no cuenta para las aplicadas: con su vuelta al nombre anterior,
+                    // la canción volvería a constar como aplicada y Enriquecer no la propondría más.
+                    var suyos = Igual(nombre, Path.GetFileName(p.AppliedPath)) ? pasos.Where(x => !x.AplicacionDeshecha) : pasos;
+                    var r = RutasJson.Reescribir(nodo, sigue ? ConRenombrados(nodo, mapa, suyos, c.Manifiesto.Fecha, existe!) : s => mapa.Traducir(s, existe));
                     nodo = r.Raiz;
                     reescritas += r.Cambiadas;
                     cambia = r.Cambiadas > 0;
@@ -924,26 +927,45 @@ public static class CopiaSeguridad
     /// aplicadas, descartadas, casillas, avisos aceptados e identificaciones en rutas que ya no existen,
     /// y Enriquecer lo volvía a proponer todo (las fichas ya se recolocan solas).
     ///
-    /// Solo si en la ruta de la copia ya no hay nada (podría ocuparla ahora otra canción), y si ninguna
-    /// otra entrada del mismo archivo tiene ya la ruta nueva: la suya es la buena. El disco solo se mira
+    /// Una ruta que el mapa no cambia se toma por una de este equipo: solo cuentan los pasos dados desde
+    /// <paramref name="fecha"/>, la de la copia, porque antes pudo tener ese mismo nombre otra canción. Y
+    /// si ahora la ocupa otra, lo guardado sigue igualmente a la suya. Una que el mapa sí cambia puede ser
+    /// de otro equipo, que nada tiene que ver con la fecha de este historial: ahí cuentan todos los pasos,
+    /// y solo si en la ruta ya no hay nada.
+    ///
+    /// Nunca se desplaza a otra entrada del mismo archivo que ya tenga la ruta nueva. El disco solo se mira
     /// para las rutas que están en el historial.
+    ///
+    /// Límite: de una ejecución que estaba en marcha al hacer la copia no se sigue nada, porque el
+    /// historial solo guarda cuándo empezó; para cubrirla haría falta la hora en cada registro.
     /// </summary>
     private static Func<string, string?> ConRenombrados(JsonNode nodo, MapaRaices mapa,
-        IReadOnlyDictionary<string, string> renombrados, Func<string, bool> existe)
+        IEnumerable<RekordboxRelocator.PasoHistorial> pasos, DateTime fecha, Func<string, bool> existe)
     {
-        // Qué texto de la copia ocupa cada ruta ya traducida.
-        var ocupadas = new Dictionary<string, string>(ComparadorRutas.Instancia);
-        foreach (var s in RutasJson.Rutas(nodo)) ocupadas.TryAdd(mapa.Traducir(s) ?? s, s);
-        return s =>
+        // El historial, con las ubicaciones de ahora: si el disco cambió de letra después de organizar, sus
+        // rutas son las de antes.
+        var aqui = pasos.Select(x => x with { De = mapa.Traducir(x.De) ?? x.De, A = mapa.Traducir(x.A) ?? x.A }).ToList();
+        var todos = RekordboxRelocator.Encadenar(aqui);
+        fecha = fecha.AddTicks(-(fecha.Ticks % TimeSpan.TicksPerSecond));   // el historial guarda segundos
+        var desdeLaCopia = RekordboxRelocator.Encadenar(aqui.Where(x => x.Cuando >= fecha), laDelPrincipio: true);
+
+        var destinos = new Dictionary<string, string>();
+        var ocupadas = new HashSet<string>(ComparadorRutas.Instancia);
+        var siguen = new List<(string Copia, string Nueva)>();
+        foreach (var s in RutasJson.Rutas(nodo))
         {
-            var t = mapa.Traducir(s, existe) ?? s;
+            if (destinos.ContainsKey(s)) continue;
+            var t = destinos[s] = mapa.Traducir(s, existe) ?? s;
             // Las casillas «Aplicar» llevan la huella de la propuesta detrás de la ruta.
             var corte = t.IndexOf(Pipeline.ApplyMarks.SeparadorHuella);
             var ruta = corte < 0 ? t : t[..corte];
-            if (!renombrados.TryGetValue(ruta, out var ahora) || existe(ruta) || !existe(ahora)) return t;
-            var nueva = ahora + t[ruta.Length..];
-            return ocupadas.TryAdd(nueva, s) || ocupadas[nueva] == s ? nueva : t;
-        };
+            var deAqui = t == s;
+            if ((deAqui ? desdeLaCopia : todos).TryGetValue(ruta, out var ahora) && (deAqui || !existe(ruta)) && existe(ahora))
+                siguen.Add((s, ahora + t[ruta.Length..]));
+            else ocupadas.Add(t);
+        }
+        foreach (var (s, nueva) in siguen) if (ocupadas.Add(nueva)) destinos[s] = nueva;
+        return s => destinos.GetValueOrDefault(s);
     }
 
     /// <summary>La restauración preparada que espera al próximo arranque, o null.</summary>

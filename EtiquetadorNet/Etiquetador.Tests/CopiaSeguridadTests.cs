@@ -744,6 +744,33 @@ public class CopiaSeguridadTests : IDisposable
         return ruta;
     }
 
+    /// <summary>Una ejecución de esa fecha en el historial, con lo que renombró o movió.</summary>
+    private static void Historial(AppPaths p, DateTime cuando, params (string De, string A)[] pasos)
+    {
+        using var m = ManifiestoDeshacer.Abrir(p.NuevoManifiesto(cuando), out _)!;
+        foreach (var (de, a) in pasos) Assert.Equal("", m.Anotar(new UndoRecord { OrigPath = de, FinalPath = a, Renamed = true }));
+    }
+
+    private static ResultadoPreparacion Restaurar(string zip, AppPaths p, params CambioRaiz[] cambios)
+    {
+        var c = CopiaSeguridad.Leer(zip, p, out _)!;
+        var prep = CopiaSeguridad.PrepararRestauracion(c, p, new MapaRaices(cambios), File.Exists, Fecha);
+        Assert.True(prep.Ok, prep.Error);
+        Assert.True(CopiaSeguridad.AplicarRestauracionPendiente(p, Fecha)!.Ok);
+        return prep;
+    }
+
+    /// <summary>La copia de <see cref="Fecha"/> con esas canciones descartadas.</summary>
+    private string CopiaConDescartadas(AppPaths p, params string[] rutas)
+    {
+        Escribir(p.IgnoredPath, new JsonArray(rutas.Select(r => (JsonNode)r).ToArray()).ToJsonString());
+        var zip = Path.Combine(_dir, "copia.zip");
+        Assert.True(CopiaSeguridad.Crear(p, zip, "manual", Fecha).Ok);
+        return zip;
+    }
+
+    private static string[] Descartadas(AppPaths p) => Json(p.IgnoredPath).AsArray().Select(x => (string)x!).ToArray();
+
     // La copia del lunes, organizar el martes por género y restaurarla el miércoles: solo volvían a su
     // sitio las fichas; lo decidido en Enriquecer apuntaba a las carpetas antiguas y se volvía a proponer.
     [Fact]
@@ -777,18 +804,12 @@ public class CopiaSeguridadTests : IDisposable
         // El historial ya tenía la sustitución (la descarga pasó a la biblioteca); después, organizar.
         Directory.CreateDirectory(Path.GetDirectoryName(nueva)!);
         File.Move(vieja, nueva);
-        using (var m = ManifiestoDeshacer.Abrir(p.NuevoManifiesto(), out _)!)
-        {
-            m.Anotar(new UndoRecord { OrigPath = bandeja, FinalPath = vieja, Renamed = true });
-            m.Anotar(new UndoRecord { OrigPath = vieja, FinalPath = nueva, Renamed = true });
-        }
+        Historial(p, Fecha.AddDays(-1), (bandeja, vieja));
+        Historial(p, Fecha.AddDays(1), (vieja, nueva));
 
-        var c = CopiaSeguridad.Leer(zip, p, out _)!;
-        var prep = CopiaSeguridad.PrepararRestauracion(c, p, new MapaRaices(Array.Empty<CambioRaiz>()), File.Exists, Fecha);
-        Assert.True(prep.Ok, prep.Error);
+        var prep = Restaurar(zip, p);
         Assert.Empty(prep.Avisos);
         Assert.Equal(9, prep.RutasReescritas);
-        Assert.True(CopiaSeguridad.AplicarRestauracionPendiente(p, Fecha)!.Ok);
 
         marcas = new ApplyMarks(p.ApplyMarksPath);
         Assert.True(marcas.Get(nueva));
@@ -805,38 +826,152 @@ public class CopiaSeguridadTests : IDisposable
         Assert.Equal(vieja, (string?)Json(sustituidas)[0]!["Destino"]);
     }
 
-    // Seguir un renombrado no puede pisar nada: ni si en la ruta de la copia hay ahora otra canción, ni si
-    // la copia ya tenía una entrada propia en la ruta nueva.
+    // Seguir un renombrado no puede pisar una entrada que la copia ya tuviera en la ruta nueva.
     [Fact]
-    public void Seguir_a_las_movidas_no_pisa_otra_cancion_ni_otra_entrada()
+    public void Seguir_a_las_movidas_no_pisa_otra_entrada()
     {
         var p = Datos("aqui");
-        var ocupada = Cancion("Musica", "Ocupada.mp3");
-        var ocupadaMovida = Cancion("Pop", "Ocupada.mp3");
         var huerfana = Path.Combine(_dir, "Musica", "Doble.mp3");
         var buena = Cancion("Pop", "Doble.mp3");
         Escribir(p.FichasDjPath, new JsonObject
         {
-            [ocupada] = new JsonObject { ["Energia"] = 1 },
             [huerfana] = new JsonObject { ["Energia"] = 2 },
             [buena] = new JsonObject { ["Energia"] = 3 },
         }.ToJsonString());
         var zip = Path.Combine(_dir, "copia.zip");
         Assert.True(CopiaSeguridad.Crear(p, zip, "manual", Fecha).Ok);
-        using (var m = ManifiestoDeshacer.Abrir(p.NuevoManifiesto(), out _)!)
-        {
-            m.Anotar(new UndoRecord { OrigPath = ocupada, FinalPath = ocupadaMovida, Renamed = true });
-            m.Anotar(new UndoRecord { OrigPath = huerfana, FinalPath = buena, Renamed = true });
-        }
+        Historial(p, Fecha.AddDays(1), (huerfana, buena));
 
-        var c = CopiaSeguridad.Leer(zip, p, out _)!;
-        var prep = CopiaSeguridad.PrepararRestauracion(c, p, new MapaRaices(Array.Empty<CambioRaiz>()), File.Exists, Fecha);
-        Assert.True(prep.Ok, prep.Error);
-        Assert.Equal(0, prep.RutasReescritas);
-        Assert.True(CopiaSeguridad.AplicarRestauracionPendiente(p, Fecha)!.Ok);
+        Assert.Equal(0, Restaurar(zip, p).RutasReescritas);
 
         var fichas = Json(p.FichasDjPath);
-        Assert.Equal(new[] { 1, 2, 3 }, new[] { ocupada, huerfana, buena }.Select(r => (int)fichas[r]!["Energia"]!));
+        Assert.Equal(new[] { 2, 3 }, new[] { huerfana, buena }.Select(r => (int)fichas[r]!["Energia"]!));
+    }
+
+    // Un nombre de descarga que se repite («track.mp3»): por la misma ruta pasan canciones distintas, y lo
+    // decidido sobre una no puede acabar en otra. La copia habla de la que estaba ahí ese día.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Con_un_nombre_repetido_se_sigue_a_la_cancion_que_lo_tenia_al_hacer_la_copia(bool otraVezOcupada)
+    {
+        var p = Datos("aqui");
+        var track = Path.Combine(_dir, "Musica", "track.mp3");
+        var antes = Cancion("Musica", "Artista - Otra.mp3");
+        var pop = Cancion("Pop", "track.mp3");
+        var techno = Cancion("Techno", "track.mp3");
+        var zip = CopiaConDescartadas(p, track);
+        Historial(p, Fecha.AddDays(-30), (track, antes));   // la anterior con ese nombre
+        Historial(p, Fecha.AddDays(1), (track, pop));       // la de la copia
+        Historial(p, Fecha.AddDays(2), (track, techno));    // la siguiente
+        if (otraVezOcupada) Cancion("Musica", "track.mp3");
+
+        Restaurar(zip, p);
+
+        Assert.Equal(new[] { pop }, Descartadas(p));
+    }
+
+    // La de la copia se movió fuera de BeatTag y después llegó otra con su nombre, que BeatTag sí movió.
+    [Fact]
+    public void Lo_renombrado_antes_de_la_copia_y_lo_que_llego_despues_no_cuentan()
+    {
+        var p = Datos("aqui");
+        var track = Path.Combine(_dir, "Musica", "track.mp3");
+        var antes = Cancion("Musica", "Artista - Otra.mp3");
+        var despues = Cancion("Pop", "track.mp3");
+        var zip = CopiaConDescartadas(p, track);
+        Historial(p, Fecha.AddDays(-30), (track, antes));
+        Historial(p, Fecha.AddDays(1), (Path.Combine(_dir, "Descargas", "track.mp3"), track), (track, despues));
+
+        Restaurar(zip, p);
+
+        Assert.Equal(new[] { track }, Descartadas(p));
+    }
+
+    // Un USB que cambia de letra: el historial tiene las rutas de antes y las de después del cambio.
+    [Fact]
+    public void Se_sigue_a_las_movidas_aunque_el_disco_haya_cambiado_de_letra()
+    {
+        var p = Datos("aqui");
+        string UsbE(params string[] resto) => Path.Combine([_dir, "UsbE", .. resto]);
+        string UsbF(params string[] resto) => Path.Combine([_dir, "UsbF", .. resto]);
+        var techno = Cancion(Path.Combine("UsbF", "Techno"), "a.mp3");
+        var zip = CopiaConDescartadas(p, UsbE("a.mp3"));
+        Historial(p, Fecha.AddDays(1), (UsbE("a.mp3"), UsbE("Pop", "a.mp3")));
+        Historial(p, Fecha.AddDays(2), (UsbF("Pop", "a.mp3"), techno));
+
+        Restaurar(zip, p, new CambioRaiz(UsbE(), UsbF()));
+
+        Assert.Equal(new[] { techno }, Descartadas(p));
+    }
+
+    // Una copia de otro equipo: aquí se pudo organizar la música antes de hacerla allí. Si en la ruta sigue
+    // habiendo una canción, es la suya.
+    [Fact]
+    public void De_otro_equipo_cuenta_todo_el_historial_de_este()
+    {
+        var p = Datos("aqui");
+        string Alli(string n) => Path.Combine(_dir, "OtroEquipo", n);
+        string Aqui(string n) => Path.Combine(_dir, "Musica", n);
+        var movida = Cancion("Pop", "a.mp3");
+        var sigue = Cancion("Musica", "b.mp3");
+        var zip = CopiaConDescartadas(p, Alli("a.mp3"), Alli("b.mp3"));
+        Historial(p, Fecha.AddDays(-1), (Aqui("a.mp3"), movida), (Aqui("b.mp3"), Cancion("Pop", "b.mp3")));
+
+        Restaurar(zip, p, new CambioRaiz(Path.Combine(_dir, "OtroEquipo"), Path.Combine(_dir, "Musica")));
+
+        Assert.Equal(new[] { movida, sigue }, Descartadas(p));
+    }
+
+    // Deshacer una tanda de Enriquecer devuelve sus canciones a pendientes: restaurar la copia automática de
+    // antes no puede darlas otra vez por aplicadas, o no se volverían a proponer. Deshacer un traslado no
+    // cambia que lo estuvieran.
+    [Fact]
+    public async Task Una_aplicacion_deshecha_despues_de_la_copia_no_vuelve_a_contar_como_aplicada()
+    {
+        var p = Datos("aqui");
+        p.EnsureDirectories();
+        var ahora = DateTime.Now;   // la vuelta de lo deshecho lleva la fecha en que se deshace de verdad
+        var sinAplicar = Cancion("Musica", "bad_bunny-monaco.mp3");
+        Mp3Fixture.WriteMinMp3(sinAplicar);
+        var info = new ProcessResult { FilePath = sinAplicar, Old = Path.GetFileName(sinAplicar), New = "Bad Bunny - MONACO.mp3", Title = "MONACO", Artist = "Bad Bunny", Found = true };
+        var res = await new ApplyEngine().ApplyOneAsync(info, over: true, FieldFlags.All, "keep", null,
+                                                        p.NuevoManifiesto(ahora.AddHours(-2)), p.DoneLog, aplicada: true);
+        Assert.True(res.DidRename, res.RenErr);
+        var organizada = Cancion("Pop", "Tema.mp3");
+        var sinOrganizar = Path.Combine(_dir, "Musica", "Tema.mp3");
+        Historial(p, ahora.AddHours(-1), (sinOrganizar, organizada));
+        var aplicadas = new IgnoreList(p.AppliedPath);
+        aplicadas.Add(res.FinalPath);
+        aplicadas.Add(organizada);
+        Assert.Equal("", aplicadas.Save());
+        var zip = Path.Combine(_dir, "copia.zip");
+        Assert.True(CopiaSeguridad.Crear(p, zip, "automatica", ahora).Ok);
+
+        Assert.Equal(1, new UndoEngine(p).UndoLastRun().Reverted);
+        Assert.Equal(1, new UndoEngine(p).UndoLastRun().Reverted);
+        Assert.True(File.Exists(sinAplicar) && File.Exists(sinOrganizar));
+        Restaurar(zip, p);
+
+        aplicadas = new IgnoreList(p.AppliedPath);
+        Assert.False(aplicadas.Contains(sinAplicar));
+        Assert.True(aplicadas.Contains(sinOrganizar));
+    }
+
+    [WindowsFact]
+    public void Si_el_historial_no_se_puede_leer_se_restaura_igual_y_se_dice()
+    {
+        var p = Datos("aqui");
+        var vieja = Path.Combine(_dir, "Musica", "Tema.mp3");
+        var zip = CopiaConDescartadas(p, vieja);
+        Historial(p, Fecha.AddDays(1), (vieja, Cancion("Pop", "Tema.mp3")));
+
+        ResultadoPreparacion prep;
+        using (new FileStream(Directory.GetFiles(p.UndoDir).Single(), FileMode.Open, FileAccess.Read, FileShare.None))
+            prep = Restaurar(zip, p);
+
+        Assert.StartsWith("no se ha podido leer el historial de cambios", Assert.Single(prep.Avisos));
+        Assert.Equal(new[] { vieja }, Descartadas(p));
     }
 
     [Fact]
