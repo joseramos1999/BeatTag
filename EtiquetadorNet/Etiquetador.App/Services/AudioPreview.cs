@@ -12,8 +12,7 @@ namespace Etiquetador.App.Services;
 /// Reproductor de vista previa: escucha una pista para verificar el match antes de aplicar.
 /// Uno a la vez. Empieza ~25 % dentro del tema (la "chicha").
 ///
-/// En Windows usa MediaFoundationReader + WaveOutEvent, EXACTAMENTE igual que siempre: esa parte no
-/// se ha tocado, cero riesgo de regresión.
+/// En Windows usa MediaFoundationReader + WaveOutEvent.
 ///
 /// Fuera de Windows no hay salida de audio en NAudio -WaveOutEvent es WinMM, una API de Windows-,
 /// así que se recurre a `afplay`, el reproductor de línea de comandos que trae todo macOS de serie.
@@ -52,17 +51,20 @@ public sealed class AudioPreview : IDisposable
 
     private readonly Logger? _log;
 
+    private readonly Func<IWavePlayer> _salida;
+
     public AudioPreview(Logger? log = null) : this(!OperatingSystem.IsWindows(), null, log) { }
 
     /// <summary>
     /// Para las pruebas: permite ejercitar el camino de macOS en cualquier sistema cambiando
-    /// `afplay` por otro programa.
+    /// `afplay` por otro programa, y el de Windows sin salida de audio (<paramref name="salida"/>).
     /// </summary>
-    internal AudioPreview(bool caminoMac, Func<string, ProcessStartInfo>? reproductor, Logger? log = null)
+    internal AudioPreview(bool caminoMac, Func<string, ProcessStartInfo>? reproductor, Logger? log = null, Func<IWavePlayer>? salida = null)
     {
         _caminoMac = caminoMac;
         _reproductor = reproductor ?? Afplay;
         _log = log;
+        _salida = salida ?? (() => new WaveOutEvent());
     }
 
     private static ProcessStartInfo Afplay(string wav)
@@ -117,12 +119,17 @@ public sealed class AudioPreview : IDisposable
         var aiff = AudioSamples.EsAiff(path);
         _reader = aiff ? AudioSamples.AbrirAiff(path) : new MediaFoundationReader(path);
         try { _reader.CurrentTime = TimeSpan.FromSeconds(_reader.TotalTime.TotalSeconds * 0.25); } catch { }
-        var player = new WaveOutEvent();
-        _out = player;
-        _out.Init(aiff ? AudioSamples.ParaReproducir(_reader) : _reader);
-        // Ignora el evento del reproductor ANTERIOR (podría llegar tras iniciar otro y borrar su estado).
-        _out.PlaybackStopped += (s, _) => { if (ReferenceEquals(s, _out)) { CurrentPath = null; StateChanged?.Invoke(); } };
-        _out.Play();
+        // Sonar hasta el final o fallar al empezar (sin dispositivo de audio) también suelta el archivo:
+        // si no, seguía abierto hasta la siguiente reproducción y otros programas lo daban por en uso.
+        try
+        {
+            _out = _salida();
+            _out.Init(aiff ? AudioSamples.ParaReproducir(_reader) : _reader);
+            // Ignora el evento del reproductor ANTERIOR (podría llegar tras iniciar otro y borrar su estado).
+            _out.PlaybackStopped += (s, _) => { if (ReferenceEquals(s, _out)) Stop(); };
+            _out.Play();
+        }
+        catch { Stop(); throw; }
         CurrentPath = path;
         StateChanged?.Invoke();
     }
