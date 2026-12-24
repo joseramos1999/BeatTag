@@ -81,13 +81,13 @@ public sealed class MusicBrainzProvider
             var releases = J.A(J.P(best, "releases"));
             if (releases is { Count: > 0 })
             {
-                // Sort-Object -Property date | Select -First 1
+                // El más antiguo de los que tienen fecha; si ninguno la tiene, el primero.
                 JsonNode? rel = null;
-                string bestDate = null!;
+                var bestDate = "";
                 foreach (var x in releases)
                 {
                     var d = J.S(J.P(x, "date"));
-                    if (rel == null || string.CompareOrdinal(d, bestDate) < 0) { rel = x; bestDate = d; }
+                    if (rel == null || (d.Length > 0 && (bestDate.Length == 0 || string.CompareOrdinal(d, bestDate) < 0))) { rel = x; bestDate = d; }
                 }
                 album = J.S(J.P(rel, "title"));
                 var my = Regex.Match(J.S(J.P(rel, "date")), @"^(\d{4})");

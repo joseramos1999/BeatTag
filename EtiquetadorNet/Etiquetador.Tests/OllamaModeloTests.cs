@@ -91,6 +91,12 @@ public class OllamaModeloTests : IDisposable
         Assert.Contains("ningún modelo", vacio.Motivo);
     }
 
+    // Con «localhost», Windows prueba antes la dirección IPv6, donde Ollama no escucha: cada conexión
+    // nueva perdía unos 2 s de los 3 del sondeo, y podía salir «no responde» estando en marcha.
+    [Fact]
+    public void La_direccion_de_serie_no_depende_de_resolver_un_nombre()
+        => Assert.Equal(IPAddress.Loopback, IPAddress.Parse(new Uri(OllamaClient.DefaultHost).Host));
+
     // --- Desactivarse diciendo por qué ---
 
     // Enriquecer: con el modelo sin descargar se desactiva al primer sondeo, sin llegar a pedir

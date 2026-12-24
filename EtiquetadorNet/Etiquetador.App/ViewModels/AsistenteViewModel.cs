@@ -523,7 +523,11 @@ public sealed partial class FiltroFila : ObservableObject
 
     public bool SePuedeUsar => Filtro.Valido;
     public string Campo => Filtro.NombreCampo;
-    public string Valor => Filtro.Valor;
+    /// <summary>En los rangos, un extremo a cero es «sin límite»: «135-0» se lee «135 o más».</summary>
+    public string Valor => Filtro.Campo is not ("bpm" or "anio") ? Filtro.Valor
+        : Filtro.Valor.StartsWith("0-", StringComparison.Ordinal) ? "hasta " + Filtro.Valor[2..]
+        : !Filtro.Valor.EndsWith("-0", StringComparison.Ordinal) ? Filtro.Valor
+        : Filtro.Campo == "anio" ? "desde " + Filtro.Valor[..^2] : Filtro.Valor[..^2] + " o más";
     public string Cita => Filtro.Cita.Length > 0 ? $"«{Filtro.Cita}»" : "";
     public string Origen => !Filtro.Valido ? "Descartado" : Filtro.Origen == OrigenFiltro.Frase ? "Leído en tu frase" : "Propuesto por la IA: revísalo";
     public string Motivo => Filtro.Descartado.Length > 0
@@ -565,8 +569,11 @@ public sealed partial class BusquedaFraseViewModel : ObservableObject
         if (frase.Length == 0) { _p.Status = "Escribe qué buscas."; return; }
         if (!_p.BibliotecaLista(out var motivo)) { _p.Status = motivo; return; }
 
-        var voc = await Task.Run(() => new VocabularioBiblioteca(_p.Engine.Library.Tracks.ToList()), ct);
-        var reglas = BusquedaIa.DesdeFrase(frase, voc);
+        var (voc, reglas) = await Task.Run(() =>
+        {
+            var v = new VocabularioBiblioteca(_p.Engine.Library.Tracks.ToList());
+            return (v, BusquedaIa.DesdeFrase(frase, v));
+        }, ct);
         var ia = new List<FiltroPropuesto>();
         var nota = "";
 

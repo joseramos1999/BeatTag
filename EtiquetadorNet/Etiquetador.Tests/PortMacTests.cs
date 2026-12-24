@@ -114,6 +114,11 @@ public class PortMacTests
         => Assert.Equal(OperatingSystem.IsWindows() ? "winget" : "Homebrew",
                         Etiquetador.App.Services.OllamaInstaller.GestorDePaquetes);
 
+    // Con «winget» a secas, Windows ejecuta antes el winget.exe que haya en la carpeta de BeatTag.
+    [WindowsFact]
+    public void En_Windows_el_gestor_se_lanza_con_su_ruta_completa()
+        => Assert.All(Etiquetador.App.Services.OllamaInstaller.OrdenesGestor(), orden => Assert.True(Path.IsPathFullyQualified(orden), orden));
+
     // --- fpcalc ---
 
     // Fuera de Windows el ejecutable no lleva extension. Si esto se rompe, la aplicacion buscaria
