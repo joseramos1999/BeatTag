@@ -19,7 +19,7 @@ sealed class Program
         using var instancia = InstanciaUnica.Adquirir();
         if (!instancia.EsLaPrimera)
         {
-            instancia.AvisarALaPrimera();
+            if (!instancia.AvisarALaPrimera() && OperatingSystem.IsWindows()) InstanciaUnica.DecirQueYaEstaAbierta();
             return;
         }
         InstanciaUnica.Actual = instancia;
