@@ -31,7 +31,7 @@ if (-not (Test-Path $proyecto)) {
 $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
 if (-not $dotnet) {
     Write-Host "No esta instalado el SDK de .NET." -ForegroundColor Red
-    Write-Host "Descargalo (NET 9) en: https://dotnet.microsoft.com/download" -ForegroundColor Yellow
+    Write-Host "Descargalo (NET 10) en: https://dotnet.microsoft.com/download" -ForegroundColor Yellow
     Read-Host "Enter para salir"; exit 1
 }
 Write-Host ("SDK .NET " + (dotnet --version)) -ForegroundColor DarkGray

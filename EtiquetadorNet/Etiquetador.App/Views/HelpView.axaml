@@ -428,7 +428,7 @@
                     <TextBlock Text="🎧 BeatTag" FontSize="18" FontWeight="Bold" />
                     <TextBlock x:Name="VersionText" Foreground="{DynamicResource TextoSecundario}" />
                     <TextBlock TextWrapping="Wrap" Margin="0,4,0,0"
-                               Text="Etiquetador y organizador de bibliotecas musicales para DJ. Reescritura en C#/.NET 9 + Avalonia de la app original en PowerShell." />
+                               Text="Etiquetador y organizador de bibliotecas musicales para DJ. Reescritura en C#/.NET 10 + Avalonia de la app original en PowerShell." />
 
                     <TextBlock Text="Desarrollo" FontWeight="Bold" Margin="0,8,0,0" />
                     <TextBlock TextWrapping="Wrap" Text="Creado por Jose Ramos." />

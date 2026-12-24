@@ -67,10 +67,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup .NET 9
+      - name: Setup .NET 10
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       # Restaurar y compilar en pasos propios, como la CI, y probar sin recompilar.
       - name: Restore
@@ -120,10 +120,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup .NET 9
+      - name: Setup .NET 10
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       # Restaurar y compilar en pasos propios, como la CI, y probar sin recompilar.
       - name: Restore

@@ -5,7 +5,7 @@ varias fuentes, completa los tags (título, artista, álbum, año, género, BPM,
 nombre de archivo limpio y consistente, y te deja aplicarlo por lotes — con **deshacer** para cada
 cambio.
 
-Reescritura en **C# / .NET 9 + Avalonia** de la app original en PowerShell. Windows.
+Reescritura en **C# / .NET 10 + Avalonia** de la app original en PowerShell. Windows.
 
 > ⚠️ Toda operación que escribe en tus archivos es **reversible**: cada tirada genera un manifiesto
 > de deshacer que restaura tags y nombres exactamente como estaban.
@@ -355,7 +355,7 @@ Dos listas ampliables desde **Ajustes**, en `Documentos\Etiquetador de Musica\`:
 
 ## 🛠️ Compilar desde el código
 
-Necesitas el [SDK de .NET 9](https://dotnet.microsoft.com/download).
+Necesitas el [SDK de .NET 10](https://dotnet.microsoft.com/download).
 
 ```bash
 cd EtiquetadorNet
@@ -379,7 +379,7 @@ dotnet publish Etiquetador.App/Etiquetador.App.csproj -c Release -r win-x64 \
 | `Etiquetador.App`  | Interfaz Avalonia (MVVM con CommunityToolkit.Mvvm). |
 | `Etiquetador.Tests`| Tests unitarios (xUnit) del Core. |
 
-**Stack:** .NET 9 · Avalonia 12 · CommunityToolkit.Mvvm · TagLibSharp · NAudio · xUnit.
+**Stack:** .NET 10 · Avalonia 12 · CommunityToolkit.Mvvm · TagLibSharp · NAudio · xUnit.
 
 ## 🤝 Contribuir
 
