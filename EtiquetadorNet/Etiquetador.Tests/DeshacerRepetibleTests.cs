@@ -372,6 +372,61 @@ public class DeshacerRepetibleTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    // En M4A le pasa a cualquier canción con varias imágenes: TagLib las da todas por frontales.
+    [Theory]
+    [InlineData(".mp3", true)]
+    [InlineData(".mp3", false)]
+    [InlineData(".m4a", true)]
+    [InlineData(".m4a", false)]
+    public void Con_varias_portadas_deshacer_solo_cambia_la_que_puso_la_aplicacion(string extension, bool teniaCaratula)
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var paths = new AppPaths(dir);
+            var cancion = Path.Combine(dir, "pista01" + extension);
+            if (extension == ".m4a") File.WriteAllBytes(cancion, M4aMinimo());
+            else Mp3Fixture.WriteMinMp3(cancion);
+            var copia = "";
+            if (teniaCaratula)
+            {
+                Directory.CreateDirectory(paths.PortadasDir);
+                copia = Path.Combine(paths.PortadasDir, "abc123.jpg");
+                File.WriteAllBytes(copia, PortadaVieja);
+            }
+            PonerImagenes(cancion, Imagen(PortadaNueva, TagLib.PictureType.FrontCover, "image/jpeg"),
+                                   Imagen(Contraportada, TagLib.PictureType.FrontCover, "image/png"));
+
+            var manifiesto = Path.Combine(dir, "run_20261017_120000.jsonl");
+            File.WriteAllText(manifiesto, Linea(new UndoRecord
+            {
+                OrigPath = cancion, FinalPath = cancion,
+                Fields = new() { [UndoEngine.CoverField] = FieldChange.Portada(copia, PortadaNueva) },
+            }) + "\n");
+
+            Assert.Equal(1, new UndoEngine(paths).UndoLastRun(manifiesto).Reverted);
+
+            Assert.Equal(teniaCaratula ? new[] { PortadaVieja, Contraportada } : new[] { Contraportada },
+                         Imagenes(cancion).Select(p => p.Data.Data));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    /// <summary>Lo justo para que TagLib lo abra y guarde etiquetas: ftyp, moov con su mvhd y mdat.</summary>
+    private static byte[] M4aMinimo()
+    {
+        static byte[] Caja(string tipo, byte[] datos)
+        {
+            var largo = BitConverter.GetBytes(8 + datos.Length);
+            Array.Reverse(largo);   // de mayor a menor
+            return largo.Concat(System.Text.Encoding.ASCII.GetBytes(tipo)).Concat(datos).ToArray();
+        }
+        var mvhd = new byte[100];
+        mvhd[14] = 0x03; mvhd[15] = 0xE8;   // 1000 unidades por segundo
+        return Caja("ftyp", System.Text.Encoding.ASCII.GetBytes("M4A \0\0\0\0M4A "))
+            .Concat(Caja("moov", Caja("mvhd", mvhd))).Concat(Caja("mdat", new byte[64])).ToArray();
+    }
+
     [Fact]
     public void Si_no_tenia_caratula_deshacer_quita_la_frontal_puesta()
     {

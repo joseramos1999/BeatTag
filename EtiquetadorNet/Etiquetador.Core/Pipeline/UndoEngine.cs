@@ -1415,8 +1415,9 @@ public sealed class UndoEngine
 
     /// <summary>
     /// Devuelve la carátula frontal que tenía el archivo antes de sustituirla (contrato
-    /// <see cref="CoverField"/>). Solo se toca la FRONTAL: el resto de imágenes (contraportada,
-    /// artista…) se quedan como estén. (restaurado, omitido).
+    /// <see cref="CoverField"/>). Solo se toca la PRIMERA frontal, que es la que pone la aplicación
+    /// (<see cref="Tagging.SustituirCaratula"/>): las demás imágenes se quedan como estén, también si
+    /// son frontales (TagLib da por frontales todas las de un M4A). (restaurado, omitido).
     /// </summary>
     private (bool restored, bool skipped) RestoreCover(TagLib.File tf, FieldChange fc, string path)
     {
@@ -1430,10 +1431,11 @@ public sealed class UndoEngine
         // Como con los demás campos: solo se devuelve si la frontal sigue siendo la que puso la
         // aplicación. Antes se devolvía siempre, y una carátula cambiada a mano DESPUÉS de la
         // ejecución (otra portada elegida en Mp3tag, por ejemplo) se pisaba al deshacer.
+        var imagenes = tf.Tag.Pictures.ToList();
+        var idx = imagenes.FindIndex(p => p.Type == TagLib.PictureType.FrontCover);
         if (huellaPuesta != null)
         {
-            var frontal = tf.Tag.Pictures.FirstOrDefault(p => p.Type == TagLib.PictureType.FrontCover);
-            var datos = frontal?.Data?.Data;
+            var datos = idx >= 0 ? imagenes[idx].Data?.Data : null;
             if (datos is not { Length: > 0 } || !string.Equals(Sha1(datos), huellaPuesta, StringComparison.OrdinalIgnoreCase))
             {
                 _log?.Log($"  deshacer: la carátula se cambió después de aplicar; se conserva la actual [{Path.GetFileName(path)}]", LogKind.No);
@@ -1441,12 +1443,12 @@ public sealed class UndoEngine
             }
         }
 
-        var otras = tf.Tag.Pictures.Where(p => p.Type != TagLib.PictureType.FrontCover).ToList();
         var copia = fc.OldStr ?? "";
         if (copia.Length == 0)
         {
             // No tenía carátula: se quita la que se puso.
-            tf.Tag.Pictures = otras.ToArray();
+            if (idx >= 0) imagenes.RemoveAt(idx);
+            tf.Tag.Pictures = imagenes.ToArray();
             return (true, false);
         }
 
@@ -1464,8 +1466,9 @@ public sealed class UndoEngine
         }
 
         var anterior = new TagLib.Picture(copia) { Type = TagLib.PictureType.FrontCover, Description = "" };
-        otras.Insert(0, anterior);
-        tf.Tag.Pictures = otras.ToArray();
+        if (idx >= 0) imagenes[idx] = anterior;
+        else imagenes.Insert(0, anterior);
+        tf.Tag.Pictures = imagenes.ToArray();
         return (true, false);
     }
 
