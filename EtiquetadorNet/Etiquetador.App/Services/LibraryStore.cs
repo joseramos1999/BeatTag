@@ -746,6 +746,8 @@ public sealed class LibraryStore
     /// biblioteca: antes obligaba a un escaneo completo, con las demás pestañas en gris, en cada arranque.
     /// Solo se mira el disco de esas carpetas, y fuera del hilo de la interfaz: preguntar por una unidad
     /// de red caída puede tardar segundos.
+    /// shortcut: una carpeta en la que no se puede abrir ni una canción sigue obligando a escanear cada vez.
+    /// Si llega a pasar, guardar en la caché que ya se intentó.
     /// </summary>
     public async Task<bool> CargarDesdeCacheAsync()
     {
@@ -761,7 +763,14 @@ public sealed class LibraryStore
         if (sinNada.Count > 0)
         {
             var generacion = _generacion;
-            if (await Task.Run(() => sinNada.Any(r => RecorrerCarpeta(r, raices).Archivos.Count > 0))) return false;
+            // Una dentro de otra de la lista, también a través de un enlace, no tiene nada a su nombre: sus
+            // canciones están con la ruta de la otra.
+            bool EstaCubierta(string raiz)
+            {
+                var real = Rutas.RutaReal(raiz);
+                return conCanciones.Select(c => Rutas.RutaReal(c)).Any(c => Rutas.MismaCarpeta(real, c) || Rutas.EstaDentroDe(real, c));
+            }
+            if (await Task.Run(() => sinNada.Any(r => !EstaCubierta(r) && RecorrerCarpeta(r, raices).Archivos.Count > 0))) return false;
             // Mientras se miraba, el usuario ha podido escanear o cambiar las carpetas.
             if (generacion != _generacion || IsScanning || IsScanned) return false;
         }

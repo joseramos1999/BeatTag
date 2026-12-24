@@ -327,6 +327,32 @@ public class BibliotecaEscaneoTests : IDisposable
         Assert.True(store.IsScanned);
     }
 
+    // De antes de que no se pudieran añadir solapadas: las canciones de la de dentro van a nombre de la de fuera.
+    [Fact]
+    public async Task Una_carpeta_dentro_de_otra_no_obliga_a_escanear_al_arrancar()
+    {
+        var carpetas = new[] { _raiz, _a, _b };
+        await Montar(null, carpetas).ScanAsync();
+
+        var store = Montar(null, carpetas);
+
+        Assert.True(await store.CargarDesdeCacheAsync());
+        Assert.Equal(3, store.Tracks.Count);
+    }
+
+    // Mientras se mira el disco, el usuario añade otra carpeta: lo que se iba a publicar ya no es la biblioteca.
+    [Fact]
+    public async Task Si_las_carpetas_cambian_mientras_se_mira_el_disco_no_se_publica_lo_de_antes()
+    {
+        await Montar(null, _a).ScanAsync();
+        LibraryStore store = null!;
+        store = Montar(r => { store.AddFolder(_b); return LibraryScanner.Recorrer(r); }, _a, Path.Combine(_raiz, "Descargas"));
+
+        Assert.False(await store.CargarDesdeCacheAsync());
+        Assert.Empty(store.Tracks);
+        Assert.False(store.IsScanned);
+    }
+
     // Con todas vacías no hay nada que publicar: una biblioteca «escaneada» y sin canciones abriría la
     // aplicación entera sobre nada.
     [Fact]
