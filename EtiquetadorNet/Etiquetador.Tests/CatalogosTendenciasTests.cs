@@ -16,7 +16,7 @@ public class CatalogosTendenciasTests
     internal static IReadOnlyList<ChartTrack> ChartReal() => SpotifyChartsParser.ParseTracks(KworbReal(), 200);
 
     /// <summary>El HTML real del chart de España que ya usan las pruebas del parser.</summary>
-    private static string KworbReal()
+    internal static string KworbReal()
     {
         var dir = AppContext.BaseDirectory;
         for (var i = 0; i < 6 && dir != null; i++, dir = Path.GetDirectoryName(dir))

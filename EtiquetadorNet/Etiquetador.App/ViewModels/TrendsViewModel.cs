@@ -112,7 +112,7 @@ public partial class TrendsViewModel : ListaFrenteBibliotecaViewModel
     private ChartSource FuenteElegida
         => Fuente.StartsWith("Spotify", StringComparison.Ordinal) ? ChartSource.Spotify : ChartSource.Deezer;
 
-    public override string NombreSugerido => $"Tendencias {SelectedCountry?.Name} {DateTime.Now:yyyy-MM-dd}";
+    public override string NombreSugerido => $"Tendencias {(_cargado?.Pais ?? SelectedCountry)?.Name} {DateTime.Now:yyyy-MM-dd}";
     protected override string Etiqueta => "Tendencias";
 
     /// <summary>Al cambiar de fuente cambian los países disponibles: hay que rehacer el selector.</summary>
@@ -181,7 +181,11 @@ public partial class TrendsViewModel : ListaFrenteBibliotecaViewModel
     {
         if (IsBusy) return;
         // Red de seguridad: si por lo que sea no se cargaron al abrir la pestaña, se cargan aquí.
-        if (Countries.Count == 0) await EnsureCountriesAsync();
+        if (Countries.Count == 0)
+        {
+            await EnsureCountriesAsync();
+            if (Countries.Count == 0) return;   // ya ha dicho por qué no hay países que elegir
+        }
         if (SelectedCountry is not { } pais) { Status = "Selecciona antes un país."; return; }
         IsBusy = true;
         _cts = new CancellationTokenSource();

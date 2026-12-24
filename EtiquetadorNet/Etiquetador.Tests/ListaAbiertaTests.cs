@@ -184,4 +184,48 @@ public class ListaAbiertaTests : IDisposable
         await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => compartido.ObtenerAsync(canciones)));
         Assert.Equal(1, compartido.Construcciones);
     }
+
+    // --- El nombre es el de la lista que se ve, no el de lo que haya en los selectores ---
+
+    private static readonly ChartCountry Spain = new("Spain", 0, "es"), France = new("France", 0, "fr");
+
+    [Fact]
+    public Task Tendencias_propone_el_nombre_del_pais_cargado() => UnSoloHilo.Ejecutar(async () =>
+    {
+        _m.Red.Responde("country/es_daily", CatalogosTendenciasTests.KworbReal());
+        var vm = new TrendsViewModel(_motor) { Countries = { Spain, France }, SelectedCountry = Spain };
+        await vm.LoadCommand.ExecuteAsync(null);
+        Assert.NotEmpty(vm.Rows);
+
+        vm.SelectedCountry = France;   // sin pulsar «Ver tendencias»
+
+        Assert.StartsWith("Tendencias Spain ", vm.NombreSugerido);
+    });
+
+    [Fact]
+    public Task Una_playlist_cancelada_al_cruzarla_no_da_su_nombre_a_la_que_se_ve() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var vm = await Abierta("Karol G - Provenza");
+        vm.Enlace = Enlace(2002, "Otra lista", "Bad Bunny - Monaco");
+        vm.PropertyChanged += (_, _) => { if (vm.Status.StartsWith("Cruzando", StringComparison.Ordinal)) vm.CancelCommand.Execute(null); };
+
+        await vm.LoadCommand.ExecuteAsync(null);
+
+        Assert.Equal("Consulta cancelada.", vm.Status);
+        Assert.Equal("Provenza", vm.Rows.Single().Title);
+        Assert.StartsWith("Mi lista ", vm.NombreSugerido);
+    });
+
+    // «Selecciona antes un país.» tapaba el motivo, con el desplegable vacío.
+    [Fact]
+    public Task Sin_conexion_ver_tendencias_dice_que_no_hay_paises() => UnSoloHilo.Ejecutar(async () =>
+    {
+        _m.Red.SinConexion("kworb.net");
+        var vm = new TrendsViewModel(_motor);
+
+        await vm.LoadCommand.ExecuteAsync(null);
+
+        Assert.Equal("No se recibió ningún país. ¿Hay conexión a internet?", vm.Status);
+        Assert.False(vm.IsBusy);
+    });
 }
