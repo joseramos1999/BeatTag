@@ -790,11 +790,21 @@ public sealed class AppEngine
     /// Aplica una propuesta (etiquetas, carátula y nombre) igual que <see cref="ApplyEngine.ApplyOneAsync"/>,
     /// y además hace que las cachés de audio sigan al archivo. Es lo que deben llamar Enriquecer, No
     /// encontradas e Incompletas en lugar de ir directamente a <see cref="Apply"/>.
+    ///
+    /// Si el historial para deshacer no se puede escribir, no toca el archivo y lo dice en
+    /// <see cref="ApplyOneResult.UndoErr"/>: quien aplica un lote tiene que parar ahí (hallazgo M10).
     /// </summary>
     public async Task<ApplyOneResult> AplicarUnoAsync(ProcessResult info, bool over, FieldFlags fields,
         string coverMode, TagLib.Picture? pngPic, string? undoFile, string doneLogPath, CancellationToken ct = default,
         bool aplicada = false, string? origen = null)
     {
+        if (undoFile != null)
+        {
+            // Se comprueba y se cierra: ApplyEngine lo abre por su cuenta para anotar, después de escribir.
+            using var historial = ManifiestoDeshacer.Abrir(undoFile, out var error);
+            if (historial == null)
+                return new ApplyOneResult(info.FilePath, false, null, false, SinHistorial(error, null), true, "", error);
+        }
         var antes = SelloArchivo.De(info.FilePath);
         var res = await Apply.ApplyOneAsync(info, over, fields, coverMode, pngPic, undoFile, doneLogPath, ct, aplicada, origen).ConfigureAwait(false);
         SeguirArchivo(info.FilePath, res.FinalPath, antes);
@@ -1060,6 +1070,20 @@ public sealed class AppEngine
         var texto = $"Se ha detenido en «{Path.GetFileName(ruta)}»: no se pudo anotar en el historial para deshacer ({error}). " +
                     "Ese archivo y los siguientes se han quedado como estaban; lo anterior sí se puede deshacer. " +
                     "Revisa que la carpeta de datos tenga espacio libre y permiso de escritura.";
+        log?.Err(texto);
+        return texto;
+    }
+
+    /// <summary>
+    /// Por qué se para un lote de <see cref="AplicarUnoAsync"/> en una canción con UndoErr. Si llegó a
+    /// cambiarse (el disco se llenó justo al anotarla), se dice: es la única que no se puede deshacer.
+    /// </summary>
+    internal static string ParadaAlAplicar(string ruta, ApplyOneResult res, bool esLaPrimera, Logger? log)
+    {
+        if (!res.TagOk) return esLaPrimera ? SinHistorial(res.UndoErr, log) : Parada(ruta, res.UndoErr, log);
+        var texto = $"Se ha detenido en «{Path.GetFileName(ruta)}»: ese archivo ya está cambiado, pero no se pudo anotar en el " +
+                    $"historial para deshacer ({res.UndoErr}) y su cambio NO se puede deshacer. Los siguientes se han quedado como " +
+                    "estaban. Revisa que la carpeta de datos tenga espacio libre y permiso de escritura.";
         log?.Err(texto);
         return texto;
     }

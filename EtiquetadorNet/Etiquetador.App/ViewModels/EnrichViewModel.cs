@@ -935,7 +935,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             }
 
             int applied = 0, marked = toApply.Count, done = 0;
-            int sinHistorial = 0;   // cambios que ya están en disco pero no se pudieron anotar
+            var detenido = "";   // por qué se paró al no poder anotar en el historial para deshacer
             _engine.Logger.Head($"Aplicando {marked} canción(es) · manifiesto {Path.GetFileName(undoFile)}");
             Progress = 0; TimeInfo = "";
             var sw = Stopwatch.StartNew();
@@ -958,12 +958,6 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                     row.RowStatus = res is { TagOk: true, RenOk: true }
                         ? (res.UndoErr.Length > 0 ? "✔ aplicado (sin marcha atrás)" : "✔ aplicado")
                         : $"⚠ {res.TagErr}{res.RenErr}";
-                    if (res.UndoErr.Length > 0)
-                    {
-                        // El archivo ya está cambiado y no ha quedado anotado: hay que decirlo.
-                        sinHistorial++;
-                        _engine.Logger.Err($"'{row.Old}' se aplicó pero NO se pudo anotar para deshacer: {res.UndoErr}");
-                    }
                     if (res.TagOk && res.RenOk)
                     {
                         applied++; appliedRows.Add(row);
@@ -975,6 +969,13 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                     }
                     else
                         _engine.Logger.Err($"No se pudo aplicar '{row.Old}': {res.TagErr}{res.RenErr}");
+                    // Aquí, con la fila ya asentada: como en Volumen, no se siguen cambiando canciones
+                    // que no se podrían devolver a como estaban.
+                    if (res.UndoErr.Length > 0)
+                    {
+                        detenido = AppEngine.ParadaAlAplicar(origen, res, done == 1, _engine.Logger);
+                        break;
+                    }
                 }
                 catch (OperationCanceledException) { cancelled = true; break; }
                 catch (Exception e)
@@ -996,7 +997,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             _engine.Marks.Save();
             _engine.Logger.Sum($"Aplicación terminada: {applied} de {marked} correctas"
                              + (applied < marked ? $" · {marked - applied} con problemas" : "")
-                             + (cancelled ? " (cancelada)" : ""));
+                             + (cancelled ? " (cancelada)" : detenido.Length > 0 ? " (detenida)" : ""));
             // M12: se releen solo los archivos tocados (de cada renombrado, el nombre de antes y el de
             // después) en lugar de recorrer las 15-20k canciones de todas las carpetas.
             if (tocadas.Count > 0) await _engine.Library.RefrescarAsync(tocadas);
@@ -1007,8 +1008,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                         ? $"Aplicada «{toApply[0].Old}». Manifiesto: {Path.GetFileName(undoFile)}"
                         : $"No se pudo aplicar «{toApply[0].Old}»: {toApply[0].RowStatus}")
                     : $"Aplicados {applied} de {marked}. Biblioteca actualizada. Manifiesto: {Path.GetFileName(undoFile)}";
-            if (sinHistorial > 0)
-                Status += $"  ⚠ {sinHistorial} no se pudieron anotar en el historial: esos cambios NO se pueden deshacer desde la aplicación.";
+            if (detenido.Length > 0) Status = (applied > 0 ? Status + "  ⚠ " : "⚠ ") + detenido;
         }
         finally { IsBusy = false; _cts.Dispose(); _cts = null; }
     }

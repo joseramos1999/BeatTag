@@ -226,7 +226,8 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
         // aceptaron juntas, en vez de obligar a deshacer una por una.
         var undo = _engine.Paths.NuevoManifiesto();
         var campos = new FieldFlags { Title = true, Artist = true, Album = false, Genre = false, Year = false, Bpm = false };
-        int hechas = 0, sinRenombrar = 0, fallidas = 0, sinHistorial = 0;
+        int hechas = 0, sinRenombrar = 0, fallidas = 0;
+        var detenido = "";   // por qué se paró al no poder anotar en el historial para deshacer
         ApplyOneResult? ultimo = null;
         var tocadas = new List<string>();   // origen y destino de cada una: lo que se relee en la biblioteca
 
@@ -254,7 +255,6 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
                 var res = await Task.Run(() => _engine.AplicarUnoAsync(info, over: true, campos, "keep", null, undo, _engine.Paths.DoneLog, aplicada: true));
                 ultimo = res;
                 tocadas.Add(res.FinalPath);
-                if (res.UndoErr.Length > 0) sinHistorial++;
 
                 // Aceptar la sugerencia es sobre todo RENOMBRAR: si el renombrado falla (el Explorador,
                 // rekordbox o el antivirus tienen el archivo abierto), la canción NO está aplicada.
@@ -279,6 +279,12 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
                         _engine.Logger.Err($"No se pudo aplicar la sugerencia en '{row.FileName}': {res.TagErr}{res.RenErr}");
                         break;
                 }
+                // Con la fila ya asentada: no se siguen cambiando canciones que no se podrían deshacer.
+                if (res.UndoErr.Length > 0)
+                {
+                    detenido = AppEngine.ParadaAlAplicar(row.FilePath, res, ReferenceEquals(row, filas[0]), _engine.Logger);
+                    break;
+                }
                 await _engine.PuntoDeControlAsync();   // lo dado por aplicado se guarda también a mitad de un lote largo
             }
 
@@ -289,9 +295,10 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
             await _engine.Library.RefrescarAsync(tocadas);
 
             var sinEmpezar = filas.Count - hechas - sinRenombrar - fallidas;
-            Status = ResumenSugerencias(filas.Count, hechas, sinRenombrar, fallidas, filas[0], ultimo)
-                   + (sinEmpezar > 0 ? $" · Cancelado: {(sinEmpezar == 1 ? "1 sigue" : $"{sinEmpezar} siguen")} en la lista sin cambios" : "")
-                   + (sinHistorial > 0 ? $"  ⚠ {sinHistorial} no quedaron anotadas: esos cambios no se pueden deshacer." : "");
+            var resumen = ResumenSugerencias(filas.Count, hechas, sinRenombrar, fallidas, filas[0], ultimo);
+            Status = detenido.Length > 0 ? (hechas + sinRenombrar > 0 ? resumen + "  ⚠ " : "⚠ ") + detenido
+                   : sinEmpezar > 0 ? resumen + $" · Cancelado: {(sinEmpezar == 1 ? "1 sigue" : $"{sinEmpezar} siguen")} en la lista sin cambios"
+                   : resumen;
         }
         catch (Exception e) { Status = "Error al aplicar la sugerencia: " + e.Message; }
         finally { IsBusy = false; _cts.Dispose(); _cts = null; }
