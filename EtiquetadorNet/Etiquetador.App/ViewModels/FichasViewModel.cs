@@ -191,6 +191,7 @@ public partial class FichasViewModel : ScanViewModelBase, IPaginaVisible
         if (Seleccion.Count == 0) return;
         if (!cambios.HayAlguno) { Status = "No hay cambios que guardar."; return; }
 
+        var cuantas = Seleccion.Count;   // con un filtro puesto, guardar puede sacarlas de la tabla y de la selección
         var err = _engine.GuardarFichas(Seleccion.Select(r => r.FilePath).ToList(), cambios);
         _errorAlGuardar = err;
         Releer(Seleccion);
@@ -199,18 +200,19 @@ public partial class FichasViewModel : ScanViewModelBase, IPaginaVisible
 
         Status = err.Length > 0
             ? $"⚠ No se pudo guardar en disco: {err}"
-            : Seleccion.Count == 1 ? "Ficha guardada." : $"Ficha guardada en {Seleccion.Count} canciones.";
+            : cuantas == 1 ? "Ficha guardada." : $"Ficha guardada en {cuantas} canciones.";
     }
 
     /// <summary>Borra la ficha de las seleccionadas. La confirmación la pide la vista.</summary>
     public void BorrarSeleccion()
     {
-        if (Seleccion.Count == 0) return;
+        var cuantas = Seleccion.Count;
+        if (cuantas == 0) return;
         var err = _engine.BorrarFichas(Seleccion.Select(r => r.FilePath).ToList());
         Releer(Seleccion);
         _sel.Recargar();
         AvisarSinEco();
-        Status = err.Length > 0 ? $"⚠ No se pudo guardar en disco: {err}" : $"Ficha borrada en {Seleccion.Count} canción(es).";
+        Status = err.Length > 0 ? $"⚠ No se pudo guardar en disco: {err}" : $"Ficha borrada en {cuantas} canción(es).";
     }
 
     /// <summary>Copia la ficha de las seleccionadas a su comentario. La confirmación la pide la vista.</summary>

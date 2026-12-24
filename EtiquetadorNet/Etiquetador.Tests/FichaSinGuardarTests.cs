@@ -86,6 +86,7 @@ public class FichaSinGuardarTests : IDisposable
             Assert.Equal(MomentoSet.Pico, f.Momentos);
             Assert.Equal(new[] { "boda", "público mayor" }, f.Etiquetas);
         });
+        Assert.Equal(pagina == "Bandeja" ? "Ficha guardada." : "Ficha guardada en 2 canciones.", p.Estado());
         if (filtro != "Todas") return;
         Assert.True(p.Editor.Pico);   // y el panel lo sigue enseñando
         Assert.Equal("boda, público mayor", p.Editor.Etiquetas);
@@ -106,6 +107,24 @@ public class FichaSinGuardarTests : IDisposable
 
         Assert.All(_temas, t => Assert.Equal("[DJ: E9 · Pico]", Comentario(t.FilePath)));
         Assert.StartsWith("Comentario actualizado en 2", p.Estado());
+    }
+
+    [Fact]
+    public void Borrar_las_fichas_dice_cuantas_aunque_salgan_del_filtro()
+    {
+        _motor.GuardarFichas(_temas.Select(t => t.FilePath).ToList(), new CambiosFicha { Energia = 5 });
+        var f = new FichasViewModel(_motor) { Visible = true };
+        f.Filtro = "Con ficha";
+        f.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(f.FiltroInfo)) f.Seleccionar(f.RowsView.OfType<FichaRow>().ToList());
+        };
+        f.Seleccionar(f.Rows);
+
+        f.BorrarSeleccion();
+
+        Assert.Equal(0, f.CuantasSeleccionadas);
+        Assert.Equal("Ficha borrada en 2 canción(es).", f.Status);
     }
 
     // El Asistente acepta fichas mientras se escribe en el panel: se conserva lo de los dos.
