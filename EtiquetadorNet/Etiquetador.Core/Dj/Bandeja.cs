@@ -24,7 +24,7 @@ public enum EstadoBandeja
 
 public enum TipoAviso
 {
-    /// <summary>La misma canción, con el mismo artista y título, ya está en la biblioteca.</summary>
+    /// <summary>La misma grabación (ver <see cref="RevisionBandeja.MismaGrabacion"/>) ya está en la biblioteca.</summary>
     YaEnBiblioteca,
     /// <summary>En la biblioteca hay otra versión de la canción (extended, remix…).</summary>
     OtraVersion,
@@ -94,6 +94,26 @@ public static class RevisionBandeja
     }
 
     /// <summary>
+    /// ¿Son la MISMA grabación dos canciones con la misma <see cref="ClaveExacta"/>? Los pools publican la
+    /// clean, la dirty, la extended, la acapella y la instrumental con el mismo artista y título en las
+    /// etiquetas, y no son intercambiables: dar una por copia de otra acaba con ella en la papelera. Las
+    /// distingue la duración, si se conocen las dos, y lo que diga el nombre (o el título).
+    /// </summary>
+    public static bool MismaGrabacion(Track a, Track b)
+    {
+        if (a.DurationSeconds > 0 && b.DurationSeconds > 0
+            && Math.Abs(a.DurationSeconds - b.DurationSeconds) > SustitucionBandeja.ToleranciaDuracionSeg) return false;
+        // Por el nombre: lo que diga el catálogo de una no dice nada de qué versión es la otra.
+        if (ExplicitDetector.DelNombre(a) != ExplicitDetector.DelNombre(b)) return false;
+        // La acapella y la instrumental duran lo mismo que la canción.
+        var (de, dea) = (NombreYTitulo(a), NombreYTitulo(b));
+        return Identificacion.MencionaAcapella(de) == Identificacion.MencionaAcapella(dea)
+               && IndiceVersiones.Instrumental.IsMatch(de) == IndiceVersiones.Instrumental.IsMatch(dea);
+
+        static string NombreYTitulo(Track t) => Path.GetFileNameWithoutExtension(t.FileName) + " " + t.Title;
+    }
+
+    /// <summary>
     /// La canción sin su versión: sin «Extended», «Remix», invitados ni BPM. Sirve para avisar de que
     /// ya existe OTRA versión, que para un DJ es tan útil de saber como un duplicado exacto.
     /// </summary>
@@ -116,7 +136,7 @@ public static class RevisionBandeja
     {
         var avisos = new List<AvisoBandeja>();
 
-        var exactas = biblioteca.MismaExacta(t);
+        var exactas = biblioteca.MismaExacta(t).Where(x => MismaGrabacion(x, t)).ToList();
         if (exactas.Count > 0)
             avisos.Add(new AvisoBandeja(TipoAviso.YaEnBiblioteca, "Ya está en la biblioteca: " + Enumerar(exactas)));
         else
@@ -128,7 +148,7 @@ public static class RevisionBandeja
                     "Otra versión en la biblioteca: " + Enumerar(versiones, conVersion: true)));
         }
 
-        var repetidas = bandeja.MismaExacta(t);
+        var repetidas = bandeja.MismaExacta(t).Where(x => MismaGrabacion(x, t)).ToList();
         if (repetidas.Count > 0)
             avisos.Add(new AvisoBandeja(TipoAviso.RepetidaEnBandeja, "Repetida en la bandeja: " + Enumerar(repetidas)));
 
@@ -222,11 +242,14 @@ public static class RevisionBandeja
     /// <summary>
     /// Qué se descarta de verdad de una selección de la bandeja y qué se conserva.
     ///
-    /// Una canción repetida en la bandeja (misma clave exacta que <see cref="ClaveExacta"/>, dos copias
-    /// o más) que NO está en la biblioteca, y con TODAS sus copias de la bandeja seleccionadas,
-    /// conserva la mejor (ver <see cref="MejorCopia"/>); el resto se descarta. Si alguna de sus copias
-    /// se queda fuera de la selección, la canción sigue en la bandeja y no hace falta conservar nada.
-    /// Una canción que ya está en la biblioteca no conserva ninguna: ahí ya hay una copia.
+    /// Una canción repetida en la bandeja (dos copias o más de la <see cref="MismaGrabacion"/>) que NO
+    /// está en la biblioteca, y con TODAS sus copias de la bandeja seleccionadas, conserva la mejor (ver
+    /// <see cref="DeMejorAPeor{T}"/>); el resto se descarta. Si alguna de sus copias se queda fuera de la
+    /// selección, la canción sigue en la bandeja y no hace falta conservar nada. Una canción que ya está
+    /// en la biblioteca no conserva ninguna: ahí ya hay una copia.
+    ///
+    /// Se decide copia a copia y no por grupos, porque «misma grabación» no se encadena: 200 s es igual que
+    /// 204 y 204 igual que 208, pero 200 y 208 no lo son.
     /// </summary>
     /// <param name="seleccion">Lo que el usuario ha seleccionado para descartar.</param>
     /// <param name="bandeja">Todo lo que hay en la bandeja (seleccionado o no).</param>
@@ -235,36 +258,38 @@ public static class RevisionBandeja
     public static PlanDescarte<T> PlanearDescarte<T>(IReadOnlyList<T> seleccion, IEnumerable<T> bandeja,
                                                      Func<T, Track> cancion, Func<T, bool> enBiblioteca)
     {
-        var elegidas = new HashSet<string>(seleccion.Select(x => cancion(x).FilePath), StringComparer.OrdinalIgnoreCase);
+        // Lo que se va a descartar: empieza siendo toda la selección y de ahí se saca lo que se conserva.
+        var fuera = new HashSet<string>(seleccion.Select(x => cancion(x).FilePath), StringComparer.OrdinalIgnoreCase);
         var conservar = new List<T>();
         foreach (var grupo in bandeja.GroupBy(x => ClaveExacta(cancion(x)), StringComparer.Ordinal))
         {
             if (grupo.Key.Length == 0) continue;
             var copias = grupo.ToList();
-            if (copias.Count < 2 || copias.Any(enBiblioteca)) continue;
-            if (!copias.All(x => elegidas.Contains(cancion(x).FilePath))) continue;
-            var mejor = MejorCopia(copias.Select(cancion).ToList());
-            conservar.Add(copias.First(x => ReferenceEquals(cancion(x), mejor)));
+            foreach (var x in DeMejorAPeor(copias, cancion))
+            {
+                var t = cancion(x);
+                if (!fuera.Contains(t.FilePath) || enBiblioteca(x)) continue;
+                var iguales = copias.Select(cancion).Where(o => !ReferenceEquals(o, t) && MismaGrabacion(o, t)).ToList();
+                if (iguales.Count == 0 || !iguales.All(o => fuera.Contains(o.FilePath))) continue;
+                conservar.Add(x);
+                fuera.Remove(t.FilePath);
+            }
         }
-        if (conservar.Count == 0) return new PlanDescarte<T>(seleccion.ToList(), conservar);
-
-        var quedan = new HashSet<string>(conservar.Select(x => cancion(x).FilePath), StringComparer.OrdinalIgnoreCase);
-        return new PlanDescarte<T>(seleccion.Where(x => !quedan.Contains(cancion(x).FilePath)).ToList(), conservar);
+        return new PlanDescarte<T>(seleccion.Where(x => fuera.Contains(cancion(x).FilePath)).ToList(), conservar);
     }
 
     /// <summary>
-    /// La copia que se conserva de una canción repetida: la de más calidad (sin pérdida antes que con
-    /// pérdida, y después más kbps, el mismo criterio que <see cref="SustitucionBandeja.EsMejor"/>). Con la misma calidad, la
+    /// Las copias de una canción repetida, primero la que se conserva: la de más calidad (sin pérdida antes
+    /// que con pérdida, y después más kbps, el mismo criterio que <see cref="SustitucionBandeja.EsMejor"/>). Con la misma calidad, la
     /// de nombre más corto: la descarga doble del navegador añade « (1)» y el sistema « - copia», así
     /// que el nombre más corto suele ser el original. Si aún empatan, por orden alfabético, para que
     /// la elección no dependa del orden de la tabla.
     /// </summary>
-    public static Track MejorCopia(IReadOnlyList<Track> copias)
-        => copias.OrderByDescending(t => AudioQuality.Rate(t) == QualityTier.Lossless)
-                 .ThenByDescending(t => t.Bitrate)
-                 .ThenBy(t => t.FileName.Length)
-                 .ThenBy(t => t.FileName, StringComparer.Ordinal)
-                 .First();
+    private static IEnumerable<T> DeMejorAPeor<T>(IEnumerable<T> copias, Func<T, Track> cancion)
+        => copias.OrderByDescending(x => AudioQuality.Rate(cancion(x)) == QualityTier.Lossless)
+                 .ThenByDescending(x => cancion(x).Bitrate)
+                 .ThenBy(x => cancion(x).FileName.Length)
+                 .ThenBy(x => cancion(x).FileName, StringComparer.Ordinal);
 
     /// <summary>La frase que dice qué se conserva, para el diálogo y para el estado al terminar.</summary>
     public static string TextoConservadas(int conservadas) => conservadas switch
@@ -459,8 +484,7 @@ public static class SustitucionBandeja
     ///     de saber cuál sustituir, y eso es trabajo para Duplicados;
     ///   · la misma duración (± <see cref="ToleranciaDuracionSeg"/> s) y las dos conocidas: si no, puede
     ///     ser otra edición con las mismas etiquetas;
-    ///   · la misma marca de letra en el nombre («Clean», «Dirty» o ninguna): los pools publican las
-    ///     dos versiones con el mismo artista y título, y no son intercambiables;
+    ///   · que el nombre no diga que es otra versión (ver <see cref="RevisionBandeja.MismaGrabacion"/>);
     ///   · que la descarga sea de mejor calidad (ver <see cref="EsMejor"/>).
     /// </summary>
     public static PropuestaSustitucion? Proponer(Track nueva, IndiceCanciones biblioteca)
@@ -469,9 +493,7 @@ public static class SustitucionBandeja
         if (exactas.Count != 1) return null;
         var vieja = exactas[0];
         if (nueva.DurationSeconds <= 0 || vieja.DurationSeconds <= 0) return null;
-        if (Math.Abs(nueva.DurationSeconds - vieja.DurationSeconds) > ToleranciaDuracionSeg) return null;
-        // Por el nombre: lo que diga el catálogo de la vieja no dice nada de qué versión es la descarga.
-        if (ExplicitDetector.DelNombre(nueva) != ExplicitDetector.DelNombre(vieja)) return null;
+        if (!RevisionBandeja.MismaGrabacion(nueva, vieja)) return null;
         if (!EsMejor(nueva, vieja)) return null;
         return new PropuestaSustitucion(vieja, $"{Calidad(nueva)} frente a {Calidad(vieja)}");
     }

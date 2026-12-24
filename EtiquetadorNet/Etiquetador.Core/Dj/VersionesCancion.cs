@@ -290,7 +290,7 @@ public sealed class IndiceVersiones
         return new Descripcion(tipo, artistas, esMezcla, titulos);
     }
 
-    private static readonly Regex Instrumental = new(@"\binstrumental(?:es|s)?\b", IC);
+    internal static readonly Regex Instrumental = new(@"\binstrumental(?:es|s)?\b", IC);
 
     private static readonly Regex NombreDeMashup = new(@"\b(?:mash\s*-?\s*ups?|mash\s*-?\s*boots?(?:legs?)?)\b", IC);
 

@@ -18,9 +18,9 @@ public class BandejaRevisionTests : IDisposable
 
     private string Ruta(params string[] partes) => Path.Combine(new[] { _dir }.Concat(partes).ToArray());
 
-    private Track Tema(string nombre, int kbps = 320, string artista = "Fisher", string titulo = "Losing It") => new()
+    private Track Tema(string nombre, int kbps = 320, string artista = "Fisher", string titulo = "Losing It", int segundos = 200) => new()
     {
-        FilePath = Ruta("Bandeja", nombre), Artist = artista, Title = titulo, Bitrate = kbps, DurationSeconds = 200,
+        FilePath = Ruta("Bandeja", nombre), Artist = artista, Title = titulo, Bitrate = kbps, DurationSeconds = segundos,
     };
 
     /// <summary>Una fila de la bandeja como la ve la página: la canción y sus avisos, revisados de verdad.</summary>
@@ -115,6 +115,59 @@ public class BandejaRevisionTests : IDisposable
         Assert.Contains("de 2 canciones repetidas", RevisionBandeja.TextoConservadasTrasDescartar(2));
         Assert.Equal("", RevisionBandeja.TextoConservadas(0));
         Assert.DoesNotContain("se queda", RevisionBandeja.CuerpoDescartar(2, 2));
+    }
+
+    // ---------------------------------------------------------------- las mismas etiquetas no bastan
+
+    // Los pools publican la clean, la dirty, la extended y la instrumental con el mismo artista y
+    // título. Salían como copias, y «Descartar» las mandaba a la papelera diciendo que ya las tenías.
+    [Theory]
+    [InlineData("Tema (Dirty).mp3", 200)]
+    [InlineData("Tema.mp3", 320)]
+    [InlineData("Tema (Clean Instrumental).mp3", 200)]
+    [InlineData("Tema (Clean) (Acapella).mp3", 200)]
+    public void Otra_version_con_las_mismas_etiquetas_no_es_una_copia(string nombre, int segundos)
+    {
+        var clean = Tema("Tema (Clean).mp3");
+        var otra = Tema(nombre, segundos: segundos);
+
+        var avisos = Assert.Single(Revisar(new[] { otra }, clean)).Avisos;
+        Assert.Contains(avisos, a => a.Tipo == TipoAviso.OtraVersion);
+        Assert.False(RevisionBandeja.TieneAvisoDeDuplicado(avisos));
+
+        Assert.All(Revisar(new[] { clean, otra }), f => Assert.False(RevisionBandeja.TieneAvisoDeDuplicado(f.Avisos)));
+    }
+
+    // La versión puede ir en la etiqueta y no en el nombre del archivo: sigue siendo la misma.
+    [Theory]
+    [InlineData("Losing It (Instrumental)")]
+    [InlineData("Losing It (Acapella)")]
+    [InlineData("Losing It (Clean)")]
+    public void Con_la_version_en_el_titulo_da_igual_como_se_llame_el_archivo(string titulo)
+    {
+        var enBiblioteca = Tema($"Fisher - {titulo}.mp3", titulo: titulo);
+        var avisos = Assert.Single(Revisar(new[] { Tema("descarga.mp3", titulo: titulo) }, enBiblioteca)).Avisos;
+        Assert.Contains(avisos, a => a.Tipo == TipoAviso.YaEnBiblioteca);
+    }
+
+    [Fact]
+    public void De_cada_version_repetida_se_conserva_una_copia()
+    {
+        var filas = Revisar(new[] { Tema("Tema (Clean).mp3"), Tema("Tema (Clean) (1).mp3"), Tema("Tema (Dirty).mp3"), Tema("Tema (Dirty) (1).mp3") });
+        var plan = Planear(filas, filas);
+        Assert.Equal(new[] { "Tema (Clean).mp3", "Tema (Dirty).mp3" }, Nombres(plan.Conservar));
+        Assert.Equal(2, plan.Descartar.Count);
+    }
+
+    // 200, 204 y 208 s: la del medio es igual que las otras dos, que entre sí ya no lo son. Se
+    // conserva la primera y también la última, que no tiene otra igual que se quede.
+    [Fact]
+    public void Con_duraciones_encadenadas_no_se_pierde_la_que_no_tiene_otra_igual()
+    {
+        var filas = Revisar(new[] { Tema("a.mp3", 320, segundos: 200), Tema("b.mp3", 256, segundos: 204), Tema("c.mp3", 192, segundos: 208) });
+        var plan = Planear(filas, filas);
+        Assert.Equal(new[] { "a.mp3", "c.mp3" }, Nombres(plan.Conservar));
+        Assert.Equal(new[] { "b.mp3" }, Nombres(plan.Descartar));
     }
 
     // ---------------------------------------------------------------- I14 · Enriquecer vuelve a proponerla
