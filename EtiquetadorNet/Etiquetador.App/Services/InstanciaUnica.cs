@@ -1,5 +1,8 @@
 using System;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Threading;
+using Etiquetador.Core;
 
 namespace Etiquetador.App.Services;
 
@@ -43,6 +46,13 @@ public sealed class InstanciaUnica : IDisposable
             _cerrojo = new Mutex(initiallyOwned: true, nombre, out var creada);
             _esPropio = creada;
             EsLaPrimera = creada;
+        }
+        // En Windows, que no deje abrirlo quiere decir que ya existe y es de una BeatTag con más permisos
+        // (abierta como administrador). Solo en Windows: en macOS el mismo error puede venir de la
+        // carpeta temporal donde .NET guarda el cerrojo, y BeatTag no se podría abrir nunca.
+        catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+        {
+            EsLaPrimera = false;
         }
         catch
         {
@@ -93,6 +103,22 @@ public sealed class InstanciaUnica : IDisposable
         }
         catch { return false; }
     }
+
+    /// <summary>
+    /// Lo dice la que sobra cuando no ha podido traer la otra al frente: cerrarse sin más parecería que
+    /// BeatTag no se abre. Un mensaje del sistema, porque Avalonia todavía no ha arrancado.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    public static void DecirQueYaEstaAbierta()
+        => MessageBox(IntPtr.Zero,
+            "BeatTag ya está abierto, probablemente como administrador, y no se ha podido traer su ventana al frente.\n\n"
+            + "Búscala en la barra de tareas. Para abrir BeatTag de forma normal, cierra antes esa ventana.",
+            AppInfo.Name, MB_ICONINFORMATION | MB_SETFOREGROUND);
+
+    private const uint MB_ICONINFORMATION = 0x40, MB_SETFOREGROUND = 0x10000;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "MessageBoxW")]
+    private static extern int MessageBox(IntPtr ventana, string texto, string titulo, uint tipo);
 
     public void Dispose()
     {

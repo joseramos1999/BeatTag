@@ -29,10 +29,10 @@ internal static class ArchivoJson
     internal static readonly TimeSpan EsperaEntreIntentos = TimeSpan.FromMilliseconds(250);
 
     /// <summary>
-    /// Solo para las pruebas: se llama en el hilo que lee tras cada intento fallido por un bloqueo, con
-    /// el número de intento. Permite soltar el bloqueo justo después del primer fallo, en lugar de
-    /// adivinar con una espera fija si ha llegado a fallar (con las pruebas en paralelo, una espera de
-    /// 100 ms podía pasar de los 500 ms de reintentos y la prueba fallaba de vez en cuando). Va por
+    /// Solo para las pruebas: se llama en el hilo que lee (o que escribe, en <see cref="ArchivoDatos"/>)
+    /// tras cada intento fallido por un bloqueo, con el número de intento. Permite soltar el bloqueo
+    /// justo después del primer fallo, en lugar de adivinar con una espera fija si ha llegado a fallar
+    /// (con las pruebas en paralelo, una espera de 100 ms podía pasar de los 500 ms de reintentos y la prueba fallaba de vez en cuando). Va por
     /// hilo para que las demás pruebas que leen a la vez no lo vean.
     /// </summary>
     [ThreadStatic] internal static Action<string, int>? TrasIntentoFallido;
@@ -112,20 +112,11 @@ internal static class ArchivoJson
     /// <summary>Devuelve "" si fue bien, o el motivo del fallo.</summary>
     public static string Escribir<T>(string archivo, T datos)
     {
-        var tmp = archivo + ".tmp";
         try
         {
-            var dir = Path.GetDirectoryName(archivo);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(tmp, JsonSerializer.Serialize(datos, Opciones), new UTF8Encoding(false));
-            if (File.Exists(archivo)) File.Replace(tmp, archivo, null);
-            else File.Move(tmp, archivo);
+            ArchivoDatos.Sustituir(archivo, JsonSerializer.SerializeToUtf8Bytes(datos, Opciones));
             return "";
         }
-        catch (Exception e)
-        {
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-            return e.Message;
-        }
+        catch (Exception e) { return e.Message; }
     }
 }

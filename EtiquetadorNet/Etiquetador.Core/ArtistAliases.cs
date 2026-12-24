@@ -1,6 +1,3 @@
-using System.Text;
-using System.Text.Json;
-
 namespace Etiquetador.Core;
 
 /// <summary>
@@ -80,27 +77,12 @@ public sealed class ArtistAliases
 
     /// <summary>
     /// Carga los alias del usuario desde un JSON (array de arrays; el primero de cada grupo es el
-    /// nombre canónico). Si el archivo no existe, crea uno de arranque editable. Nunca lanza.
+    /// nombre canónico). Si el archivo no existe, crea uno de arranque editable. Nunca lanza: si no se
+    /// puede leer, va la lista por defecto y el motivo queda en <see cref="AvisoCarga"/>.
     /// </summary>
     public static ArtistAliases Load(string jsonPath)
-    {
-        try
-        {
-            if (File.Exists(jsonPath))
-            {
-                var arr = JsonSerializer.Deserialize<string[][]>(File.ReadAllText(jsonPath, Encoding.UTF8));
-                if (arr != null) return new ArtistAliases(arr);
-            }
-            else
-            {
-                var dir = Path.GetDirectoryName(jsonPath);
-                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                File.WriteAllText(jsonPath,
-                    JsonSerializer.Serialize(Default, new JsonSerializerOptions { WriteIndented = true }),
-                    Encoding.UTF8);
-            }
-        }
-        catch { /* archivo corrupto/inaccesible -> solo la lista por defecto */ }
-        return new ArtistAliases();
-    }
+        => new(ArchivoDatos.LeerEditable(jsonPath, Default, out var aviso)) { AvisoCarga = aviso };
+
+    /// <summary>"" si la lista del usuario se leyó con normalidad; si no, qué le pasa, para avisar en la interfaz.</summary>
+    public string AvisoCarga { get; private init; } = "";
 }

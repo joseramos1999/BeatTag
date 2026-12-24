@@ -225,7 +225,7 @@ public sealed class AppConfig
     // («"Cache": true,» antes del «}»), y antes eso solo bastaba para que el archivo entero se diera
     // por ilegible -y el rescate tampoco lo entendía, así que se perdían todos los ajustes-. Al
     // guardar se escribe JSON estricto, así que la siguiente vez ya sale limpio.
-    private static readonly JsonSerializerOptions JsonLectura = new()
+    internal static readonly JsonSerializerOptions JsonLectura = new()
     {
         AllowTrailingCommas = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
@@ -425,21 +425,9 @@ public sealed class AppConfig
         try { json = JsonSerializer.Serialize(this, JsonOpts); }   // cifra los secretos aquí
         catch (Exception e) { error = "No se pudieron cifrar las credenciales: " + e.Message; return false; }
 
-        var tmp = paths.ConfigPath + ".tmp";
-        try
-        {
-            Directory.CreateDirectory(paths.DataDir);
-            File.WriteAllText(tmp, json, Encoding.UTF8);
-            if (File.Exists(paths.ConfigPath)) File.Replace(tmp, paths.ConfigPath, null);   // intercambio atómico
-            else File.Move(tmp, paths.ConfigPath);
-            return true;
-        }
-        catch (Exception e)
-        {
-            error = "No se pudo guardar la configuración: " + e.Message;
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-            return false;
-        }
+        var motivo = ArchivoDatos.Escribir(paths.ConfigPath, json);   // temporal e intercambio
+        if (motivo.Length > 0) error = "No se pudo guardar la configuración: " + motivo;
+        return motivo.Length == 0;
     }
 
     // --- Pendientes: «Buscar en mi pool» (equipo «listas», tanda 3) ---

@@ -206,7 +206,8 @@ descartado y marcado en Enriquecer (`aplicadas.json`, `descartadas.json`, `marca
 avisos aceptados y las identificaciones de «Comprobar audio» (`audio-aceptadas.json`,
 `identificacion.json`) y los ajustes (`config.net.json`, sin las claves de API, que en otro equipo se
 vuelven a introducir). **«Restaurar copia…»** enseña antes qué sustituye y, si la música está en otra
-carpeta o en otro sistema, reescribe las rutas guardadas.
+carpeta o en otro sistema, reescribe las rutas guardadas; también sigue a las canciones que BeatTag
+haya renombrado o movido después de hacer la copia.
 
 La carpeta `copias` guarda las copias automáticas que se hacen al abrir BeatTag si algo ha cambiado
 (`auto_…zip`) y las que se hacen justo antes de restaurar otra (`antes-de-restaurar_…zip`); de cada

@@ -28,20 +28,71 @@ public static class ArchivoDatos
     /// </summary>
     public static string Escribir(string archivo, string contenido)
     {
+        try
+        {
+            Sustituir(archivo, ConMarca(contenido));
+            return "";
+        }
+        catch (Exception e) { return e.Message; }
+    }
+
+    /// <summary>
+    /// UTF-8 con la marca de orden de bytes, como lo escribe File.WriteAllText con Encoding.UTF8: es el
+    /// formato que ya tienen estos archivos en disco. Los del DJ (Dj/ArchivoJson) van sin ella.
+    /// </summary>
+    internal static byte[] ConMarca(string texto) => [.. Encoding.UTF8.Preamble, .. Encoding.UTF8.GetBytes(texto)];
+
+    /// <summary>Cuántas veces se intenta el intercambio si otro programa tiene abierto el archivo.</summary>
+    private const int IntentosIntercambio = 3;
+
+    /// <summary>Lo que se espera entre un intento y el siguiente. Corto: muchos guardados van en el hilo de la interfaz.</summary>
+    private static readonly TimeSpan EsperaIntercambio = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>
+    /// Pone <paramref name="bytes"/> en lugar del archivo, de una vez: se escriben en un temporal, se
+    /// vuelcan a disco y se intercambia. Si no se puede, lanza el motivo, el archivo se queda como
+    /// estaba y no deja el temporal. Es la única receta de guardado de los datos: la usan
+    /// <see cref="Escribir"/>, Dj/ArchivoJson y AppConfig, cada uno con su formato.
+    ///
+    ///   · Se vuelca ANTES de intercambiar: si se va la luz justo después, NTFS puede haber guardado el
+    ///     renombrado y no los datos, y el archivo quedaría sin contenido (como en Mp3Gain.Apply).
+    ///     MEDIDO por guardado: en un SSD añade entre 0 y 2 ms; en un disco duro, entre 25 y 90, y más de
+    ///     300 si está ocupado con otra cosa.
+    ///   · El intercambio se reintenta un par de veces: un antivirus o un programa de sincronización que
+    ///     está leyendo el archivo lo impide, y suele ser cosa de un momento. Solo ante IOException: sin
+    ///     permiso o de solo lectura (UnauthorizedAccessException) esperar no arregla nada.
+    /// </summary>
+    internal static void Sustituir(string archivo, byte[] bytes)
+    {
         var tmp = archivo + ".tmp";
         try
         {
             var dir = Path.GetDirectoryName(archivo);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(tmp, contenido, Encoding.UTF8);
-            if (File.Exists(archivo)) File.Replace(tmp, archivo, null);
-            else File.Move(tmp, archivo);
-            return "";
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                fs.Write(bytes);
+                fs.Flush(flushToDisk: true);
+            }
+            for (var intento = 1; ; intento++)
+            {
+                try
+                {
+                    if (File.Exists(archivo)) File.Replace(tmp, archivo, null);
+                    else File.Move(tmp, archivo);
+                    return;
+                }
+                catch (IOException) when (intento < IntentosIntercambio)
+                {
+                    Dj.ArchivoJson.TrasIntentoFallido?.Invoke(archivo, intento);
+                    Thread.Sleep(EsperaIntercambio);
+                }
+            }
         }
-        catch (Exception e)
+        catch
         {
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-            return e.Message;
+            throw;
         }
     }
 
@@ -105,6 +156,35 @@ public static class ArchivoDatos
         return apartado.Length > 0
             ? new(default, $"{nombre} no se pudo leer ({motivo}); se ha apartado como {Path.GetFileName(apartado)} y se empieza de cero.", false)
             : new(default, $"{nombre} no se pudo leer ({motivo}) ni apartar; no se guardará encima.", true);
+    }
+
+    /// <summary>
+    /// Lee una lista que el usuario edita a mano (alias y grafías de artista); si no existe, la crea con
+    /// <paramref name="deFabrica"/>. Nunca lanza: si no se entiende devuelve default y, en
+    /// <paramref name="aviso"/>, en qué línea está el error. Se toleran la coma final y los comentarios,
+    /// como en la configuración.
+    ///
+    /// NO se aparta como en <see cref="LeerJson"/>: el usuario la está editando, y el siguiente arranque
+    /// pondría en su lugar una de fábrica.
+    /// </summary>
+    internal static T? LeerEditable<T>(string archivo, T deFabrica, out string aviso)
+    {
+        const string mientras = "Mientras tanto solo se usan los nombres de fábrica.";
+        var nombre = Path.GetFileName(archivo);
+        aviso = "";
+        try
+        {
+            if (File.Exists(archivo)) return JsonSerializer.Deserialize<T>(File.ReadAllText(archivo, Encoding.UTF8), AppConfig.JsonLectura);
+            EscribirJson(archivo, deFabrica, new JsonSerializerOptions { WriteIndented = true });
+        }
+        catch (JsonException e)
+        {
+            var linea = e.LineNumber is { } n ? $" cerca de la línea {n + 1}" : "";
+            aviso = $"{nombre} tiene un error{linea} y no se ha podido leer (suele ser una coma o unas comillas que faltan). "
+                  + $"{mientras} Corrígelo y vuelve a abrir BeatTag.";
+        }
+        catch (Exception e) { aviso = $"No se ha podido leer {nombre} ({e.Message}). {mientras}"; }
+        return default;
     }
 
     /// <summary>

@@ -140,7 +140,8 @@ public sealed record ResultadoRestauracion(DateTime FechaCopia, int Restaurados,
                           : "")
                       + "Las claves de API de este equipo se conservan.";
             if (Fallidos.Count > 0)
-                texto += (Fallidos.Count == 1 ? " No se pudo restaurar " : " No se pudieron restaurar: ") + string.Join("; ", Fallidos) + ".";
+                texto += (Fallidos.Count == 1 ? " No se pudo restaurar " : " No se pudieron restaurar: ") + string.Join("; ", Fallidos) + "."
+                       + " Vuelve a restaurar la copia desde Ajustes para completarla.";
             return texto;
         }
     }
@@ -368,20 +369,23 @@ public static class CopiaSeguridad
             var dir = Path.GetDirectoryName(destinoZip);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-            using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
             {
-                var m = zip.CreateEntry(NombreManifiesto, CompressionLevel.Optimal);
-                using (var s = m.Open())
-                    JsonSerializer.Serialize(s, manifiesto, new JsonSerializerOptions { WriteIndented = true });
-                foreach (var r in recogidos)
+                using (var zip = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: true))
                 {
-                    var e = zip.CreateEntry(r.Nombre, CompressionLevel.Optimal);
-                    // El ZIP solo admite fechas de 1980 a 2107: una fuera de rango (un reloj mal puesto)
-                    // haría fallar la copia entera por un dato que no importa.
-                    if (r.Modificado.Year is >= 1980 and <= 2107) e.LastWriteTime = new DateTimeOffset(r.Modificado);
-                    using var s = e.Open();
-                    s.Write(r.Bytes);
+                    var m = zip.CreateEntry(NombreManifiesto, CompressionLevel.Optimal);
+                    using (var s = m.Open())
+                        JsonSerializer.Serialize(s, manifiesto, new JsonSerializerOptions { WriteIndented = true });
+                    foreach (var r in recogidos)
+                    {
+                        var e = zip.CreateEntry(r.Nombre, CompressionLevel.Optimal);
+                        // El ZIP solo admite fechas de 1980 a 2107: una fuera de rango (un reloj mal puesto)
+                        // haría fallar la copia entera por un dato que no importa.
+                        if (r.Modificado.Year is >= 1980 and <= 2107) e.LastWriteTime = new DateTimeOffset(r.Modificado);
+                        using var s = e.Open();
+                        s.Write(r.Bytes);
+                    }
                 }
+                fs.Flush(flushToDisk: true);   // antes de colocarlo, por lo mismo que ArchivoDatos.Sustituir
             }
             File.Move(tmp, destinoZip, overwrite: true);
             return new ResultadoCopia(destinoZip, recogidos.Count, new FileInfo(destinoZip).Length, "", avisos);
@@ -832,7 +836,9 @@ public static class CopiaSeguridad
     /// que se escribe lo último. Sustituye a otra preparada antes. No toca los archivos en uso.
     ///
     /// <paramref name="existe"/> sirve para elegir la forma de los acentos que tiene cada archivo en
-    /// este equipo (ver <see cref="MapaRaices.Traducir"/>); va fuera del hilo de la interfaz.
+    /// este equipo (ver <see cref="MapaRaices.Traducir"/>) y para seguir a las canciones que BeatTag ha
+    /// renombrado o movido después de la copia (ver <see cref="ConRenombrados"/>); va fuera del hilo de
+    /// la interfaz.
     /// </summary>
     public static ResultadoPreparacion PrepararRestauracion(ContenidoCopia c, AppPaths p, MapaRaices mapa,
                                                             Func<string, bool>? existe, DateTime ahora,
@@ -846,6 +852,13 @@ public static class CopiaSeguridad
         {
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
             Directory.CreateDirectory(dir);
+            var pasos = new List<RekordboxRelocator.PasoHistorial>();
+            if (existe != null)
+                try { pasos = RekordboxRelocator.LeerPasos(p.UndoDir, conDeshechos: true); }
+                catch (Exception e)
+                {
+                    avisos.Add($"no se ha podido leer el historial de cambios ({e.Message}), así que lo guardado de las canciones renombradas o movidas después de la copia conserva su ubicación anterior");
+                }
             foreach (var (nombre, original) in c.Archivos.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
             {
                 var bytes = original;
@@ -858,9 +871,15 @@ public static class CopiaSeguridad
                     continue;
                 }
                 var cambia = false;
-                if (!mapa.Vacio)
+                // Las sustituciones de la Bandeja guardan a la vez de dónde vino la descarga y dónde quedó:
+                // seguir los renombrados llevaría las dos rutas al mismo sitio y ya no se podrían deshacer.
+                var sigue = pasos.Count > 0 && !Igual(nombre, Path.GetFileName(Dj.AlmacenSustituciones.RutaEn(p.DataDir)));
+                if (!mapa.Vacio || sigue)
                 {
-                    var r = RutasJson.Reescribir(nodo, s => mapa.Traducir(s, existe));
+                    // Una aplicación deshecha no cuenta para las aplicadas: con su vuelta al nombre anterior,
+                    // la canción volvería a constar como aplicada y Enriquecer no la propondría más.
+                    var suyos = Igual(nombre, Path.GetFileName(p.AppliedPath)) ? pasos.Where(x => !x.AplicacionDeshecha) : pasos;
+                    var r = RutasJson.Reescribir(nodo, sigue ? ConRenombrados(nodo, mapa, suyos, c.Manifiesto.Fecha, existe!) : s => mapa.Traducir(s, existe));
                     nodo = r.Raiz;
                     reescritas += r.Cambiadas;
                     cambia = r.Cambiadas > 0;
@@ -881,7 +900,7 @@ public static class CopiaSeguridad
                     foreach (var k in cfg.Select(x => x.Key).Where(EsDelEquipo).ToList()) { cfg.Remove(k); cambia = true; }
                 }
                 if (cambia) bytes = Encoding.UTF8.GetBytes(nodo!.ToJsonString(new JsonSerializerOptions { WriteIndented = esConfig }));
-                File.WriteAllBytes(Path.Combine(dir, nombre), bytes);
+                ArchivoDatos.Sustituir(Path.Combine(dir, nombre), bytes);
                 archivos.Add(nombre);
             }
             if (archivos.Count == 0) throw new InvalidOperationException("ningún archivo de la copia se puede restaurar");
@@ -891,7 +910,7 @@ public static class CopiaSeguridad
                 Preparada = ahora, FechaCopia = c.Manifiesto.Fecha, Origen = Path.GetFileName(c.Origen),
                 Archivos = archivos, RutasReescritas = reescritas,
             };
-            File.WriteAllText(Path.Combine(dir, NombreRestauracion), JsonSerializer.Serialize(marca, new JsonSerializerOptions { WriteIndented = true }));
+            ArchivoDatos.Sustituir(Path.Combine(dir, NombreRestauracion), JsonSerializer.SerializeToUtf8Bytes(marca, new JsonSerializerOptions { WriteIndented = true }));
             return new ResultadoPreparacion(archivos.Count, reescritas, avisos, "", resellados);
         }
         catch (Exception e)
@@ -899,6 +918,54 @@ public static class CopiaSeguridad
             try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); } catch { }
             return new ResultadoPreparacion(0, 0, avisos, "No se pudo preparar la restauración: " + e.Message);
         }
+    }
+
+    /// <summary>
+    /// La traducción de <paramref name="mapa"/> y, detrás, la de los renombrados anotados para deshacer:
+    /// lo guardado de una canción que BeatTag renombró o movió después de la copia pasa a la ruta que
+    /// tiene ahora. Sin esto, restaurar la copia del lunes tras organizar el martes por género dejaba
+    /// aplicadas, descartadas, casillas, avisos aceptados e identificaciones en rutas que ya no existen,
+    /// y Enriquecer lo volvía a proponer todo (las fichas ya se recolocan solas).
+    ///
+    /// Una ruta que el mapa no cambia se toma por una de este equipo: solo cuentan los pasos dados desde
+    /// <paramref name="fecha"/>, la de la copia, porque antes pudo tener ese mismo nombre otra canción. Y
+    /// si ahora la ocupa otra, lo guardado sigue igualmente a la suya. Una que el mapa sí cambia puede ser
+    /// de otro equipo, que nada tiene que ver con la fecha de este historial: ahí cuentan todos los pasos,
+    /// y solo si en la ruta ya no hay nada.
+    ///
+    /// Nunca se desplaza a otra entrada del mismo archivo que ya tenga la ruta nueva. El disco solo se mira
+    /// para las rutas que están en el historial.
+    ///
+    /// Límite: de una ejecución que estaba en marcha al hacer la copia no se sigue nada, porque el
+    /// historial solo guarda cuándo empezó; para cubrirla haría falta la hora en cada registro.
+    /// </summary>
+    private static Func<string, string?> ConRenombrados(JsonNode nodo, MapaRaices mapa,
+        IEnumerable<RekordboxRelocator.PasoHistorial> pasos, DateTime fecha, Func<string, bool> existe)
+    {
+        // El historial, con las ubicaciones de ahora: si el disco cambió de letra después de organizar, sus
+        // rutas son las de antes.
+        var aqui = pasos.Select(x => x with { De = mapa.Traducir(x.De) ?? x.De, A = mapa.Traducir(x.A) ?? x.A }).ToList();
+        var todos = RekordboxRelocator.Encadenar(aqui);
+        fecha = fecha.AddTicks(-(fecha.Ticks % TimeSpan.TicksPerSecond));   // el historial guarda segundos
+        var desdeLaCopia = RekordboxRelocator.Encadenar(aqui.Where(x => x.Cuando >= fecha), laDelPrincipio: true);
+
+        var destinos = new Dictionary<string, string>();
+        var ocupadas = new HashSet<string>(ComparadorRutas.Instancia);
+        var siguen = new List<(string Copia, string Nueva)>();
+        foreach (var s in RutasJson.Rutas(nodo))
+        {
+            if (destinos.ContainsKey(s)) continue;
+            var t = destinos[s] = mapa.Traducir(s, existe) ?? s;
+            // Las casillas «Aplicar» llevan la huella de la propuesta detrás de la ruta.
+            var corte = t.IndexOf(Pipeline.ApplyMarks.SeparadorHuella);
+            var ruta = corte < 0 ? t : t[..corte];
+            var deAqui = t == s;
+            if ((deAqui ? desdeLaCopia : todos).TryGetValue(ruta, out var ahora) && (deAqui || !existe(ruta)) && existe(ahora))
+                siguen.Add((s, ahora + t[ruta.Length..]));
+            else ocupadas.Add(t);
+        }
+        foreach (var (s, nueva) in siguen) if (ocupadas.Add(nueva)) destinos[s] = nueva;
+        return s => destinos.GetValueOrDefault(s);
     }
 
     /// <summary>La restauración preparada que espera al próximo arranque, o null.</summary>
