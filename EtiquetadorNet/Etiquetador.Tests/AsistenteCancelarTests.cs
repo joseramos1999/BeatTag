@@ -21,7 +21,7 @@ public class AsistenteCancelarTests : IDisposable
     private string Musica => Directory.CreateDirectory(Path.Combine(_dir, "Musica")).FullName;
     public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
 
-    /// <summary>Un Ollama de mentira: contesta lo que se le diga a cada pregunta.</summary>
+    /// <summary>Un Ollama de mentira: contesta lo que se le diga a cada pregunta. También hace de Deezer parado.</summary>
     private sealed class OllamaFalso(Func<int, CancellationToken, Task<string>> responder) : HttpMessageHandler
     {
         public int Preguntas;
@@ -48,7 +48,8 @@ public class AsistenteCancelarTests : IDisposable
         f.Save();
     }
 
-    private async Task<AsistenteViewModel> AsistenteAsync(OllamaFalso? ollama = null)
+    /// <param name="deezer">Quién responde por Deezer. Sin él, desactivado: las pruebas no salen a internet.</param>
+    private async Task<AsistenteViewModel> AsistenteAsync(OllamaFalso? ollama = null, HttpMessageHandler? deezer = null)
     {
         var datos = Directory.CreateDirectory(Path.Combine(_dir, "datos")).FullName;
         var store = new LibraryStore(new AppConfig { Folders = new() { Musica } }, () => { }, new ScanCache(Path.Combine(_dir, "scan.json")));
@@ -58,8 +59,8 @@ public class AsistenteCancelarTests : IDisposable
             => typeof(AppEngine).GetField($"<{propiedad}>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(motor, valor);
         Poner("Fichas", new AlmacenFichas(motor.Paths.FichasDjPath));
         Poner("Colecciones", new AlmacenColecciones(motor.Paths.ColeccionesPath));
-        Poner("Deezer", new DeezerProvider(motor.Api));
-        motor.Config.UseDeezer = false;   // las pruebas no salen a internet
+        Poner("Deezer", new DeezerProvider(deezer == null ? motor.Api : new ApiClient(motor.Paths, new HttpClient(deezer))));
+        motor.Config.UseDeezer = deezer != null;
         if (ollama != null) Poner("Ai", new OllamaClient(motor.Api, http: new HttpClient(ollama)));
         return new AsistenteViewModel(motor) { IaDisponible = ollama != null, Modelo = "llama3.2" };
     }
@@ -93,6 +94,30 @@ public class AsistenteCancelarTests : IDisposable
         Assert.StartsWith("Cancelado: quedan 2 nombres sin consultar a la IA. ", vm.Status);
         Assert.True(vm.IaDisponible);   // cancelar no es que la IA haya fallado
         Assert.False(vm.IsBusy);
+    }
+
+    // La otra espera del bucle: la IA ya ha contestado y se está contrastando su propuesta con Deezer.
+    [Fact]
+    public async Task Cancelar_mientras_se_contrasta_con_Deezer_conserva_lo_que_dijo_la_ia()
+    {
+        for (var i = 1; i <= 3; i++) Cancion($"Artista {i} - Tema (Intro Privad.mp3", "", "");
+        AsistenteViewModel vm = null!;
+        var ollama = new OllamaFalso((_, _) => Task.FromResult("""{"artist":"","title":"Tema","version":"Intro Privado","is_mashup":false,"confidence":0.9}"""));
+        var deezer = new OllamaFalso(async (_, ct) =>
+        {
+            vm.CancelarCommand.Execute(null);   // la consulta al catálogo se queda a medias
+            await Task.Delay(Timeout.Infinite, ct);
+            return "";
+        });
+        vm = await AsistenteAsync(ollama, deezer);
+
+        await UnSoloHilo.Ejecutar(() => vm.Completar.BuscarCommand.ExecuteAsync(null));
+
+        Assert.Equal((1, 1), (ollama.Preguntas, deezer.Preguntas));
+        Assert.Equal(new[] { OrigenCompletado.IaSinConfirmar, OrigenCompletado.SinPropuesta, OrigenCompletado.SinPropuesta },
+                     vm.Completar.Filas.Select(f => f.Completado.Origen));
+        Assert.EndsWith("Tema (Intro Privado)", vm.Completar.Filas[0].Propuesto);
+        Assert.StartsWith("Cancelado: quedan 2 nombres sin consultar a la IA. ", vm.Status);
     }
 
     // El primer sondeo a Ollama se traga la cancelación: parecía que no respondía, y la cabecera daba
