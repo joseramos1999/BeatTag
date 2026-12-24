@@ -233,6 +233,33 @@ public class VistasTests : IDisposable
         Assert.True(malas.Count == 0, string.Join("\n", malas));
     }
 
+    // Barras más cortas que las de arriba, pero con textos largos: tampoco cabían.
+    [Theory]
+    [InlineData("SettingsView", "Limpiar")]
+    [InlineData("SettingsView", "Probar")]
+    [InlineData("SettingsView", "Instalar Ollama")]
+    [InlineData("SettingsView", "Probar conexión")]
+    [InlineData("IdentifyView", "Usar también AudD (de pago) con las que el gratuito no reconozca")]
+    [InlineData("QualityView", "Analizar calidad real")]
+    [InlineData("DuplicatesView", "🗑 Enviar marcadas a la papelera")]
+    [InlineData("ColeccionesView", "Guardar como lista (M3U8)")]
+    public void Estos_controles_van_en_una_barra_que_pasa_de_linea(string vista, string texto)
+    {
+        var control = Assert.Single(Xaml(vista).Descendants(), e => (string?)e.Attribute("Content") == texto || (string?)e.Attribute("Text") == texto);
+
+        Assert.DoesNotContain(control.Ancestors(Av + "StackPanel"), a => (string?)a.Attribute("Orientation") == "Horizontal");
+    }
+
+    // El aviso de que falta la clave de AcoustID mide 446 píxeles más que el hueco que le quedaba junto a los botones.
+    [Fact]
+    public void El_estado_de_Reanalizar_se_lee_entero()
+    {
+        var estado = Assert.Single(Xaml("SearchDialog").Descendants(Av + "TextBlock"), e => Nombre(e) == "SearchStatus");
+
+        Assert.Equal("Wrap", (string?)estado.Attribute("TextWrapping"));
+        Assert.DoesNotContain(estado.Ancestors(Av + "StackPanel"), a => (string?)a.Attribute("Orientation") == "Horizontal");
+    }
+
     // «Cancelar», «Todas las marcadas (1.234)» y «Solo las visibles (98)» miden 475 píxeles y con 480 de ancho el hueco era de 440.
     [Fact]
     public void La_confirmacion_tiene_sitio_para_sus_tres_botones()
@@ -392,8 +419,19 @@ public class VistasTests : IDisposable
         var colores = Colores(tema);
 
         Assert.True(Contraste(colores["NavGrupo"], colores["NavFondo"]) >= 4.5, "títulos de la barra lateral");
-        foreach (var tipo in Enum.GetNames<LogKind>())
-            Assert.True(Contraste(colores["Log" + tipo], fondoRegistro) >= 4.5, $"línea «{tipo}» del registro, tema {tema}");
+        foreach (var tipo in Enum.GetValues<LogKind>())
+            Assert.True(Contraste(colores[LogLine.Clave(tipo)], fondoRegistro) >= 4.5, $"línea «{tipo}» del registro, tema {tema}");
+    }
+
+    // Si el enlace se pierde, las líneas salen todas del mismo color y nada más lo dice.
+    [Fact]
+    public void Cada_linea_del_registro_toma_el_color_de_su_tipo_y_del_tema()
+    {
+        var mensaje = Assert.Single(Xaml("SettingsView").Descendants(Av + "TextBlock"), t => (string?)t.Attribute("Text") == "{Binding Message}");
+        var color = Assert.Single(mensaje.Elements(Av + "TextBlock.Foreground").Elements(Av + "MultiBinding"));
+
+        Assert.Equal("{x:Static vm:LogLine.Pincel}", (string?)color.Attribute("Converter"));
+        Assert.Equal(["Kind", "$parent[ListBox].ActualThemeVariant"], color.Elements(Av + "Binding").Select(b => (string?)b.Attribute("Path")));
     }
 
     // --- Vaciar carpetas ---

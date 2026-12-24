@@ -32,8 +32,10 @@ public sealed record LogLine(DateTime Time, string Message, LogKind Kind)
     /// Tema.axaml): un mismo color no se lee bien sobre blanco y sobre gris oscuro.
     /// </summary>
     public static readonly IMultiValueConverter Pincel = new FuncMultiValueConverter<object?, IBrush?>(v =>
-        v.ToList() is [LogKind tipo, ThemeVariant tema] && Application.Current?.TryGetResource("Log" + tipo, tema, out var pincel) == true
+        v.ToList() is [LogKind tipo, ThemeVariant tema] && Application.Current?.TryGetResource(Clave(tipo), tema, out var pincel) == true
             ? pincel as IBrush : Brushes.Gray);
+
+    internal static string Clave(LogKind tipo) => "Log" + tipo;
 
     public FontWeight Peso => Kind is LogKind.Sum or LogKind.Head ? FontWeight.SemiBold : FontWeight.Normal;
 }
