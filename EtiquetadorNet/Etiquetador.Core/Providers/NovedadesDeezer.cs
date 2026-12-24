@@ -412,7 +412,7 @@ public sealed class NovedadesDeezer
     /// «Acústico» → «acustico»). MEDIDO en la misma búsqueda: «Pinterest (Spanish)» se daba por
     /// publicada en «Pinterest (Portuguese)».
     /// </summary>
-    private static readonly Regex NombraVersion = new(
+    internal static readonly Regex NombraVersion = new(
         @"\b(?:remix(?:es)?|rmx|mix|edit|re ?edit|refix|rework|flip|bootleg|vip|dub|extended|live|en vivo|en directo|directo|unplugged|acoustic|acustic[oa]|version|versiones|sessions?|cover|mashup|blend|slowed|sped up|instrumental|acapella|a ?cappella|spanish|english|portuguese|french|italian|german|espanol|ingles|portugues|frances|italiano)\b",
         RegexOptions.CultureInvariant);
 

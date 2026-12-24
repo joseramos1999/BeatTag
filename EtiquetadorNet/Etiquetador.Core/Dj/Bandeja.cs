@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Etiquetador.Core.Analysis;
 using Etiquetador.Core.Pipeline;
+using Etiquetador.Core.Providers;
 
 namespace Etiquetador.Core.Dj;
 
@@ -156,18 +157,24 @@ public static class RevisionBandeja
             var palabras = Palabras(zona);
             // Cada palabra del artista y del título se descuenta una vez: en «Talk Dirty (Dirty)» sobra una.
             if (!entreParentesis) palabras.RemoveAll(artista.Remove);
-            var describeUnaVersion = PalabraDeVersion.IsMatch(string.Join(' ', palabras));
+            var texto = string.Join(' ', palabras);
+            // Entre paréntesis bastan palabras que fuera suelen ser de la canción: «(Spanish)», «(Cover)», «(Bachata)».
+            var describeUnaVersion = PalabraDeVersion.IsMatch(texto)
+                || entreParentesis && (NovedadesDeezer.NombraVersion.IsMatch(texto) || EstiloDeVersion.SoloEstilo.IsMatch(zona));
             palabras.RemoveAll(titulo.Remove);
-            if (describeUnaVersion) version.UnionWith(palabras.Where(p => !NoDistingue.IsMatch(p)));
+            // «(Remix 1)» no es «(Remix 2)». Fuera de paréntesis, dos cifras o más son el BPM o el número de pista.
+            if (describeUnaVersion)
+                version.UnionWith(palabras.Where(p => !NoDistingue.IsMatch(p) || char.IsDigit(p[^1]) && (entreParentesis || p.Length == 1)));
         }
-        foreach (var zona in TextUtils.Rx("[-–—]").Split(Parentesis.Replace(nombre, " - "))) Mirar(zona, false);
+        // Solo separa el guion con un espacio al lado: el de «tema-dj-x-remix» o «Jay-Z Remix» parte el nombre de quien firma.
+        foreach (var zona in TextUtils.Rx(@"\s[-–—]|[-–—]\s").Split(Parentesis.Replace(nombre, " - "))) Mirar(zona, false);
         foreach (Match m in Parentesis.Matches(nombre)) Mirar(m.Groups[1].Value, true);
 
         // Muchas bibliotecas guardan las acapellas en su carpeta sin decirlo en el nombre.
         if (!SoloVozOSoloBase.IsMatch(nombre + " " + MismasPalabras(t.Title)))
         {
             if (Identificacion.EsAcapella(t.FilePath)) version.Add("acapella");
-            else if (IndiceVersiones.Instrumental.IsMatch(Path.GetFileName(Path.GetDirectoryName(t.FilePath) ?? ""))) version.Add("instrumental");
+            else if (IndiceVersiones.Instrumental.IsMatch(Path.GetDirectoryName(t.FilePath) ?? "")) version.Add("instrumental");
         }
         return new Grabacion(t.DurationSeconds, string.Join(' ', version));
     }
@@ -178,7 +185,8 @@ public static class RevisionBandeja
 
     /// <summary>Lo que dice que ahí se describe una versión.</summary>
     private static readonly Regex PalabraDeVersion = new(
-        Descriptors.DescRe + @"|\b(?:mix|refix|karaoke|acoustic|acustic[oa]|unplugged|vivo|directo)\b", IC);
+        $@"{Descriptors.DescRe}|{NovedadesDeezer.VersionAlterada}|"
+        + @"\b(?:mix|refix|re\s?edit|acoustic|acustic[oa]|unplugged|vivo|directo|vocals?|parte?|pt|\d+bpm\d+)\b", IC | RegexOptions.Compiled);
 
     /// <summary>Lo que acompaña a una versión sin distinguirla: «Original Mix», «Album Version», «8A 128 Bpm», « - copia».</summary>
     private static readonly Regex NoDistingue = new(
@@ -189,11 +197,17 @@ public static class RevisionBandeja
     /// <summary>Las formas de escribir lo mismo, para que «(Acap)» sea «(Acapella)» y «(Explicit)», «(Dirty)».</summary>
     private static readonly (Regex De, string A)[] Sinonimos =
     {
-        (new(@"\b(?:a\s*c{1,2}a+p{1,2}e+l{1,2}a+s?\b|aca(?=\s*(?:in|out)?\b))", IC), "acapella "),
-        (new(@"\binst(?:r|rumental(?:es|s))?\b", IC), "instrumental"),
+        (new(@"\b(?:a\s*c{1,2}a+p{1,2}e+l{1,2}a+s?\b|aca(?=\s*(?:in|out)?\b)|(?:solo\s+voz|vocals?\s+only)\b)", IC), "acapella "),
+        (new(@"\b(?:inst(?:r|rumental(?:es|s))?|sin\s+voz)\b", IC), "instrumental"),
         (new(@"\b(?:explicit|explicita|uncensored|sucia)\b", IC), "dirty"),
         (new(@"\b(?:censored|censurada|limpia)\b", IC), "clean"),
+        (new(@"\bmash\s*-?\s*ups?\b", IC), "mashup"),
+        (new(@"\btransicion(?:es)?\b", IC), "transition"),
+        (new(@"\bextendid[oa]\b", IC), "extended"),
         (new(Descriptors.PoolRe, IC), " "),
+        // Los dos tempos de una transición, en una sola palabra: «100-128» no es «128-100».
+        (new(@"\b(\d{2,3})\s*bpm\b", IC), "$1 "),
+        (new(@"\b([6-9]\d|[12]\d\d)(?:\s*[-–—]\s*|\s+(?:a|to)\s+)([6-9]\d|[12]\d\d)\b", IC), "$1bpm$2"),
     };
 
     private static string MismasPalabras(string? s)

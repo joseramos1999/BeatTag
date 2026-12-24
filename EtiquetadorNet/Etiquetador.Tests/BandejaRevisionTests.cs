@@ -154,6 +154,23 @@ public class BandejaRevisionTests : IDisposable
     [InlineData("Losing It (Intro)", "Losing It (Hype Intro)")]
     [InlineData("Losing It (DJ X Remix)", "Losing It (DJ Y Remix)")]
     [InlineData("Fisher - Losing It DJ X Remix", "Fisher - Losing It DJ Y Remix")]
+    [InlineData("fisher-losing-it-dj-x-remix", "fisher-losing-it-dj-y-remix")]
+    [InlineData("Losing It (Remix 1)", "Losing It (Remix 2)")]
+    [InlineData("Fisher - Losing It Remix 1", "Fisher - Losing It Remix 2")]
+    [InlineData("Losing It (Intro 128)", "Losing It (Intro 100 Bpm)")]
+    [InlineData("Losing It (Transition 100-128)", "Losing It (Transition 128-100)")]
+    [InlineData("Losing It Transición 100 a 128", "Losing It Transición 128 a 100")]
+    [InlineData("Losing It", "Losing It (95-128)")]
+    [InlineData("Losing It (Bachata)", "Losing It (Salsa)")]
+    [InlineData("Losing It (Spanish)", "Losing It (English)")]
+    [InlineData("Losing It (Parte 1)", "Losing It (Parte 2)")]
+    [InlineData("Losing It", "Losing It (Mash Up)")]
+    [InlineData("Losing It", "Losing It (Extendida)")]
+    [InlineData("Losing It", "Losing It (Reedit)")]
+    [InlineData("Losing It", "Losing It (Slowed)")]
+    [InlineData("Losing It", "Losing It (Sped Up)")]
+    [InlineData("Losing It", "Losing It (Sin Voz)")]
+    [InlineData("Losing It", "Losing It (Vocals Only)")]
     public void Si_el_nombre_dice_otra_version_no_es_una_copia(string una, string otra)
     {
         var (a, b) = (Tema(una + ".mp3", 128, segundos: 0), Tema(otra + ".mp3", segundos: 0));
@@ -172,6 +189,14 @@ public class BandejaRevisionTests : IDisposable
     [InlineData("Losing It (Extended)", "Losing It (Extended Mix) 8A 124 Bpm")]
     [InlineData("Losing It (Intro Clean)", "Losing It (Clean Intro)")]
     [InlineData("Losing It (DJ X Remix)", "Fisher & Otro - Losing It DJ X Remix")]
+    [InlineData("Losing It Clean", "01 - 124 - Fisher - Losing It (Clean) 10A 128")]
+    [InlineData("Losing It (Clean)", "2024-12-24 fisher-losing-it-clean-124")]
+    [InlineData("Losing It (Transition 100-128 Bpm)", "Fisher - Losing It Transición 100 a 128")]
+    [InlineData("Losing It (Intro 128 Bpm)", "Losing It (Intro 128bpm)")]
+    [InlineData("Losing It (Mashup)", "Losing It (Mash Up)")]
+    [InlineData("Losing It (Extended Mix)", "Losing It (Extendida)")]
+    [InlineData("Losing It (Acapella)", "Losing It (Solo Voz)")]
+    [InlineData("Losing It (Instrumental)", "Losing It (Sin Voz)")]
     [InlineData("Losing It", "Losing It (Original Mix)")]
     [InlineData("Losing It", "01 Fisher - Losing It (Official Video) [www.pool.com]")]
     public void La_misma_version_escrita_de_otra_manera_es_una_copia(string una, string otra)
@@ -184,6 +209,9 @@ public class BandejaRevisionTests : IDisposable
     [InlineData("Jason Derulo", "Talk Dirty", "Talk Dirty", "descarga", true)]
     [InlineData("Jason Derulo", "Talk Dirty", "Talk Dirty", "Talk Dirty (Dirty)", false)]
     [InlineData("Jason Derulo", "Talk Dirty (DJ X Remix)", "Talk Dirty - DJ X Remix", "descarga", true)]
+    // Lo que acompaña a una versión que ya dice el título la distingue, aunque «Dirty ft. Redman» se escriba igual.
+    [InlineData("Fisher", "Losing It (Remix)", "Losing It DJ X Remix", "Losing It DJ Y Remix", false)]
+    [InlineData("Fisher", "Losing It Remix", "Losing It Remix ft. Ozuna", "Losing It Remix ft. Feid", false)]
     public void Las_palabras_del_artista_y_del_titulo_no_cuentan_como_version(string artista, string titulo, string una, string otra, bool copia)
     {
         var avisos = Assert.Single(Revisar(new[] { Tema(otra + ".mp3", 320, artista, titulo) }, Tema(una + ".mp3", 320, artista, titulo))).Avisos;
@@ -192,11 +220,13 @@ public class BandejaRevisionTests : IDisposable
 
     // Con la acapella guardada en su carpeta, sin decirlo en el nombre, se proponía sustituirla por el tema cantado.
     [Theory]
-    [InlineData("Acapellas", "Acapella")]
-    [InlineData("Instrumentales", "Instrumental")]
-    public void La_carpeta_de_la_biblioteca_tambien_dice_la_version(string carpeta, string version)
+    [InlineData("Acapellas", "", "Acapella")]
+    [InlineData("Acapellas", "2024", "Acapella")]
+    [InlineData("Instrumentales", "", "Instrumental")]
+    [InlineData("Instrumentales", "2024", "Instrumental")]
+    public void La_carpeta_de_la_biblioteca_tambien_dice_la_version(string carpeta, string subcarpeta, string version)
     {
-        var enBiblioteca = new Track { FilePath = Ruta("Musica", carpeta, "Fisher - Losing It.mp3"), Artist = "Fisher", Title = "Losing It", Bitrate = 128, DurationSeconds = 200 };
+        var enBiblioteca = new Track { FilePath = Ruta("Musica", carpeta, subcarpeta, "Fisher - Losing It.mp3"), Artist = "Fisher", Title = "Losing It", Bitrate = 128, DurationSeconds = 200 };
         var cantada = Tema("Fisher - Losing It.mp3");
 
         Assert.Contains(Assert.Single(Revisar(new[] { cantada }, enBiblioteca)).Avisos, a => a.Tipo == TipoAviso.OtraVersion);
