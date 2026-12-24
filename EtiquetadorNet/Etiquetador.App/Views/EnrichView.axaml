@@ -7,7 +7,9 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="560"
              x:Class="Etiquetador.App.Views.EnrichView"
-             x:DataType="vm:EnrichViewModel">
+             x:DataType="vm:EnrichViewModel"
+             Background="Transparent">
+    <!-- El fondo es para poder soltar carpetas en cualquier punto: sin él, los huecos y la tabla vacía no reciben el ratón. -->
 
     <UserControl.Styles>
         <!-- Botones de acción con color: texto blanco y en negrita -->

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Specialized;
-using System.IO;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
@@ -216,19 +215,11 @@ public partial class EnrichView : UserControl
     }
 
     private void OnDragOver(object? sender, DragEventArgs e)
-        => e.DragEffects = e.DataTransfer.Contains(DataFormat.File) ? DragDropEffects.Copy : DragDropEffects.None;
+        => e.DragEffects = FolderListView.TraeRutas(e.DataTransfer) ? DragDropEffects.Copy : DragDropEffects.None;
 
     private void OnDrop(object? sender, DragEventArgs e)
     {
         if (DataContext is not EnrichViewModel vm) return;
-        var items = e.DataTransfer.TryGetFiles();
-        if (items is null) return;
-        foreach (var it in items)
-        {
-            var p = it.TryGetLocalPath();
-            if (string.IsNullOrEmpty(p)) continue;
-            var dir = Directory.Exists(p) ? p : Path.GetDirectoryName(p);
-            if (!string.IsNullOrEmpty(dir)) vm.AddFolder(dir);
-        }
+        foreach (var dir in FolderListView.CarpetasSoltadas(e.DataTransfer)) vm.AddFolder(dir);
     }
 }

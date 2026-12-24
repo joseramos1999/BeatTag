@@ -1,7 +1,10 @@
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Etiquetador.App.Services;
@@ -71,5 +74,30 @@ public partial class FolderListView : UserControl
             if (!await ConfirmDialog.AskAsync(owner, c.Titulo, c.Cuerpo, c.Nota, c.Aceptar)) return;
         }
         await vm.AnalizarAmbitoAsync(prep.Ambito, marcarRaiz: prep.RaizDesmarcada);
+    }
+
+    // --- Soltar carpetas o canciones (Biblioteca y Enriquecer) ---
+
+    /// <summary>
+    /// Si lo que se arrastra está en el disco. En Windows, lo de dentro de un .zip, un correo o un
+    /// teléfono también llega como archivos, pero sin ruta: no se puede añadir, y solo pedir la lista lo
+    /// extrae entero en el hilo de la interfaz (unos 6 s con un .zip de 480 MB).
+    /// </summary>
+    internal static bool TraeRutas(IDataTransfer datos)
+    {
+        bool Hay(string formato) => datos.Formats.Any(f => f.Identifier == formato);
+        return datos.Contains(DataFormat.File) && (Hay("FileNameW") || !Hay("FileGroupDescriptorW"));
+    }
+
+    /// <summary>Las carpetas que se han soltado; de una canción, la carpeta en la que está.</summary>
+    internal static IEnumerable<string> CarpetasSoltadas(IDataTransfer datos)
+    {
+        if (!TraeRutas(datos) || datos.TryGetFiles() is not { } archivos) yield break;
+        foreach (var a in archivos)
+        {
+            var ruta = a.TryGetLocalPath();
+            var carpeta = Directory.Exists(ruta) ? ruta : Path.GetDirectoryName(ruta);
+            if (!string.IsNullOrEmpty(carpeta)) yield return carpeta;
+        }
     }
 }
