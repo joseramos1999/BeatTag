@@ -246,7 +246,8 @@ cuánto acierta:
 
 - **Buscar con una frase**: lo seguro (géneros y artistas de la biblioteca, BPM, décadas, «sin
   palabrotas») se lee con reglas; la IA solo añade condiciones que justifica con tus palabras, y
-  salen desmarcadas.
+  salen desmarcadas. Entiende límites («más de 135 bpm», «antes de los 90»), y lo que la frase excluye
+  («sin reggaeton») no se añade como condición, aunque una colección tampoco puede descartarlo.
 - **Proponer fichas**: solo idioma y voz (acierta el idioma en unas 7 de cada 10). No propone la
   energía, porque no sabe estimarla.
 - **Unificar géneros**: las grafías conocidas se resuelven con reglas; la IA solo puede elegir entre
