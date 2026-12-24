@@ -821,7 +821,7 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
             }
 
             SustitucionBandeja.LlevarFicha(_engine.Fichas, vieja, nueva, res.Destino);
-            var errFichas = _engine.Fichas.Guardar();
+            var errFichas = _engine.GuardarFichas();
             registro.Destino = res.Destino;
             registro.FichaPuesta = _engine.Fichas.Obtener(res.Destino);
             // ANTES de que las cachés sigan a la descarga: lo decidido sobre la copia antigua no vale
@@ -976,12 +976,8 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
 
     private void GuardarBandeja()
     {
-        var err = _engine.Bandeja.Guardar();
-        if (err.Length > 0)
-        {
-            _engine.Logger.Err("No se pudo guardar el estado de la bandeja: " + err);
-            Status = "⚠ No se pudo guardar el estado de la bandeja: " + err;
-        }
+        var err = _engine.Registrar("el estado de la bandeja", _engine.Bandeja.Guardar());
+        if (err.Length > 0) Status = "⚠ No se pudo guardar el estado de la bandeja: " + err;
     }
 
     // --- Menú contextual ---

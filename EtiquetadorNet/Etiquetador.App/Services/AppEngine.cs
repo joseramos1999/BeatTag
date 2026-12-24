@@ -283,7 +283,8 @@ public sealed class AppEngine
 
     /// <summary>
     /// Guarda todo lo que vive en memoria y tiene cambios: análisis, casillas «Aplicar», aplicadas,
-    /// descartadas, avisos aceptados de «Comprobar audio», sonoridad, huellas e identificación. Cada
+    /// descartadas, avisos aceptados de «Comprobar audio», sonoridad, huellas e identificación, y las
+    /// fichas de DJ (se guardan con cada cambio, pero ese guardado puede haber fallado). Cada
     /// uno solo escribe si hay algo nuevo, así que llamarlo de más no cuesta. Los fallos se anotan en
     /// el registro y en los avisos de la ventana, y se devuelven.
     ///
@@ -307,6 +308,7 @@ public sealed class AppEngine
         Uno("las canciones aplicadas", Applied.Save);
         Uno("las canciones descartadas", Ignored.Save);
         Uno("los avisos aceptados de Comprobar audio", AudioAceptadas.Save);
+        Uno("las fichas de DJ", () => Fichas.SinGuardar ? Fichas.Guardar() : "");
         // Estas tres registran por su cuenta lo que les pase al guardar.
         Uno("la sonoridad", () => { Loudness.Save(); return ""; });
         Uno("las huellas", () => { EsperarColaDeHuellas(); Fingerprints.Save(); return ""; });
@@ -322,9 +324,10 @@ public sealed class AppEngine
     /// <summary>
     /// Anota en el registro y en los avisos un guardado que ha fallado (antes el error se perdía:
     /// ninguna llamada miraba lo que devolvía Save). Si ahora ha ido bien, quita el aviso que hubiera
-    /// de una vez anterior. Devuelve el error.
+    /// de una vez anterior. Devuelve el error. También para las páginas con almacén propio: su estado lo
+    /// cambia el siguiente mensaje, y el fallo dejaba de verse al momento.
     /// </summary>
-    private string Registrar(string que, string error)
+    internal string Registrar(string que, string error)
     {
         if (error.Length == 0) { Avisos.Quitar("guardar:" + que); return error; }
         Logger.Err($"No se pudo guardar {que}: {error}");
@@ -585,7 +588,7 @@ public sealed class AppEngine
     /// </summary>
     private void GuardarLoQueSigueAlArchivo()
     {
-        Registrar("las fichas de DJ", Fichas.Guardar());
+        GuardarFichas();
         Registrar("las canciones aplicadas", Applied.Save());
         Registrar("las canciones descartadas", Ignored.Save());
         Registrar("las casillas «Aplicar»", Marks.Save());
@@ -853,10 +856,8 @@ public sealed class AppEngine
                 _huerfanasConocidas = r.Huerfanas;
                 if (r.Movidas == 0) continue;
 
-                var err = Fichas.Guardar();
-                Logger.Detail($"Fichas de DJ: {r.Movidas} recolocada(s) tras renombrar archivos."
-                            + (err.Length > 0 ? $" ⚠ No se pudo guardar: {err}" : ""));
-                if (err.Length > 0) Avisos.Poner("guardar:fichas", "No se han podido guardar las fichas de DJ: " + err);
+                Logger.Detail($"Fichas de DJ: {r.Movidas} recolocada(s) tras renombrar archivos.");
+                GuardarFichas();
                 // Las páginas ya se recalcularon con el escaneo: hay que decirles que las fichas se movieron.
                 if (hiloInterfaz != null) hiloInterfaz.Post(_ => AvisarFichasCambiadas(), null);
                 else AvisarFichasCambiadas();
@@ -893,13 +894,17 @@ public sealed class AppEngine
 
     // --- Fichas de DJ: lo comparten la página de fichas y la bandeja ---
 
+    /// <summary>
+    /// Guarda las fichas en disco. Por aquí pasa todo el que las guarda: con una sola clave de aviso, el
+    /// de un fallo se quita en cuanto otro guardado va bien. Devuelve "" o el error.
+    /// </summary>
+    public string GuardarFichas() => Registrar("las fichas de DJ", Fichas.Guardar());
+
     /// <summary>Aplica unos cambios a la ficha de cada archivo y lo guarda en disco. Devuelve "" o el error.</summary>
     public string GuardarFichas(IReadOnlyList<string> rutas, CambiosFicha cambios)
     {
         foreach (var r in rutas) Fichas.Poner(r, cambios.AplicarA(Fichas.Obtener(r)));
-        var err = Fichas.Guardar();
-        if (err.Length > 0) Logger.Err("No se pudieron guardar las fichas de DJ: " + err);
-        return err;
+        return GuardarFichas();
     }
 
     /// <summary>
@@ -910,9 +915,7 @@ public sealed class AppEngine
     public string GuardarFichas(IEnumerable<(string Ruta, CambiosFicha Cambios)> cambios)
     {
         foreach (var (r, c) in cambios) Fichas.Poner(r, c.AplicarA(Fichas.Obtener(r)));
-        var err = Fichas.Guardar();
-        if (err.Length > 0) Logger.Err("No se pudieron guardar las fichas de DJ: " + err);
-        return err;
+        return GuardarFichas();
     }
 
     /// <param name="UndoErr">Cambios que están en disco y NO quedaron anotados para deshacer ("" si ninguno).</param>
@@ -1089,11 +1092,7 @@ public sealed class AppEngine
                 SeguirArchivo(de, a, default);   // renombrar no cambia ni la fecha ni el tamaño
             }, Logger, progreso, ct);
 
-        if (res.Hechos.Count > 0)
-        {
-            var err = Fichas.Guardar();
-            if (err.Length > 0) Registrar("las fichas de DJ", err);
-        }
+        if (res.Hechos.Count > 0) GuardarFichas();
         GuardarCachesDeAudio();
         return res;
     }
@@ -1153,9 +1152,7 @@ public sealed class AppEngine
     public string BorrarFichas(IReadOnlyList<string> rutas)
     {
         foreach (var r in rutas) Fichas.Quitar(r);
-        var err = Fichas.Guardar();
-        if (err.Length > 0) Logger.Err("No se pudieron guardar las fichas de DJ: " + err);
-        return err;
+        return GuardarFichas();
     }
 
     /// <param name="UndoErr">Cambios que están en disco y NO quedaron anotados para deshacer ("" si ninguno).</param>
@@ -1544,7 +1541,7 @@ public sealed class AppEngine
             Registrar("las sustituciones de la bandeja", almacen.Guardar());
             if (c.Deshechas.Count == 0 && c.Recuperadas.Count == 0) return;
 
-            Registrar("las fichas de DJ", Fichas.Guardar());
+            GuardarFichas();
             if (decisiones)
             {
                 Registrar("las canciones aplicadas", Applied.Save());

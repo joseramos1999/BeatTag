@@ -244,12 +244,8 @@ public partial class ColeccionesViewModel : ScanViewModelBase, IPaginaVisible
 
     private void Guardar()
     {
-        var err = _engine.Colecciones.Guardar();
-        if (err.Length > 0)
-        {
-            _engine.Logger.Err("No se pudieron guardar las colecciones: " + err);
-            Status = "⚠ No se pudieron guardar las colecciones: " + err;
-        }
+        var err = _engine.Registrar("las colecciones", _engine.Colecciones.Guardar());
+        if (err.Length > 0) Status = "⚠ No se pudieron guardar las colecciones: " + err;
     }
 
     protected override void Recompute()

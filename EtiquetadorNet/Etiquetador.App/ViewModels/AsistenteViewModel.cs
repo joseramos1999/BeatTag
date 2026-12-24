@@ -849,8 +849,7 @@ public sealed partial class FichasIaViewModel : ObservableObject
         HayAceptacionQueDeshacer = _aceptaciones.Count > 0;
 
         var devueltas = cambios.Deshacer(_p.Engine.Fichas);
-        var err = _p.Engine.Fichas.Guardar();
-        if (err.Length > 0) _p.Engine.Logger.Err("No se pudieron guardar las fichas de DJ: " + err);
+        var err = _p.Engine.GuardarFichas();
         foreach (var f in filas)
         {
             f.Aceptar = false;
