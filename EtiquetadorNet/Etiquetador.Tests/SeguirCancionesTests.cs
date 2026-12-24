@@ -1,0 +1,300 @@
+using System.Reflection;
+using Etiquetador.App.Services;
+using Etiquetador.App.ViewModels;
+using Etiquetador.Core;
+using Etiquetador.Core.Dj;
+using Etiquetador.Core.Pipeline;
+
+namespace Etiquetador.Tests;
+
+/// <summary>
+/// Qué se entera de que una canción se ha corregido, renombrado o movido. Cada página que escribe tiene
+/// que dejar en su sitio lo decidido en Enriquecer (aplicada, descartada, casillas), la ficha y los avisos
+/// de audio aceptados, y retirar las propuestas calculadas con lo de antes. Con las páginas, los archivos y
+/// el deshacer de verdad.
+/// </summary>
+public class SeguirCancionesTests : IDisposable
+{
+    private readonly string _dir = Mp3Fixture.NewTempDir();
+    private readonly string _musica;
+    private readonly AppPaths _paths;
+
+    public SeguirCancionesTests()
+    {
+        _musica = Directory.CreateDirectory(Path.Combine(_dir, "Musica")).FullName;
+        _paths = new AppPaths(Path.Combine(_dir, "datos"));
+        _paths.EnsureDirectories();
+    }
+
+    public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
+
+    // El catálogo simulado la encuentra y propone «… (Fast & Furious) (Sam Collins Remix)».
+    private const string Nombre = "Teriyaki Boyz - Tokyo Drift (Sam Collins Remix).mp3";
+
+    private string Cancion(string nombre = Nombre, string? carpeta = null)
+    {
+        var p = Path.Combine(Directory.CreateDirectory(carpeta ?? _musica).FullName, nombre);
+        Mp3Fixture.WriteMinMp3(p);
+        return p;
+    }
+
+    /// <summary>El motor de prueba con la biblioteca ya leída, las fichas, el deshacer y un catálogo simulado.</summary>
+    private async Task<AppEngine> MotorAsync()
+    {
+        var biblioteca = new LibraryStore(new AppConfig { Folders = new() { _musica } }, () => { }, new ScanCache(Path.Combine(_dir, "scan.json")));
+        await biblioteca.ScanAsync();
+        var motor = MotorDePrueba.Crear(_paths.DataDir, new Logger(), biblioteca);
+        void Poner(string campo, object valor) => typeof(AppEngine).GetField(campo, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(motor, valor);
+        Poner("<Fichas>k__BackingField", new AlmacenFichas(_paths.FichasDjPath));
+        Poner("<Apply>k__BackingField", new ApplyEngine());
+        var seguirDeshecho = typeof(AppEngine).GetMethod("SeguirDeshecho", BindingFlags.Instance | BindingFlags.NonPublic, new[] { typeof(ArchivoDeshecho) })!;
+        Poner("<Undo>k__BackingField", new UndoEngine(_paths) { AlDeshacer = a => seguirDeshecho.Invoke(motor, new object[] { a }) });
+        Poner("<Processor>k__BackingField", new CatalogoFalso()
+            .Responde(CatalogoFalso.BusquedaDeezer("Teriyaki", "Tokyo Drift"), CatalogoFalso.DeezerBusqueda(10, "Teriyaki Boyz", "Tokyo Drift (Fast & Furious)", 1))
+            .Responde(CatalogoFalso.PistaDeezer(10), CatalogoFalso.DeezerPista(0, "2006-06-20", "Teriyaki Boyz"))
+            .Responde(CatalogoFalso.AlbumDeezer(77), CatalogoFalso.DeezerAlbum("Rap/Hip Hop"))
+            .Procesador(_paths.DataDir));
+        var c = motor.Config;
+        c.UseDeezer = true;
+        c.UseItunes = c.UseSpotify = c.UseDiscogs = c.UseMusicBrainz = c.UseAcoustId = c.UseAi = c.CleanOnly = false;
+        return motor;
+    }
+
+    private static PreviewRow Propuesta(string ruta)
+    {
+        var r = new ProcessResult { FilePath = ruta, Old = Path.GetFileName(ruta), New = "Artista Equivocado - Otra Cancion.mp3", Found = true };
+        var fila = new PreviewRow { Result = r, Old = r.Old, Apply = true };
+        fila.UpdateFrom(r);
+        return fila;
+    }
+
+    private static async Task Editar(AppEngine motor, string ruta, Action<EditorViewModel> cambio)
+    {
+        var editor = new EditorViewModel(motor);
+        editor.SelectByPath(ruta);
+        cambio(editor);
+        await editor.SaveCommand.ExecuteAsync(null);
+        Assert.StartsWith("Guardado", editor.Status);
+    }
+
+    /// <summary>Renombra o mueve la canción desde esa página.</summary>
+    private async Task Cambiar(string pagina, AppEngine motor, string ruta)
+    {
+        var fila = new NotFoundRow { FilePath = ruta, FileName = Path.GetFileName(ruta), Suggestion = "Teriyaki Boyz - Nuevo", AiArtist = "Teriyaki Boyz", AiTitle = "Nuevo" };
+        var noEncontradas = new NotFoundViewModel(motor);
+        switch (pagina)
+        {
+            case "Editor":
+                await Editar(motor, ruta, e => e.FileName = "Teriyaki Boyz - Nuevo.mp3");
+                break;
+            case "Asistente":
+                Assert.Single((await Task.Run(() => motor.RenombrarArchivos(new[] { (ruta, "Teriyaki Boyz - Nuevo") }, null, default))).Hechos);
+                break;
+            case "Incompletas":
+                var incompletas = new IncompleteViewModel(motor);
+                incompletas.SelectedRow = incompletas.Rows.Single(r => r.FilePath == ruta);
+                await incompletas.ReanalyzeThisCommand.ExecuteAsync(null);
+                Assert.StartsWith("Actualizada", incompletas.Status);
+                break;
+            case "No encontradas, sugerencia":
+                noEncontradas.Rows.Add(fila);
+                noEncontradas.SelectedRow = fila;
+                await noEncontradas.AcceptSuggestionCommand.ExecuteAsync(null);
+                Assert.StartsWith("Aplicada", noEncontradas.Status);
+                break;
+            case "No encontradas, reanalizar":
+                await noEncontradas.ReanalyzeRowAsync(fila);
+                Assert.StartsWith("¡Encontrada", noEncontradas.Status);
+                break;
+            case "Organizar por género":
+                var plan = new PlanOrganizar { Movimientos = new[] { new MovimientoOrganizar(ruta, Path.Combine(_musica, "Pop", Path.GetFileName(ruta)), "Pop", "Pop") } };
+                Assert.Equal(1, (await Task.Run(() => motor.OrganizarPorGenero(plan, null, default))).Movidas);
+                break;
+            case "Bandeja":
+                var carpeta = Directory.CreateDirectory(Path.Combine(_musica, "Nuevas")).FullName;
+                Assert.Equal(1, (await Task.Run(() => motor.PasarABiblioteca(new[] { ruta }, carpeta, null, default))).Movidas);
+                break;
+        }
+    }
+
+    [Theory]
+    [InlineData("Editor")]
+    [InlineData("Asistente")]
+    [InlineData("Incompletas")]
+    [InlineData("No encontradas, sugerencia")]
+    [InlineData("No encontradas, reanalizar")]
+    [InlineData("Organizar por género")]
+    [InlineData("Bandeja")]
+    public Task Lo_decidido_sigue_a_la_cancion_y_su_propuesta_se_retira(string pagina) => UnSoloHilo.Ejecutar(async () =>
+    {
+        var vieja = Cancion();
+        var motor = await MotorAsync();
+        motor.Applied.Add(vieja);
+        motor.Ignored.Add(vieja);
+        motor.AudioAceptadas.Add(vieja);
+        motor.Marks.Set(EnrichViewModel.ClaveMarca(vieja, "h"), false);
+        motor.Fichas.Poner(vieja, new FichaDj { Energia = 7 });
+        var enriquecer = new EnrichViewModel(motor);
+        enriquecer.Rows.Add(Propuesta(vieja));
+
+        await Cambiar(pagina, motor, vieja);
+
+        Assert.False(File.Exists(vieja));
+        var nueva = Assert.Single(Directory.GetFiles(_musica, "*.mp3", SearchOption.AllDirectories));
+        Assert.Equal((true, false), (motor.Applied.Contains(nueva), motor.Applied.Contains(vieja)));
+        Assert.Equal((true, false), (motor.Ignored.Contains(nueva), motor.Ignored.Contains(vieja)));
+        Assert.Equal((true, false), (motor.AudioAceptadas.Contains(nueva), motor.AudioAceptadas.Contains(vieja)));
+        Assert.False(motor.Marks.Get(EnrichViewModel.ClaveMarca(nueva, "h")));
+        Assert.Null(motor.Marks.Get(EnrichViewModel.ClaveMarca(vieja, "h")));
+        Assert.Equal(7, motor.Fichas.Obtener(nueva)?.Energia);
+        // Guardado en disco, no solo en memoria.
+        Assert.True(new IgnoreList(_paths.AppliedPath).Contains(nueva));
+        Assert.True(new IgnoreList(_paths.IgnoredPath).Contains(nueva));
+        Assert.False(new ApplyMarks(_paths.ApplyMarksPath).Get(EnrichViewModel.ClaveMarca(nueva, "h")));
+        Assert.Equal(7, new AlmacenFichas(_paths.FichasDjPath).Obtener(nueva)?.Energia);
+
+        Assert.Empty(enriquecer.Rows);
+        Assert.StartsWith("Se retira 1 propuesta de la lista porque su archivo ha cambiado", enriquecer.Status);
+
+        // Al deshacer, todo vuelve con ella, y se retira lo propuesto entretanto.
+        enriquecer.Rows.Add(Propuesta(nueva));
+        var noEncontradas = new NotFoundViewModel(motor);
+        noEncontradas.Rows.Add(new NotFoundRow { FilePath = nueva });
+        await enriquecer.UndoCommand.ExecuteAsync(null);
+
+        Assert.True(File.Exists(vieja));
+        Assert.Equal((false, true), (motor.Ignored.Contains(nueva), motor.Ignored.Contains(vieja)));
+        Assert.False(motor.Marks.Get(EnrichViewModel.ClaveMarca(vieja, "h")));
+        Assert.Null(motor.Marks.Get(EnrichViewModel.ClaveMarca(nueva, "h")));
+        Assert.True(new IgnoreList(_paths.IgnoredPath).Contains(vieja));
+        Assert.Empty(enriquecer.Rows);
+        Assert.Contains("Se retira 1 propuesta", enriquecer.Status);
+        Assert.Empty(noEncontradas.Rows);
+    });
+
+    [Fact]
+    public Task Cambiar_solo_las_mayusculas_conserva_lo_decidido() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var ruta = Cancion("artista - tema.mp3");
+        var motor = await MotorAsync();
+        motor.Applied.Add(ruta);
+        motor.AudioAceptadas.Add(ruta);
+        motor.Marks.Set(EnrichViewModel.ClaveMarca(ruta, "h"), false);
+
+        Assert.Single(motor.RenombrarArchivos(new[] { (ruta, "Artista - Tema") }, null, default).Hechos);
+
+        var nueva = Path.Combine(_musica, "Artista - Tema.mp3");
+        Assert.Contains(nueva, motor.Applied.Items);
+        Assert.True(motor.AudioAceptadas.Contains(nueva));
+        Assert.False(motor.Marks.Get(EnrichViewModel.ClaveMarca(nueva, "h")));
+    });
+
+    // «Artista - Tema.mp3», ya aplicada, se envía a la papelera, y días después llega otra con ese mismo
+    // nombre: Enriquecer se la saltaba como «ya aplicada», también con «Reanalizar todo».
+    [Theory]
+    [InlineData("Bandeja")]
+    [InlineData("Asistente")]
+    [InlineData("No encontradas, sugerencia")]
+    public Task La_que_llega_no_hereda_lo_decidido_sobre_la_que_hubo_con_ese_nombre(string pagina) => UnSoloHilo.Ejecutar(async () =>
+    {
+        var llega = Cancion();
+        var destino = pagina == "Bandeja" ? Path.Combine(_musica, "Nuevas", Nombre) : Path.Combine(_musica, "Teriyaki Boyz - Nuevo.mp3");
+        var motor = await MotorAsync();
+        motor.Applied.Add(destino);
+        motor.Ignored.Add(destino);
+        motor.Marks.Set(destino, false);
+        motor.Marks.Set(EnrichViewModel.ClaveMarca(destino, "h"), false);
+        motor.Marks.Set(EnrichViewModel.ClaveMarca(llega, "suya"), false);
+
+        await Cambiar(pagina, motor, llega);
+
+        Assert.True(File.Exists(destino));
+        Assert.Equal(pagina.StartsWith("No encontradas"), motor.Applied.Contains(destino));   // aceptar la sugerencia sí la da por aplicada
+        Assert.False(motor.Ignored.Contains(destino));
+        Assert.Null(motor.Marks.Get(destino));
+        Assert.Null(motor.Marks.Get(EnrichViewModel.ClaveMarca(destino, "h")));
+        Assert.False(motor.Marks.Get(EnrichViewModel.ClaveMarca(destino, "suya")));
+    });
+
+    [Fact]
+    public Task La_que_llega_no_hereda_el_aviso_de_audio_aceptado() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var llega = Cancion();
+        var destino = Path.Combine(_musica, "Nuevas", Nombre);
+        var motor = await MotorAsync();
+        motor.AudioAceptadas.Add(destino);
+
+        await Cambiar("Bandeja", motor, llega);
+
+        Assert.False(motor.AudioAceptadas.Contains(destino));
+        Assert.False(new IgnoreList(_paths.AudioAceptadasPath).Contains(destino));
+    });
+
+    // La propuesta se calculó con las etiquetas de antes: con «Sobrescribir», aplicarla pisaba lo corregido,
+    // y sin él le ponía al archivo el nombre equivocado.
+    // Un análisis puede durar horas y las propuestas ya se ven mientras: ahí también se retiran.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Corregir_las_etiquetas_en_el_Editor_retira_la_propuesta(bool analizando) => UnSoloHilo.Ejecutar(async () =>
+    {
+        var ruta = Cancion();
+        var otra = Cancion("Otra - Que no cambia.mp3");
+        var motor = await MotorAsync();
+        var enriquecer = new EnrichViewModel(motor);
+        enriquecer.Rows.Add(Propuesta(ruta));
+        enriquecer.Rows.Add(Propuesta(otra));
+        var noEncontradas = new NotFoundViewModel(motor);
+        noEncontradas.Rows.Add(new NotFoundRow { FilePath = ruta });
+        noEncontradas.Rows.Add(new NotFoundRow { FilePath = otra });
+        if (analizando)
+        {
+            enriquecer.IsBusy = noEncontradas.IsBusy = true;
+            typeof(NotFoundViewModel).GetField("_cts", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(noEncontradas, new CancellationTokenSource());
+        }
+
+        await Editar(motor, ruta, e => { e.Artist = "Corregido"; e.Title = "Corregido"; });
+
+        Assert.Equal(otra, Assert.Single(enriquecer.Rows).Result.FilePath);
+        Assert.StartsWith("Se retira 1 propuesta de la lista", enriquecer.Status);
+        Assert.Equal(otra, Assert.Single(noEncontradas.Rows).FilePath);
+        Assert.Equal("Se retira 1 canción de la lista porque su archivo ha cambiado.", noEncontradas.Status);
+    });
+
+    [Fact]
+    public Task La_que_se_corrige_a_mitad_de_un_lote_no_se_aplica() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var primera = Cancion();
+        var corregida = Cancion("Otra - Corregida.mp3");
+        var motor = await MotorAsync();
+        var enriquecer = new EnrichViewModel(motor) { CoverMode = "keep" };
+        enriquecer.Rows.Add(Propuesta(primera));
+        enriquecer.Rows.Add(Propuesta(corregida));
+        enriquecer.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(EnrichViewModel.Status) && enriquecer.Status.StartsWith("Aplicando 1/2"))
+                motor.AvisarArchivosSustituidos(new[] { corregida });
+        };
+
+        await enriquecer.AplicarMarcadasAsync(soloVisibles: false);
+
+        Assert.False(File.Exists(primera));
+        Assert.True(File.Exists(corregida));
+        Assert.StartsWith("Aplicados 1 de 2", enriquecer.Status);
+    });
+
+    [Fact]
+    public Task Guardar_en_el_Editor_sin_cambiar_nada_no_retira_la_propuesta() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var ruta = Cancion();
+        var motor = await MotorAsync();
+        var enriquecer = new EnrichViewModel(motor);
+        enriquecer.Rows.Add(Propuesta(ruta));
+        var editor = new EditorViewModel(motor);
+        editor.SelectByPath(ruta);
+
+        await editor.SaveCommand.ExecuteAsync(null);
+
+        Assert.Single(enriquecer.Rows);
+    });
+}

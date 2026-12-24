@@ -144,6 +144,9 @@ public partial class IncompleteViewModel : ScanViewModelBase
             var fields = _engine.BuildFields();
             var undo = _engine.Paths.NuevoManifiesto();
             var res = await Task.Run(() => _engine.AplicarUnoAsync(r, _engine.Config.Overwrite, fields, "keep", null, undo, _engine.Paths.DoneLog));
+            _engine.SeguirDecisiones(row.FilePath, res.FinalPath);
+            await Task.Run(_engine.GuardarLoQueSigueAlArchivo);
+            if (res.TagOk) _engine.AvisarArchivosSustituidos(new[] { row.FilePath });
             // M12: se relee solo este archivo (con su nombre de antes y el de después), no todas las
             // carpetas. Al terminar, la biblioteca avisa y Recompute quita la fila si ya está completa.
             await _engine.Library.RefrescarAsync(new[] { row.FilePath, res.FinalPath });

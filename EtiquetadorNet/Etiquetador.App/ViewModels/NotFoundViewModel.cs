@@ -70,6 +70,26 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
         RowsView = new DataGridCollectionView(Rows);
         RowsView.GroupDescriptions.Add(new DataGridPathGroupDescription(nameof(NotFoundRow.Folder)));
         _filtroDiferido = new BusquedaDiferida(AplicarFiltro);
+        engine.ArchivosSustituidos += AlCambiarOtraPagina;
+    }
+
+    /// <summary>
+    /// Otra página ha corregido, renombrado o movido esas canciones («Editar esta canción», por ejemplo), o
+    /// se ha deshecho un cambio suyo: su fila apuntaría al archivo de antes.
+    /// </summary>
+    private void AlCambiarOtraPagina(IReadOnlyCollection<string> rutas)
+    {
+        // Las que escribe esta página las quita ella, que deja en la lista las que no se han podido
+        // renombrar. Mientras analiza (_cts), en cambio, el aviso es de otra.
+        if (IsBusy && _cts == null) return;
+        var cambiadas = new HashSet<string>(rutas, StringComparer.OrdinalIgnoreCase);
+        var quitar = Rows.Where(r => cambiadas.Contains(r.FilePath)).ToList();
+        if (quitar.Count == 0) return;
+        foreach (var r in quitar) Rows.Remove(r);
+        RowsView.Refresh();
+        Status = quitar.Count == 1
+            ? "Se retira 1 canción de la lista porque su archivo ha cambiado."
+            : $"Se retiran {quitar.Count} canciones de la lista porque su archivo ha cambiado.";
     }
 
     private readonly BusquedaDiferida _filtroDiferido;
@@ -227,6 +247,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
         int hechas = 0, sinRenombrar = 0, fallidas = 0, sinHistorial = 0;
         ApplyOneResult? ultimo = null;
         var tocadas = new List<string>();   // origen y destino de cada una: lo que se relee en la biblioteca
+        var escritas = new List<string>();
 
         try
         {
@@ -250,6 +271,8 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
                 var res = await Task.Run(() => _engine.AplicarUnoAsync(info, over: true, campos, "keep", null, undo, _engine.Paths.DoneLog, aplicada: true));
                 ultimo = res;
                 tocadas.Add(res.FinalPath);
+                _engine.SeguirDecisiones(row.FilePath, res.FinalPath);   // antes de darla por aplicada en su ruta nueva
+                if (res.TagOk) escritas.Add(row.FilePath);
                 if (res.UndoErr.Length > 0) sinHistorial++;
 
                 // Aceptar la sugerencia es sobre todo RENOMBRAR: si el renombrado falla (el Explorador,
@@ -278,7 +301,8 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
                 await _engine.PuntoDeControlAsync();   // lo dado por aplicado se guarda también a mitad de un lote largo
             }
 
-            _engine.Applied.Save();
+            await Task.Run(_engine.GuardarLoQueSigueAlArchivo);
+            _engine.AvisarArchivosSustituidos(escritas);
             RowsView.Refresh();
             SetSelection(Array.Empty<NotFoundRow>());
             // M12: se releen solo los archivos tocados (nombre de antes y de después), no todas las carpetas.
@@ -402,6 +426,9 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
             var fields = _engine.BuildFields();
             var undo = _engine.Paths.NuevoManifiesto();
             var res = await Task.Run(() => _engine.AplicarUnoAsync(r, _engine.Config.Overwrite, fields, "keep", null, undo, _engine.Paths.DoneLog, aplicada: true));
+            _engine.SeguirDecisiones(row.FilePath, res.FinalPath);
+            await Task.Run(_engine.GuardarLoQueSigueAlArchivo);
+            if (res.TagOk) _engine.AvisarArchivosSustituidos(new[] { row.FilePath });
             await _engine.Library.RefrescarAsync(new[] { row.FilePath, res.FinalPath });   // M12: solo este archivo
             var sinAnotar = res.UndoErr.Length > 0
                 ? $"  ⚠ el cambio NO quedó anotado, no se podrá deshacer ({res.UndoErr})"

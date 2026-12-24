@@ -59,20 +59,23 @@ public sealed class ApplyMarks
     /// </summary>
     public const char SeparadorHuella = '\u001F';
 
+    private static bool EsDe(string clave, string ruta)
+        => clave.StartsWith(ruta, System.StringComparison.OrdinalIgnoreCase)
+           && (clave.Length == ruta.Length || clave[ruta.Length] == SeparadorHuella);
+
+    /// <summary>Olvida todas las casillas de un archivo: la que lleva solo la ruta y las de cada propuesta. Devuelve cuántas.</summary>
+    public int OlvidarArchivo(string ruta) => OlvidarSi(clave => EsDe(clave, ruta));
+
     /// <summary>
-    /// El archivo se ha movido (Organizar por género, o deshacerlo): sus casillas pasan a la ruta nueva,
+    /// El archivo se ha movido o renombrado (o se ha deshecho): sus casillas pasan a la ruta nueva,
     /// la que lleva solo la ruta y las de cada propuesta («ruta␟huella»). Devuelve cuántas. Sin esto,
     /// MEDIDO en una biblioteca real, organizarla perdía 142 decisiones tomadas a mano en Enriquecer.
     /// </summary>
     public int Mover(string origen, string destino)
     {
         if (string.IsNullOrWhiteSpace(destino) || string.Equals(origen, destino, System.StringComparison.Ordinal)) return 0;
-        var prefijo = origen + SeparadorHuella;
         var suyas = new List<string>();
-        foreach (var clave in _map.Keys)
-            if (string.Equals(clave, origen, System.StringComparison.OrdinalIgnoreCase)
-                || clave.StartsWith(prefijo, System.StringComparison.OrdinalIgnoreCase))
-                suyas.Add(clave);
+        foreach (var clave in _map.Keys) if (EsDe(clave, origen)) suyas.Add(clave);
         foreach (var clave in suyas)
         {
             var valor = _map[clave];
