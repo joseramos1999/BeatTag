@@ -91,6 +91,77 @@ public class AudioSamplesTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    /// <summary>Un WAV con cabecera WAVE_FORMAT_EXTENSIBLE (la que escribe ffmpeg en 24 bits, por ejemplo).</summary>
+    private static void EscribirWavExtensible(string ruta, short tipo, int bits, int fs, byte[] datos)
+    {
+        using var w = new BinaryWriter(File.Create(ruta));
+        var bloque = 2 * bits / 8;
+        w.Write("RIFF"u8); w.Write(60 + datos.Length); w.Write("WAVE"u8);
+        w.Write("fmt "u8); w.Write(40);
+        w.Write(unchecked((short)0xFFFE)); w.Write((short)2); w.Write(fs); w.Write(fs * bloque); w.Write((short)bloque); w.Write((short)bits);
+        w.Write((short)22); w.Write((short)bits); w.Write(3);
+        w.Write(tipo); w.Write(new byte[] { 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71 });
+        w.Write("data"u8); w.Write(datos.Length); w.Write(datos);
+    }
+
+    // Antes daban «NoDriver calling acmFormatSuggest» en Windows y «Unsupported source encoding» en
+    // macOS: Volumen los dejaba fuera de la tabla y Calidad los contaba como ilegibles.
+    [Theory]
+    [InlineData(1, 16, 96000)]
+    [InlineData(1, 24, 44100)]
+    [InlineData(1, 32, 44100)]
+    [InlineData(3, 32, 48000)]
+    public void Un_wav_con_cabecera_extensible_se_mide_y_se_suelta(short tipo, int bits, int fs)
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            // 0 y, desde la mitad, 0,5 en los dos canales.
+            const int tramas = 1000;
+            var medio = tipo == 3 ? BitConverter.GetBytes(0.5f) : BitConverter.GetBytes(1 << 30)[^(bits / 8)..];
+            var datos = new byte[tramas * 2 * medio.Length];
+            for (var i = tramas; i < tramas * 2; i++) medio.CopyTo(datos, i * medio.Length);
+            var wav = Path.Combine(dir, "a.wav");
+            EscribirWavExtensible(wav, tipo, bits, fs, datos);
+
+            var muestras = AudioSamples.Abrir(wav, out var recurso);
+            using (recurso)
+            {
+                Assert.Equal((fs, 2), (muestras.WaveFormat.SampleRate, muestras.WaveFormat.Channels));
+                var x = new float[tramas * 2 + 10];
+                Assert.Equal(tramas * 2, muestras.Read(x, 0, x.Length));
+                Assert.Equal(0f, x[tramas - 1]);
+                Assert.Equal(0.5f, x[tramas], 4);
+                Assert.Equal(0.5f, x[tramas * 2 - 1], 4);
+
+                // Calidad salta a cada tramo antes de leerlo.
+                var flujo = Assert.IsAssignableFrom<NAudio.Wave.WaveStream>(recurso);
+                flujo.Position = flujo.Length / 2;
+                Assert.Equal(tramas, muestras.Read(x, 0, x.Length));
+                Assert.Equal(0.5f, x[0], 4);
+            }
+            using (File.Open(wav, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }   // no se queda abierto
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Un_wav_extensible_comprimido_se_rechaza_con_un_texto_claro_y_se_suelta()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var wav = Path.Combine(dir, "a.wav");
+            EscribirWavExtensible(wav, tipo: 7, bits: 8, fs: 44100, new byte[100]);   // 7 = mu-law
+
+            var e = Assert.Throws<NotSupportedException>(() => AudioSamples.Abrir(wav, out _));
+
+            Assert.Contains("conviértelo a WAV sin comprimir", e.Message);
+            using (File.Open(wav, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
     // El recorte acotado es lo que se envía a identificar. Que respete los segundos pedidos no es
     // un detalle: manda el tamaño de cada envío, y el servicio rechaza lo que pase de 10 MB.
     [Fact]

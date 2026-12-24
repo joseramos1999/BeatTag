@@ -54,7 +54,8 @@ public static class AudioSamples
         // El AIFF va por el lector propio también en Windows (M15): AudioFileReader lo abre con el
         // mismo AiffFileReader de NAudio, pero rechaza los AIFF-C de macOS con un mensaje en inglés.
         // Para un AIFF sin comprimir las muestras salen idénticas por los dos caminos.
-        if (OperatingSystem.IsWindows() && !EsAiff(path))
+        // Y un WAV con cabecera extensible, porque AudioFileReader no lo abre (ver ConFormatoNormal).
+        if (OperatingSystem.IsWindows() && !EsAiff(path) && !EsWavExtensible(path))
         {
             var win = new AudioFileReader(path);
             recurso = win;
@@ -91,7 +92,7 @@ public static class AudioSamples
             // sistema y en macOS no hay ninguno.
             return new Mp3FileReaderBase(path, DescompresorMp3);
 
-        if (ext == ".wav") return new WaveFileReader(path);
+        if (ext == ".wav") return ConFormatoNormal(new WaveFileReader(path));
 
         // AIFF (M15, equipo catalogo_bandeja): el lector de NAudio es código gestionado y vale en los
         // dos sistemas. Media Foundation NO lo abre en Windows. MEDIDO con un AIFF de 16 bits:
@@ -136,6 +137,49 @@ public static class AudioSamples
 
         capa3.SetValue(mpeg, decodificador);
         return descompresor;
+    }
+
+    /// <summary>
+    /// Un WAV con la cabecera «extensible» (0xFFFE), con el formato normal al que equivale. La escriben
+    /// ffmpeg y otros programas en 24 y 32 bits, y en 16 bits por encima de 48 kHz. El audio es el de
+    /// siempre, pero NAudio no convierte ese formato: Volumen y Calidad no podían medir el archivo y
+    /// solo lo decía el registro, en inglés. Los demás WAV se devuelven tal cual.
+    /// </summary>
+    private static WaveStream ConFormatoNormal(WaveFileReader wav)
+    {
+        var f = wav.WaveFormat;
+        if (f.Encoding != WaveFormatEncoding.Extensible) return wav;
+
+        // Tras los bits válidos (2 bytes) y la posición de los canales (4) va el GUID del formato de
+        // verdad, que empieza por su número de siempre.
+        var tipo = f is WaveFormatExtraData x ? (WaveFormatEncoding)BitConverter.ToUInt16(x.ExtraData, 6) : f.Encoding;
+        if (tipo is WaveFormatEncoding.Pcm or WaveFormatEncoding.IeeeFloat)
+            return new FlujoWav(wav, WaveFormat.CreateCustomFormat(tipo, f.SampleRate, f.Channels, f.AverageBytesPerSecond, f.BlockAlign, f.BitsPerSample));
+
+        wav.Dispose();
+        throw new NotSupportedException(
+            "Este WAV está comprimido con un tipo que no se puede leer: conviértelo a WAV sin comprimir con tu programa de audio.");
+    }
+
+    private static bool EsWavExtensible(string path)
+    {
+        if (!Path.GetExtension(path).Equals(".wav", StringComparison.OrdinalIgnoreCase)) return false;
+        try
+        {
+            using var wav = new WaveFileReader(path);
+            return wav.WaveFormat.Encoding == WaveFormatEncoding.Extensible;
+        }
+        catch { return false; }   // por qué no se puede abrir lo dice quien lo lee de verdad
+    }
+
+    /// <summary>El audio de un WAV con otro formato declarado. RawSourceWaveStream no cierra lo que envuelve, y el archivo se quedaría abierto.</summary>
+    private sealed class FlujoWav(WaveStream wav, WaveFormat formato) : RawSourceWaveStream(wav, formato)
+    {
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) wav.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     /// <summary>¿Es un AIFF (.aif o .aiff)? Se abre con el lector de NAudio en los dos sistemas (M15).</summary>
