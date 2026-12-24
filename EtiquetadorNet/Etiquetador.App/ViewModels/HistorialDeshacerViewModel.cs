@@ -356,7 +356,7 @@ public sealed partial class HistorialDeshacerViewModel : ObservableObject
     /// <summary>Fecha de una ejecución en la lista: «09/10/2026 16:03».</summary>
     public static string Cuando(DateTime f) => f.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture);
 
-    private static string Nombre(EjecucionDeshacer e) => $"«{e.TipoTexto}» del {Cuando(e.Fecha)}";
+    internal static string Nombre(EjecucionDeshacer e) => $"«{e.TipoTexto}» del {Cuando(e.Fecha)}";
 
     private static string Archivos(int n) => n == 1 ? "1 archivo" : $"{n} archivos";
 

@@ -1030,7 +1030,12 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         finally { IsBusy = false; }
 
         if (plan == null) { Status = "No hay ninguna ejecución que deshacer."; return; }
-        if (!plan.Posible) { Status = plan.Motivo; return; }
+        if (!plan.Posible)
+        {
+            Status = $"No se ha podido deshacer {HistorialDeshacerViewModel.Nombre(plan.Ejecucion)}, la ejecución más reciente. {plan.Motivo} "
+                   + "Mientras siga pendiente, «Deshacer última» no pasa a las anteriores: puedes deshacerlas, o dar esta por perdida, en «Historial de cambios…».";
+            return;
+        }
         var unaAplicada = plan.Ejecucion is { Tipo: TipoEjecucion.AplicarPropuestas, Archivos: 1 };
         if (!unaAplicada && !await confirmar(plan)) { Status = "No se ha deshecho nada."; return; }
         await DeshacerDelHistorialAsync(plan.Ejecucion, plan.Huellas, "«Deshacer última» reintentará solo lo pendiente.");
@@ -1047,16 +1052,30 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             // Con el manifiesto abierto por otro programa, el historial lo da por vacío: se dice, en vez de
             // pasar a deshacer una ejecución anterior.
             var ejecucion = todas.FirstOrDefault(e => string.Equals(e.Manifiesto, manifiesto, StringComparison.OrdinalIgnoreCase))
-                            ?? throw new IOException($"otro programa está usando el historial ({Path.GetFileName(manifiesto)}). Vuelve a intentarlo dentro de unos segundos.");
+                            ?? throw HistorialEnUso(manifiesto);
             var a = historial.Analizar(ejecucion, null, todas);
             if (a.ADeshacer.Count + a.Bloqueados.Count + a.NombreOcupado.Count > 0)
                 return HistorialDeshacerViewModel.Planificar(a, soloMarcadas: false);
             // Solo le quedan líneas que no se dejan leer: se archivan sin tocar ningún archivo y se sigue
             // con la anterior.
-            _engine.DeshacerCambios(manifiesto, null);
+            _engine.DeshacerCambios(manifiesto, SoloIlegibles(historial, ejecucion));
             anterior = manifiesto;
         }
         return null;
+    }
+
+    private static IOException HistorialEnUso(string manifiesto)
+        => new($"otro programa está usando el historial ({Path.GetFileName(manifiesto)}). Vuelve a intentarlo dentro de unos segundos.");
+
+    /// <summary>
+    /// Las huellas de lo pendiente de una ejecución de la que solo quedan líneas ilegibles. Si falta alguna
+    /// por ver, lanza: el análisis no encontró nada porque otro programa tenía abierto el historial, y
+    /// seguir la desharía entera sin haber preguntado.
+    /// </summary>
+    internal static IReadOnlyCollection<string> SoloIlegibles(HistorialDeshacer historial, EjecucionDeshacer ejecucion)
+    {
+        var ilegibles = historial.Cambios(ejecucion).Where(c => c.Estado == EstadoCambio.Pendiente && !c.Legible).Select(c => c.Huella).ToList();
+        return ilegibles.Count == ejecucion.Pendientes ? ilegibles : throw HistorialEnUso(ejecucion.Manifiesto!);
     }
 
     /// <summary>El deshacer no ha podido ni empezar (el historial en uso, por ejemplo): se dice y se registra.</summary>

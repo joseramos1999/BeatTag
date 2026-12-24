@@ -105,6 +105,39 @@ public class DeshacerUltimaTests : IDisposable
         Assert.Equal(new[] { "Antes", "Antes" }, Titulos(canciones));
     });
 
+    // Con el historial en uso solo un instante, el análisis lo veía vacío y se deshacía entero sin preguntar.
+    [Fact]
+    public void Si_el_historial_no_se_deja_leer_no_se_toma_por_ilegible()
+    {
+        Ejecucion("run_20261001_100000.jsonl", TipoEjecucion.EdicionEtiquetas, "a.mp3");
+        var historial = new HistorialDeshacer(_paths.UndoDir);
+        var ejecucion = historial.Leer("run_20261001_100000")!;
+
+        Assert.Throws<IOException>(() => EnrichViewModel.SoloIlegibles(historial, ejecucion));   // la línea es buena
+        using (new FileStream(ejecucion.Manifiesto!, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.Throws<IOException>(() => EnrichViewModel.SoloIlegibles(historial, ejecucion));
+    }
+
+    [Fact]
+    public Task Si_la_ultima_no_se_puede_deshacer_dice_cual_es_y_como_seguir() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var anterior = Ejecucion("run_20261001_100000.jsonl", TipoEjecucion.EdicionEtiquetas, "a.mp3");
+        var final = Path.Combine(_dir, "Artista - Tema.mp3");
+        var antes = Path.Combine(_dir, "descarga.mp3");
+        Mp3Fixture.WriteMinMp3(final);
+        Mp3Fixture.WriteMinMp3(antes);   // otro archivo ocupa el nombre al que volvería
+        File.WriteAllText(Path.Combine(_paths.UndoDir, "run_20261002_100000.jsonl"),
+                          JsonSerializer.Serialize(new UndoRecord { OrigPath = antes, FinalPath = final, Renamed = true, Origen = nameof(TipoEjecucion.Renombrado) }) + "\n");
+        var vm = new EnrichViewModel(_motor);
+
+        await vm.DeshacerUltimaAsync(_ => throw new InvalidOperationException("no hay nada que confirmar"));
+
+        Assert.StartsWith("No se ha podido deshacer «Renombrado» del 02/10/2026 10:00, la ejecución más reciente. 1 archivo no puede volver", vm.Status);
+        Assert.EndsWith("no pasa a las anteriores: puedes deshacerlas, o dar esta por perdida, en «Historial de cambios…».", vm.Status);
+        Assert.True(File.Exists(final));
+        Assert.Equal(new[] { "Después" }, Titulos(anterior));
+    });
+
     // El historial abierto por otro programa (OneDrive, el antivirus): antes el estado se quedaba en
     // «Deshaciendo la última ejecución…». Tampoco vale pasar a la anterior.
     [Fact]
