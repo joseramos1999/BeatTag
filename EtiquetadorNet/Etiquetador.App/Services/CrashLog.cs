@@ -31,7 +31,7 @@ public static class CrashLog
 
     /// <summary>
     /// Red de seguridad de la interfaz: un fallo al pulsar un botón o una opción del menú se
-    /// registra, pero NO tumba la aplicación (antes, cualquier excepción en un comando era fatal).
+    /// registra y se avisa, pero NO tumba la aplicación (antes, cualquier excepción en un comando era fatal).
     /// Se llama cuando el Dispatcher ya existe (tras inicializar Avalonia).
     /// </summary>
     public static void InstallUiGuard()
@@ -39,8 +39,23 @@ public static class CrashLog
         Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, e) =>
         {
             Write("UI", e.Exception);
+            Avisar(AppEngine.Current?.Avisos);
             e.Handled = true;   // la app sigue viva
         };
+    }
+
+    /// <summary>
+    /// Sin este aviso, el botón que fallaba «no hacía nada». El texto es siempre el mismo: si el fallo
+    /// viniera de pintar la ventana, uno distinto cada vez volvería a pintarla, y a fallar, en bucle.
+    /// </summary>
+    internal static void Avisar(AvisosApp? avisos)
+    {
+        try
+        {
+            avisos?.Poner("ui", "Ha ocurrido un error inesperado y es posible que la última acción no se haya completado. "
+                              + $"El informe está en {Dir}.");
+        }
+        catch { /* quien protege de los fallos no puede fallar */ }
     }
 
     public static void Write(string kind, Exception ex)

@@ -543,23 +543,29 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
     {
         if (IsBusy || Seleccion.Count == 0) return;
         var rutas = Seleccion.Select(r => r.FilePath).ToList();
+        using var cts = new CancellationTokenSource();
+        _pasoCts = cts;
         IsBusy = true;
+        Pasando = true;
         Status = $"Escribiendo la ficha en el comentario de {Canciones(rutas.Count)}…";
         try
         {
             _engine.ReleaseAudio();
-            var res = await Task.Run(() => _engine.VolcarFichasAlComentario(rutas));
+            var res = await Task.Run(() => _engine.VolcarFichasAlComentario(rutas, cts.Token));
             Status = FichasViewModel.TextoVolcado(res);
         }
         catch (Exception e) { Status = "Error al escribir el comentario: " + e.Message; }
-        finally { IsBusy = false; }
+        finally { _pasoCts = null; Pasando = false; IsBusy = false; }
     }
 
     // --- Pasar a la biblioteca ---
 
     public IReadOnlyList<BandejaRow> Preparadas => Rows.Where(r => r.EstadoValor == EstadoBandeja.Preparada).ToList();
 
-    /// <summary>Se están pasando canciones a la biblioteca: se muestra «Cancelar el proceso».</summary>
+    /// <summary>
+    /// Se están pasando canciones a la biblioteca o escribiendo su ficha en el comentario: se muestra
+    /// «Cancelar el proceso».
+    /// </summary>
     [ObservableProperty] private bool _pasando;
 
     private CancellationTokenSource? _pasoCts;
@@ -643,7 +649,10 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
         return texto;
     }
 
-    /// <summary>Para el paso a la biblioteca entre un archivo y el siguiente: lo ya pasado se queda y se puede deshacer.</summary>
+    /// <summary>
+    /// Para el paso a la biblioteca o la escritura en los comentarios entre un archivo y el siguiente:
+    /// lo ya hecho se queda y se puede deshacer.
+    /// </summary>
     [RelayCommand]
     private void CancelarPaso()
     {
@@ -728,8 +737,8 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
     private CancellationTokenSource? _descarteCts;
 
     /// <summary>
-    /// Para el descarte a la papelera o el paso a la biblioteca entre un archivo y el siguiente. Lo usa
-    /// el cierre de la ventana.
+    /// Para lo que esté en marcha entre un archivo y el siguiente: el descarte a la papelera, el paso a
+    /// la biblioteca o la escritura en los comentarios. Lo usa el cierre de la ventana.
     /// </summary>
     public void Cancelar()
     {

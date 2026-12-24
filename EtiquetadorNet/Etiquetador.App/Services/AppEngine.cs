@@ -712,28 +712,36 @@ public sealed class AppEngine
     }
 
     /// <summary>
-    /// «Deshacer última», con las cachés de audio al día al terminar. Fuera del hilo de la interfaz.
+    /// Deshace la ejecución pendiente más reciente, sin preguntar, con las cachés de audio al día al
+    /// terminar. La página usa <see cref="DeshacerCambios"/>, con la ejecución que se ha confirmado.
     /// </summary>
     public UndoResult DeshacerUltima() => TrasDeshacer(Undo.UndoLastRun());
 
     /// <summary>
-    /// Deshace desde el historial los cambios elegidos de una ejecución (null: todos), con las cachés
-    /// de audio al día al terminar. Fuera del hilo de la interfaz.
+    /// Deshace los cambios elegidos de una ejecución (null: todos), con las cachés de audio al día al
+    /// terminar. Al cancelar se para entre registro y registro. Fuera del hilo de la interfaz.
     /// </summary>
-    public UndoResult DeshacerCambios(string manifiesto, IReadOnlyCollection<string>? huellas)
-        => TrasDeshacer(Undo.DeshacerCambios(manifiesto, huellas));
+    /// <param name="alDeshacer">Lo que hay que dejar hecho en cuanto se deshace, antes de guardar las cachés (ver TrasDeshacer).</param>
+    public UndoResult DeshacerCambios(string manifiesto, IReadOnlyCollection<string>? huellas, CancellationToken ct = default,
+                                      Action<UndoResult>? alDeshacer = null)
+    {
+        var res = Undo.DeshacerCambios(manifiesto, huellas, ct);
+        alDeshacer?.Invoke(res);
+        return TrasDeshacer(res);
+    }
 
     /// <summary>
     /// Guarda lo ligero (identificación, que puede llevar respuestas pagadas, y sonoridad) si el
     /// deshacer tocó algo. Las huellas (más de 150 MB en una biblioteca grande) las guarda el reloj
-    /// cada cinco minutos y el cierre, como tras las herramientas del Asistente.
+    /// cada cinco minutos y el cierre, como tras las herramientas del Asistente. Lo ligero va al final: puede
+    /// tener que esperar a que se lean las huellas, y con el sistema apagándose eso ya no da tiempo.
     /// </summary>
     private UndoResult TrasDeshacer(UndoResult res)
     {
         if (res.None || res.Tocadas.Count == 0) return res;
-        GuardarCachesLigeras();
         // Un traslado deshecho movió en memoria la ficha, lo decidido en Enriquecer y la caché de escaneo.
         if (Interlocked.Exchange(ref _trasladosSinGuardar, 0) == 1) GuardarLoQueSigueAlArchivo();
+        GuardarCachesLigeras();
         return res;
     }
 
@@ -789,11 +797,23 @@ public sealed class AppEngine
     /// Aplica una propuesta (etiquetas, carátula y nombre) igual que <see cref="ApplyEngine.ApplyOneAsync"/>,
     /// y además hace que las cachés de audio sigan al archivo. Es lo que deben llamar Enriquecer, No
     /// encontradas e Incompletas en lugar de ir directamente a <see cref="Apply"/>.
+    ///
+    /// Si el historial para deshacer no se puede escribir, no toca el archivo y lo dice en
+    /// <see cref="ApplyOneResult.UndoErr"/>: quien aplica un lote tiene que parar ahí (hallazgo M10).
     /// </summary>
     public async Task<ApplyOneResult> AplicarUnoAsync(ProcessResult info, bool over, FieldFlags fields,
         string coverMode, TagLib.Picture? pngPic, string? undoFile, string doneLogPath, CancellationToken ct = default,
         bool aplicada = false, string? origen = null)
     {
+        if (undoFile != null)
+        {
+            // Se comprueba y se cierra: ApplyEngine lo abre por su cuenta para anotar, después de escribir.
+            using var historial = ManifiestoDeshacer.Abrir(undoFile, out var error);
+            if (historial == null)
+                return new ApplyOneResult(info.FilePath, false, null, false,
+                    $"no se pudo anotar en el historial para deshacer ({error}); el archivo se ha quedado como estaba. " +
+                    "Revisa que la carpeta de datos tenga espacio libre y permiso de escritura.", true, "", error);
+        }
         var antes = SelloArchivo.De(info.FilePath);
         var res = await Apply.ApplyOneAsync(info, over, fields, coverMode, pngPic, undoFile, doneLogPath, ct, aplicada, origen).ConfigureAwait(false);
         SeguirArchivo(info.FilePath, res.FinalPath, antes);
@@ -1063,6 +1083,20 @@ public sealed class AppEngine
         return texto;
     }
 
+    /// <summary>
+    /// Por qué se para un lote de <see cref="AplicarUnoAsync"/> en una canción con UndoErr. Si llegó a
+    /// cambiarse (el disco se llenó justo al anotarla), se dice: es la única que no se puede deshacer.
+    /// </summary>
+    internal static string ParadaAlAplicar(string ruta, ApplyOneResult res, bool esLaPrimera, Logger? log)
+    {
+        if (!res.TagOk) return esLaPrimera ? SinHistorial(res.UndoErr, log) : Parada(ruta, res.UndoErr, log);
+        var texto = $"Se ha detenido en «{Path.GetFileName(ruta)}»: ese archivo ya está cambiado, pero no se pudo anotar en el " +
+                    $"historial para deshacer ({res.UndoErr}) y su cambio NO se puede deshacer. Los siguientes se han quedado como " +
+                    "estaban. Revisa que la carpeta de datos tenga espacio libre y permiso de escritura.";
+        log?.Err(texto);
+        return texto;
+    }
+
     /// <param name="UndoErr">Renombrados que están hechos y NO quedaron anotados para deshacer ("" si ninguno).</param>
     /// <param name="Detenido">Por qué se paró porque el historial no se podía escribir, o "" (hallazgo M10).</param>
     public sealed record ResultadoRenombrado(IReadOnlyList<(string Origen, string Destino)> Hechos, IReadOnlyList<string> Fallos,
@@ -1160,8 +1194,9 @@ public sealed class AppEngine
 
     /// <param name="UndoErr">Cambios que están en disco y NO quedaron anotados para deshacer ("" si ninguno).</param>
     /// <param name="Detenido">Por qué se paró porque el historial no se podía escribir, o "" (hallazgo M10).</param>
+    /// <param name="Cancelado">Se paró a petición del usuario antes de llegar a la última.</param>
     public sealed record ResultadoVolcado(int Escritas, int SinCambio, IReadOnlyList<string> Fallos, string UndoErr,
-                                          string Detenido = "");
+                                          string Detenido = "", bool Cancelado = false);
 
     /// <summary>
     /// Copia la ficha de cada archivo a su comentario, conservando lo que el comentario ya tenía.
@@ -1169,28 +1204,32 @@ public sealed class AppEngine
     /// Es la única acción de las fichas que toca la música, y por eso queda anotada para deshacer
     /// como cualquier otra escritura: cada cambio se anota ANTES de hacerlo, y si el historial no se
     /// puede escribir no se toca ningún archivo más. Hay que llamarla fuera del hilo de la interfaz y
-    /// con el reproductor parado (<see cref="ReleaseAudio"/>).
+    /// con el reproductor parado (<see cref="ReleaseAudio"/>). <paramref name="ct"/> se mira solo entre
+    /// un archivo y el siguiente: cortar un guardado a mitad (al cerrar la ventana) daña el audio.
     /// </summary>
-    public ResultadoVolcado VolcarFichasAlComentario(IReadOnlyList<string> rutas)
+    public ResultadoVolcado VolcarFichasAlComentario(IReadOnlyList<string> rutas, CancellationToken ct = default)
     {
         ResultadoVolcado res;
         using (var manifiesto = ManifiestoDeshacer.Abrir(Paths.NuevoManifiesto(), out var error))
-            res = VolcarComentarios(rutas, r => Fichas.Obtener(r), manifiesto, error, SeguirArchivo, Logger);
+            res = VolcarComentarios(rutas, r => Fichas.Obtener(r), manifiesto, error, SeguirArchivo, Logger, ct);
         GuardarCachesDeAudio();
         return res;
     }
 
     /// <summary>El bucle de <see cref="VolcarFichasAlComentario"/>, aparte para poder probar qué pasa si el historial falla.</summary>
     internal static ResultadoVolcado VolcarComentarios(IReadOnlyList<string> rutas, Func<string, FichaDj?> fichaDe,
-        IHistorialDeshacer? historial, string errorHistorial, Action<string, string, SelloArchivo>? seguir, Logger? log)
+        IHistorialDeshacer? historial, string errorHistorial, Action<string, string, SelloArchivo>? seguir, Logger? log,
+        CancellationToken ct = default)
     {
         int escritas = 0, sinCambio = 0;
         var fallos = new List<string>();
         if (historial == null)
             return new ResultadoVolcado(0, 0, fallos, "", SinHistorial(errorHistorial, log));
 
+        var cancelado = false;
         foreach (var ruta in rutas)
         {
+            if (ct.IsCancellationRequested) { cancelado = true; break; }
             try
             {
                 SelloArchivo? sello = null;
@@ -1226,8 +1265,8 @@ public sealed class AppEngine
                 log?.Log($"Ficha al comentario: {Path.GetFileName(ruta)}: {e.Message}", LogKind.Err);
             }
         }
-        log?.Detail($"Fichas al comentario: {escritas} escritas · {sinCambio} ya estaban al día · {fallos.Count} fallos.");
-        return new ResultadoVolcado(escritas, sinCambio, fallos, "");
+        log?.Detail($"Fichas al comentario: {escritas} escritas · {sinCambio} ya estaban al día · {fallos.Count} fallos{(cancelado ? " · cancelado" : "")}.");
+        return new ResultadoVolcado(escritas, sinCambio, fallos, "", Cancelado: cancelado);
     }
 
     /// <summary>Opciones de proceso a partir de la config actual.</summary>

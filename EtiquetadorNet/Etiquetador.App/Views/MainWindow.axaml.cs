@@ -34,11 +34,16 @@ public partial class MainWindow : Window
         Guardar();
         if (DataContext is not MainViewModel vm) return;
 
-        // Sin nada en marcha, o con Windows apagándose (no hay tiempo para preguntar): se guarda
-        // todo y se cierra.
-        if (_cierreConfirmado || !vm.Busy || e.CloseReason == WindowCloseReason.OSShutdown)
+        // Sin nada en marcha se guarda todo y se cierra. Con Windows apagándose no hay tiempo para
+        // preguntar, pero lo que esté en marcha también se para.
+        if (_cierreConfirmado || !vm.Busy)
         {
             vm.GuardarAlCerrar();
+            return;
+        }
+        if (LoCierraElSistema(e.CloseReason))
+        {
+            vm.CancelarPorApagado(MainViewModel.EsperaAlApagar);
             return;
         }
 
@@ -62,6 +67,13 @@ public partial class MainWindow : Window
         _cierreConfirmado = true;
         Close();
     }
+
+    /// <summary>
+    /// Avalonia solo da por apagado (OSShutdown) apagar o reiniciar: al cerrar la sesión de Windows llega
+    /// ApplicationShutdown, que BeatTag no usa con la ventana abierta. En macOS sí es un cierre normal (Cmd+Q).
+    /// </summary>
+    internal static bool LoCierraElSistema(WindowCloseReason motivo)
+        => motivo == WindowCloseReason.OSShutdown || (motivo == WindowCloseReason.ApplicationShutdown && OperatingSystem.IsWindows());
 
     // --- Páginas perezosas ---
     //

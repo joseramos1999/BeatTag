@@ -759,7 +759,24 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
                 }
 
                 var sello = SelloArchivo.De(fila.FilePath);   // la huella y la identificación siguen valiendo
-                var res = await Task.Run(() => Mp3Gain.Apply(fila.FilePath, pasos), ct);
+                // Ajustar y anotar, en el mismo trabajo y sin volver a la interfaz entre medias: si el
+                // sistema se apaga, su hilo ya no ejecuta nada más, y la canción se quedaba cambiada y sin
+                // poder deshacerse (MEDIDO: en 53 de 60 apagados a mitad de un ajuste).
+                var (res, anotado) = await Task.Run(() =>
+                {
+                    var r = Mp3Gain.Apply(fila.FilePath, pasos);
+                    if (!r.Ok) return (r, false);
+                    var enHistorial = EscribirManifiesto(manifiesto, fila.FilePath, pasos);
+
+                    // El archivo ya ha cambiado, haya ido como haya ido el historial: la medida se pone al
+                    // día ahora, sin volver a analizarlo (con el pico en el tope y sin pico real si estaba
+                    // recortado, ver LoudnessScanner.TrasAjustar). Antes, si el historial fallaba, la fila
+                    // volvía con el nivel de antes, marcada: un segundo «Ajustar» le aplicaba los mismos
+                    // pasos otra vez, y la ganancia no quedaba anotada.
+                    _engine.VolumenAjustado(fila.FilePath, sello);
+                    _engine.Loudness.Ajustado(fila.FilePath, decision.Lufs, decision.PicoMuestra, decision.PicoReal, r.Db);
+                    return (r, enHistorial);
+                }, ct);
                 if (!res.Ok)
                 {
                     fallidas++;
@@ -767,13 +784,6 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
                     continue;
                 }
 
-                // El archivo ya ha cambiado, pase lo que pase después con el historial: la medida se
-                // pone al día ahora, sin volver a analizarlo (con el pico en el tope y sin pico real si
-                // estaba recortado, ver LoudnessScanner.TrasAjustar). Antes iba detrás del manifiesto,
-                // y si este fallaba la fila volvía con el nivel de antes, marcada: un segundo «Ajustar»
-                // le aplicaba los mismos pasos otra vez, y la ganancia no quedaba anotada.
-                _engine.VolumenAjustado(fila.FilePath, sello);
-                _engine.Loudness.Ajustado(fila.FilePath, decision.Lufs, decision.PicoMuestra, decision.PicoReal, res.Db);
                 hechas++;
                 _marcasAMano.Remove(fila.FilePath);   // ya ajustada: su casilla vuelve a la regla de siempre
                 if (EsParcial(ganancia, pasos)) parciales++;
@@ -781,7 +791,7 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
                 // El ajuste se anuncia como reversible. Si el historial no se puede escribir, esa
                 // promesa deja de ser cierta a partir de aquí, así que se para: seguir tocando
                 // archivos que ya no se podrían devolver a su sitio no es decisión de la máquina.
-                if (!EscribirManifiesto(manifiesto, fila.FilePath, pasos))
+                if (!anotado)
                 {
                     sinHistorial = true;
                     break;
@@ -858,7 +868,7 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
                 Renamed = false,
                 Fields = new Dictionary<string, FieldChange> { [UndoEngine.VolumeField] = cambio },
                 Origen = nameof(TipoEjecucion.Volumen),
-                // El ajuste ya está anotado en la ganancia aplicada (Loudness.Ajustado, antes de esto):
+                // El ajuste se anota también en la ganancia aplicada (Loudness.Ajustado, justo después):
                 // al deshacerlo hay que descontarlo de ella. Los de 1.10 no llevan la marca.
                 GananciaAnotada = true,
             };

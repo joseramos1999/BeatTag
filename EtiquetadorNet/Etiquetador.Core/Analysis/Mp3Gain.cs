@@ -69,6 +69,17 @@ public static class Mp3Gain
     }
 
     /// <summary>
+    /// Identifica el audio del MP3 sin sus etiquetas: cambia al ajustar el volumen y no al escribirle
+    /// un título o una carátula. Lanza si el archivo no se puede leer.
+    /// </summary>
+    internal static string HuellaAudio(string path)
+    {
+        var bytes = File.ReadAllBytes(path);
+        EtiquetaApe.Leer(bytes, out var finAudio);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes.AsSpan(Math.Min(SaltarId3(bytes), finAudio)..finAudio)));
+    }
+
+    /// <summary>
     /// Aplica el cambio de volumen. Escribe primero en un temporal y luego sustituye, para que un
     /// fallo a medias no deje el archivo del usuario a medio escribir.
     ///

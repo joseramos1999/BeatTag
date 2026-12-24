@@ -23,6 +23,8 @@
             <TextBlock Text="{Binding FiltroInfo}" VerticalAlignment="Center" Opacity="0.7" Margin="0,0,16,4" />
             <Button Content="Escribir en el comentario" Click="Volcar_Click" IsEnabled="{Binding !IsBusy}" Margin="0,0,6,4"
                     ToolTip.Tip="Copia la ficha de las seleccionadas al comentario del archivo, para verla en rekordbox, Serato o Engine DJ. Lo que ya hubiera en el comentario se conserva. Se puede deshacer." />
+            <Button Content="Cancelar" Command="{Binding CancelarCommand}" IsVisible="{Binding IsBusy}" Margin="0,0,6,4"
+                    ToolTip.Tip="Para entre un archivo y el siguiente. Lo ya escrito se queda y se puede deshacer desde Enriquecer." />
             <Button Content="Borrar ficha" Click="Borrar_Click" IsEnabled="{Binding !IsBusy}" Margin="0,0,6,4" />
         </WrapPanel>
 

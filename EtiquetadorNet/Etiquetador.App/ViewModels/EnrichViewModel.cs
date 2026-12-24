@@ -935,7 +935,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             }
 
             int applied = 0, marked = toApply.Count, done = 0;
-            int sinHistorial = 0;   // cambios que ya están en disco pero no se pudieron anotar
+            var detenido = "";   // por qué se paró al no poder anotar en el historial para deshacer
             _engine.Logger.Head($"Aplicando {marked} canción(es) · manifiesto {Path.GetFileName(undoFile)}");
             Progress = 0; TimeInfo = "";
             var sw = Stopwatch.StartNew();
@@ -958,12 +958,6 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                     row.RowStatus = res is { TagOk: true, RenOk: true }
                         ? (res.UndoErr.Length > 0 ? "✔ aplicado (sin marcha atrás)" : "✔ aplicado")
                         : $"⚠ {res.TagErr}{res.RenErr}";
-                    if (res.UndoErr.Length > 0)
-                    {
-                        // El archivo ya está cambiado y no ha quedado anotado: hay que decirlo.
-                        sinHistorial++;
-                        _engine.Logger.Err($"'{row.Old}' se aplicó pero NO se pudo anotar para deshacer: {res.UndoErr}");
-                    }
                     if (res.TagOk && res.RenOk)
                     {
                         applied++; appliedRows.Add(row);
@@ -975,6 +969,13 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                     }
                     else
                         _engine.Logger.Err($"No se pudo aplicar '{row.Old}': {res.TagErr}{res.RenErr}");
+                    // Aquí, con la fila ya asentada: como en Volumen, no se siguen cambiando canciones
+                    // que no se podrían devolver a como estaban.
+                    if (res.UndoErr.Length > 0)
+                    {
+                        detenido = AppEngine.ParadaAlAplicar(origen, res, done == 1, _engine.Logger);
+                        break;
+                    }
                 }
                 catch (OperationCanceledException) { cancelled = true; break; }
                 catch (Exception e)
@@ -996,7 +997,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             _engine.Marks.Save();
             _engine.Logger.Sum($"Aplicación terminada: {applied} de {marked} correctas"
                              + (applied < marked ? $" · {marked - applied} con problemas" : "")
-                             + (cancelled ? " (cancelada)" : ""));
+                             + (cancelled ? " (cancelada)" : detenido.Length > 0 ? " (detenida)" : ""));
             // M12: se releen solo los archivos tocados (de cada renombrado, el nombre de antes y el de
             // después) en lugar de recorrer las 15-20k canciones de todas las carpetas.
             if (tocadas.Count > 0) await _engine.Library.RefrescarAsync(tocadas);
@@ -1007,43 +1008,96 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                         ? $"Aplicada «{toApply[0].Old}». Manifiesto: {Path.GetFileName(undoFile)}"
                         : $"No se pudo aplicar «{toApply[0].Old}»: {toApply[0].RowStatus}")
                     : $"Aplicados {applied} de {marked}. Biblioteca actualizada. Manifiesto: {Path.GetFileName(undoFile)}";
-            if (sinHistorial > 0)
-                Status += $"  ⚠ {sinHistorial} no se pudieron anotar en el historial: esos cambios NO se pueden deshacer desde la aplicación.";
+            if (detenido.Length > 0) Status = (applied > 0 ? Status + "  ⚠ " : "⚠ ") + detenido;
         }
         finally { IsBusy = false; _cts.Dispose(); _cts = null; }
     }
 
-    [RelayCommand]
-    private async Task UndoAsync()
+    /// <summary>
+    /// «Deshacer última»: busca la ejecución pendiente más reciente, dice cuál es y a cuántos archivos
+    /// afecta, y deshace ESA. Puede ser de otra pestaña y de miles de canciones (Organizar por género),
+    /// y antes empezaba con el clic. Solo va sin preguntar una canción suelta aplicada.
+    /// </summary>
+    /// <param name="confirmar">Enseña el plan y dice si se sigue adelante.</param>
+    public async Task DeshacerUltimaAsync(Func<PlanDeshacer, Task<bool>> confirmar)
     {
         if (IsBusy) return;
-        _engine.ReleaseAudio();   // deshacer también renombra: el archivo no puede estar sonando
+        PlanDeshacer? plan;
         IsBusy = true;
-        Status = "Deshaciendo la última ejecución…";
-        _engine.Logger.Head("Deshaciendo la última ejecución…");
-        UndoResult res;
-        var vuelven = 0;
-        try
-        {
-            res = await Task.Run(_engine.DeshacerUltima);   // con las cachés de audio al día (datos-3)
-            vuelven = await AsentarDeshacerAsync(res);
-        }
+        Status = "Comprobando la última ejecución…";
+        try { plan = await Task.Run(PlanDeLaUltima); }
+        catch (Exception e) { NoSeHaDeshecho(e); return; }
         finally { IsBusy = false; }
 
-        Status = ResumenDeshacer(res, vuelven, RetirarRevertidas(res),
-                                 nada: "No hay ninguna ejecución que deshacer.",
-                                 reintento: "«Deshacer última» reintentará solo lo pendiente.");
+        if (plan == null) { Status = "No hay ninguna ejecución que deshacer."; return; }
+        if (!plan.Posible)
+        {
+            Status = $"No se ha podido deshacer {HistorialDeshacerViewModel.Nombre(plan.Ejecucion)}, la ejecución más reciente. {plan.Motivo} "
+                   + "Mientras siga pendiente, «Deshacer última» no pasa a las anteriores: puedes deshacerlas, o dar esta por perdida, en «Historial de cambios…».";
+            return;
+        }
+        var unaAplicada = plan.Ejecucion is { Tipo: TipoEjecucion.AplicarPropuestas, Archivos: 1 };
+        if (!unaAplicada && !await confirmar(plan)) { Status = "No se ha deshecho nada."; return; }
+        await DeshacerDelHistorialAsync(plan.Ejecucion, plan.Huellas, "«Deshacer última» reintentará solo lo pendiente.");
+    }
+
+    /// <summary>Qué se desharía de la ejecución pendiente más reciente; null si no hay ninguna.</summary>
+    private PlanDeshacer? PlanDeLaUltima()
+    {
+        var historial = new HistorialDeshacer(_engine.Paths.UndoDir);
+        string? anterior = null;
+        while (_engine.Undo.PrimeroConRegistros() is { } manifiesto && manifiesto != anterior)
+        {
+            var todas = historial.Listar();
+            // Con el manifiesto abierto por otro programa, el historial lo da por vacío: se dice, en vez de
+            // pasar a deshacer una ejecución anterior.
+            var ejecucion = todas.FirstOrDefault(e => string.Equals(e.Manifiesto, manifiesto, StringComparison.OrdinalIgnoreCase))
+                            ?? throw HistorialEnUso(manifiesto);
+            var a = historial.Analizar(ejecucion, null, todas);
+            if (a.ADeshacer.Count + a.Bloqueados.Count + a.NombreOcupado.Count > 0)
+                return HistorialDeshacerViewModel.Planificar(a, soloMarcadas: false);
+            // Solo le quedan líneas que no se dejan leer: se archivan sin tocar ningún archivo y se sigue
+            // con la anterior.
+            _engine.DeshacerCambios(manifiesto, SoloIlegibles(historial, ejecucion));
+            anterior = manifiesto;
+        }
+        return null;
+    }
+
+    private static IOException HistorialEnUso(string manifiesto)
+        => new($"otro programa está usando el historial ({Path.GetFileName(manifiesto)}). Vuelve a intentarlo dentro de unos segundos.");
+
+    /// <summary>
+    /// Las huellas de lo pendiente de una ejecución de la que solo quedan líneas ilegibles. Si falta alguna
+    /// por ver, lanza: el análisis no encontró nada porque otro programa tenía abierto el historial, y
+    /// seguir la desharía entera sin haber preguntado.
+    /// </summary>
+    internal static IReadOnlyCollection<string> SoloIlegibles(HistorialDeshacer historial, EjecucionDeshacer ejecucion)
+    {
+        var ilegibles = historial.Cambios(ejecucion).Where(c => c.Estado == EstadoCambio.Pendiente && !c.Legible).Select(c => c.Huella).ToList();
+        return ilegibles.Count == ejecucion.Pendientes ? ilegibles : throw HistorialEnUso(ejecucion.Manifiesto!);
+    }
+
+    /// <summary>El deshacer no ha podido ni empezar (el historial en uso, por ejemplo): se dice y se registra.</summary>
+    private void NoSeHaDeshecho(Exception e)
+    {
+        Status = "No se ha podido deshacer: " + e.Message;
+        _engine.Logger.Error("No se ha podido deshacer", e);
     }
 
     /// <summary>
     /// Lo que se hace tras deshacer, venga de «Deshacer última» o del historial (E14): olvidar como
-    /// aplicado lo revertido y releer en la biblioteca lo tocado. Devuelve cuántas canciones vuelven
-    /// a estar pendientes.
+    /// aplicado lo revertido. Devuelve cuántas canciones vuelven a estar pendientes.
+    ///
+    /// Va en el mismo trabajo de fondo que deshace: al apagarse el sistema, la interfaz ya no vuelve a
+    /// ejecutar nada, y lo ya deshecho seguiría constando como aplicado. Repetir el deshacer no lo
+    /// arregla, porque eso ya no está pendiente.
     /// </summary>
-    private async Task<int> AsentarDeshacerAsync(UndoResult res)
+    private int AsentarDeshacer(UndoResult res)
     {
         if (res.None) return 0;
-        _engine.Logger.Sum($"Deshacer: {res.Reverted} revertidos · {res.Manual} conservados · {res.Missing} ausentes · {res.Errors} errores.");
+        _engine.Logger.Sum($"Deshacer: {res.Reverted} revertidos · {res.Manual} conservados · {res.Missing} ausentes · {res.Errors} errores"
+                         + (res.SinProcesar > 0 ? $" · cancelado con {res.SinProcesar} por deshacer." : "."));
         // Solo lo que se había dado por aplicado: deshacer un ajuste de volumen, Unificar géneros
         // o la importación de rekordbox no devuelve a pendientes nada de Enriquecer.
         var vuelven = OlvidarRevertidas(_engine.Applied, _engine.Marks, res.AplicadasRevertidas);
@@ -1057,9 +1111,6 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             _engine.Marks.Save();
             if (vuelven > 0) _engine.Logger.Detail($"    {vuelven} canciones revertidas dejan de contar como aplicadas.");
         }
-        // M12: refleja el estado revertido releyendo solo esos archivos (las dos rutas de cada
-        // registro), no las 15-20k canciones de todas las carpetas.
-        if (res.Tocadas.Count > 0) await _engine.Library.RefrescarAsync(res.Tocadas);
         return vuelven;
     }
 
@@ -1091,6 +1142,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             ? nada
             : $"Deshecho: {Cuenta(res.Reverted, "revertido", "revertidos")} · {Cuenta(res.Manual, "conservado", "conservados")} · "
               + $"{Cuenta(res.Missing, "ausente", "ausentes")} · {Cuenta(res.Errors, "error", "errores")}."
+              + (res.SinProcesar > 0 ? $" Cancelado: {(res.SinProcesar == 1 ? "queda 1 cambio" : $"quedan {res.SinProcesar} cambios")} por deshacer; al repetirlo, sigue donde se quedó." : "")
               + (res.Pendientes > 0 ? $" {(res.Pendientes == 1 ? "Queda 1 pendiente" : $"Quedan {res.Pendientes} pendientes")}: {reintento}" : "")
               + (vuelven > 0 ? $" {(vuelven == 1 ? "1 canción vuelve" : $"{vuelven} canciones vuelven")} a estar pendiente{(vuelven == 1 ? "" : "s")}: pulsa «Analizar» para ver de nuevo sus propuestas." : "")
               + (retiradas > 0 ? $" {(retiradas == 1 ? "Se retira 1 propuesta" : $"Se retiran {retiradas} propuestas")} de la lista porque su archivo ha cambiado: «Analizar» la{(retiradas == 1 ? "" : "s")} vuelve a calcular." : "")
@@ -1638,18 +1690,21 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
 
     /// <summary>El modelo del diálogo «Historial de cambios», conectado a esta pestaña.</summary>
     public HistorialDeshacerViewModel CrearHistorial()
-        => new(new HistorialDeshacer(_engine.Paths.UndoDir), DeshacerDelHistorialAsync, _engine.Undo.DarPorPerdidos);
+        => new(new HistorialDeshacer(_engine.Paths.UndoDir), (e, h) => DeshacerDelHistorialAsync(e, h), _engine.Undo.DarPorPerdidos, Cancel);
 
     /// <summary>
-    /// Deshace, desde el historial, los cambios elegidos de una ejecución (null: todos los
-    /// pendientes), con el mismo tratamiento que «Deshacer última»: lo revertido deja de contar como
-    /// aplicado, se relee en la biblioteca y sus propuestas salen de la lista. Fuera del hilo de la
-    /// interfaz. Devuelve lo que se dice al terminar, o null si había otro proceso en curso.
+    /// Deshace los cambios elegidos de una ejecución (null: todos los pendientes), venga del historial
+    /// o de «Deshacer última»: lo revertido deja de contar como aplicado, se relee en la biblioteca y
+    /// sus propuestas salen de la lista. Fuera del hilo de la interfaz, y se puede cancelar entre
+    /// cambio y cambio. Devuelve lo que se dice al terminar, o null si había otro proceso en curso.
     /// </summary>
-    public async Task<string?> DeshacerDelHistorialAsync(EjecucionDeshacer ejecucion, IReadOnlyCollection<string>? huellas)
+    public async Task<string?> DeshacerDelHistorialAsync(EjecucionDeshacer ejecucion, IReadOnlyCollection<string>? huellas,
+                                                         string reintento = "se puede reintentar desde el historial.")
     {
         if (IsBusy || ejecucion.Manifiesto is not { } manifiesto) return null;
         _engine.ReleaseAudio();   // deshacer también renombra: el archivo no puede estar sonando
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
         IsBusy = true;
         var cuantos = huellas?.Count ?? ejecucion.Pendientes;
         Status = $"Deshaciendo {(cuantos == 1 ? "1 cambio" : $"{cuantos} cambios")} de «{ejecucion.TipoTexto}»…";
@@ -1659,14 +1714,16 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         var vuelven = 0;
         try
         {
-            res = await Task.Run(() => _engine.DeshacerCambios(manifiesto, huellas));
-            vuelven = await AsentarDeshacerAsync(res);
+            try { res = await Task.Run(() => _engine.DeshacerCambios(manifiesto, huellas, ct, r => vuelven = AsentarDeshacer(r))); }
+            catch (Exception e) { NoSeHaDeshecho(e); return Status; }
+            // M12: refleja el estado revertido releyendo solo esos archivos (las dos rutas de cada
+            // registro), no las 15-20k canciones de todas las carpetas.
+            if (res.Tocadas.Count > 0) await _engine.Library.RefrescarAsync(res.Tocadas);
         }
-        finally { IsBusy = false; }
+        finally { IsBusy = false; _cts.Dispose(); _cts = null; }
 
         Status = ResumenDeshacer(res, vuelven, RetirarRevertidas(res),
-                                 nada: "No quedaba nada pendiente en esa ejecución.",
-                                 reintento: "se puede reintentar desde el historial.");
+                                 nada: "No quedaba nada pendiente en esa ejecución.", reintento);
         return Status;
     }
 }
