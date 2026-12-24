@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Etiquetador.Core;
@@ -136,6 +135,18 @@ public sealed class IdentificationScanner
     private readonly Logger? _log;
     private readonly ConcurrentDictionary<string, Entry> _cache = new(StringComparer.OrdinalIgnoreCase);
     private int _sucio;
+
+    // El reloj de guardado y el cierre pueden guardar a la vez, cada uno desde su hilo.
+    private readonly object _cerrojoGuardar = new();
+
+    // El archivo existe pero no se pudo leer ni apartar: guardar encima perdería lo que hay dentro.
+    private volatile bool _noSobrescribir;
+
+    // Lo olvidado o renombrado mientras tanto: al juntar con lo guardado no puede volver.
+    private readonly ConcurrentDictionary<string, byte> _quitadas = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>"" si se cargó con normalidad; si no, qué pasó con el archivo (apartado por ilegible, o bloqueado).</summary>
+    public string AvisoCarga { get; private set; } = "";
 
     // Puerta del motor gratuito: garantiza el hueco mínimo entre consultas pase lo que pase.
     private readonly SemaphoreSlim _turno = new(1, 1);
@@ -519,30 +530,48 @@ public sealed class IdentificationScanner
         catch { /* si el archivo desapareció a mitad, no hay nada que guardar */ }
     }
 
+    /// <summary>Lee lo guardado y lo junta con lo que ya haya en memoria, que manda.</summary>
     private void Cargar()
     {
-        try
-        {
-            if (!File.Exists(_cacheFile)) return;
-            var d = JsonSerializer.Deserialize<Dictionary<string, Entry>>(File.ReadAllText(_cacheFile));
-            if (d == null) return;
-            foreach (var kv in d) _cache[kv.Key] = kv.Value;
-        }
-        catch { /* caché ilegible: se vuelve a preguntar */ }
+        var leido = ArchivoDatos.LeerJson<Dictionary<string, Entry>>(_cacheFile);
+        AvisoCarga = leido.Aviso;
+        if (leido.Datos != null)
+            foreach (var (ruta, e) in leido.Datos)
+                if (e != null && !_quitadas.ContainsKey(ruta)) _cache.TryAdd(ruta, e);
+        _noSobrescribir = leido.NoSobrescribir;
     }
 
-    public void Save()
+    /// <summary>
+    /// Guarda si hubo cambios. Devuelve "" si fue bien o no había nada que guardar, o el motivo del
+    /// fallo; entonces los cambios siguen pendientes y el siguiente Save lo vuelve a intentar.
+    ///
+    /// Si al arrancar el archivo estaba bloqueado (OneDrive, el antivirus), aquí se vuelve a leer,
+    /// también sin nada que guardar: son respuestas ya pagadas, y cuanto antes vuelvan, menos se
+    /// repiten.
+    /// </summary>
+    public string Save()
     {
-        if (Interlocked.Exchange(ref _sucio, 0) == 0) return;
-        try
+        lock (_cerrojoGuardar)
         {
-            var dir = Path.GetDirectoryName(_cacheFile);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            var tmp = _cacheFile + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(_cache));
-            File.Move(tmp, _cacheFile, true);
+            if (_noSobrescribir)
+            {
+                Cargar();
+                if (_noSobrescribir) return Volatile.Read(ref _sucio) == 0 ? "" : Fallo(AvisoCarga);
+                _quitadas.Clear();
+                if (AvisoCarga.Length > 0) _log?.Err(AvisoCarga);   // se ha podido abrir, pero estaba dañado
+            }
+            if (Interlocked.Exchange(ref _sucio, 0) == 0) return "";
+            var error = ArchivoDatos.EscribirJson(_cacheFile, _cache);
+            if (error.Length == 0) return "";
+            Interlocked.Exchange(ref _sucio, 1);
+            return Fallo(error);
         }
-        catch (Exception e) { _log?.Detail("No se pudo guardar la caché de identificación: " + e.Message); }
+
+        string Fallo(string motivo)
+        {
+            _log?.Detail("No se pudo guardar la caché de identificación: " + motivo);
+            return motivo;
+        }
     }
 
     /// <summary>
@@ -553,22 +582,16 @@ public sealed class IdentificationScanner
     {
         var n = 0;
         foreach (var p in paths)
-            if (!string.IsNullOrWhiteSpace(p) && _cache.TryRemove(p, out _)) n++;
+        {
+            if (string.IsNullOrWhiteSpace(p)) continue;
+            if (_noSobrescribir && _quitadas.TryAdd(p, 0)) n++;
+            if (_cache.TryRemove(p, out _)) n++;
+        }
         if (n == 0) return;
         Interlocked.Exchange(ref _sucio, 1);
         Save();
     }
 
-    /// <summary>
-    /// Olvida TODAS las respuestas. Volver a pedirlas puede costar dinero, así que quien llame debe
-    /// preguntar antes.
-    /// </summary>
-    public void Clear()
-    {
-        _cache.Clear();
-        Interlocked.Exchange(ref _sucio, 0);
-        try { if (File.Exists(_cacheFile)) File.Delete(_cacheFile); } catch { }
-    }
 
     // --- Seguir al archivo cuando lo cambia la propia aplicación (hallazgos X4 y A2) ---
     //
@@ -588,6 +611,7 @@ public sealed class IdentificationScanner
         if (string.IsNullOrWhiteSpace(origen) || string.IsNullOrWhiteSpace(destino)) return false;
         if (string.Equals(origen, destino, StringComparison.Ordinal)) return false;
         if (!_cache.TryRemove(origen, out var e)) return false;
+        if (_noSobrescribir) _quitadas.TryAdd(origen, 0);
         _cache[destino] = e;
         Interlocked.Exchange(ref _sucio, 1);
         return true;

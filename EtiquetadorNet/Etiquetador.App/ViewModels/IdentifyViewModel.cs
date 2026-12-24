@@ -213,9 +213,14 @@ public partial class IdentifyViewModel : ViewModelBase, IEstadoPagina, IProgreso
     /// las guardaba otra vez como no cerradas, de modo que la siguiente las repetía de nuevo. El
     /// número del diálogo también salía inflado. Lo mismo con el máximo de pago a 0.
     /// </summary>
-    internal static Task<List<string>> PendientesAsync(IReadOnlyList<string> rutas, IdentificationScanner escaner,
-                                                       bool pagoEfectivo, bool force)
-        => FiltrarPorConsultarAsync(rutas, p => escaner.Consultado(p, pagoEfectivo), force);
+    internal static async Task<List<string>> PendientesAsync(IReadOnlyList<string> rutas, IdentificationScanner escaner,
+                                                             bool pagoEfectivo, bool force)
+    {
+        // Si al arrancar no se pudo leer lo ya respondido, guardar lo vuelve a intentar: sin ello, la
+        // lista las traería todas y se pagarían otra vez.
+        await Task.Run(escaner.Save);
+        return await FiltrarPorConsultarAsync(rutas, p => escaner.Consultado(p, pagoEfectivo), force);
+    }
 
     private bool _preparando;
 

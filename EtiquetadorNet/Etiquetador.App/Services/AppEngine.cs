@@ -230,6 +230,7 @@ public sealed class AppEngine
                      ("fichas", Fichas.AvisoCarga), ("colecciones", Colecciones.AvisoCarga), ("bandeja", Bandeja.AvisoCarga),
                      ("analisis", Analysis.AvisoCarga), ("descartadas", Ignored.AvisoCarga), ("aplicadas", Applied.AvisoCarga),
                      ("marcas", Marks.AvisoCarga), ("audio-aceptadas", AudioAceptadas.AvisoCarga), ("escaneo", Library.AvisoCache),
+                     ("identificacion", Identificacion.AvisoCarga),
                  })
         {
             if (aviso.Length == 0) continue;
@@ -307,10 +308,10 @@ public sealed class AppEngine
         Uno("las canciones aplicadas", Applied.Save);
         Uno("las canciones descartadas", Ignored.Save);
         Uno("los avisos aceptados de Comprobar audio", AudioAceptadas.Save);
-        // Estas tres registran por su cuenta lo que les pase al guardar.
+        Uno("las identificaciones por audio", Identificacion.Save);
+        // Estas registran por su cuenta lo que les pase al guardar.
         Uno("la sonoridad", () => { Loudness.Save(); return ""; });
         Uno("las huellas", () => { EsperarColaDeHuellas(); Fingerprints.Save(); return ""; });
-        Uno("la identificación", () => { Identificacion.Save(); return ""; });
         Uno("la calidad real", () => { EspectroCargado?.Save(); return ""; });   // P4 (equipo audio_medido)
 
         foreach (var f in fallos) Logger.Err($"No se pudo guardar ({cuando}) {f}");
