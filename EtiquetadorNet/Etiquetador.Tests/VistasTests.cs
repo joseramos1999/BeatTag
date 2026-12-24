@@ -1,0 +1,306 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Xml.Linq;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.LogicalTree;
+using Etiquetador.App.Services;
+using Etiquetador.App.ViewModels;
+using Etiquetador.App.Views;
+using Etiquetador.Core;
+using Etiquetador.Core.Providers;
+
+namespace Etiquetador.Tests;
+
+/// <summary>
+/// Lo que se ve: que nada quede fuera de la ventana, que los colores se lean y que las vistas hagan lo
+/// que prometen. Las que se pueden crear sin plataforma gráfica se crean de verdad; las que llevan un
+/// separador o son ventanas la necesitan, y de esas se lee el XAML.
+/// </summary>
+public class VistasTests : IDisposable
+{
+    private static readonly XNamespace Av = "https://github.com/avaloniaui";
+    private static readonly XNamespace X = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "bt-vistas-" + Guid.NewGuid().ToString("N"));
+    private readonly LibraryStore _biblioteca;
+    private readonly AppEngine _motor;
+
+    public VistasTests()
+    {
+        _biblioteca = new LibraryStore(new AppConfig(), () => { }, new ScanCache(Path.Combine(_dir, "scan.json")));
+        _motor = MotorDePrueba.Crear(_dir, new Logger(), _biblioteca);
+    }
+
+    public void Dispose()
+    {
+        PonerMotorActual(null);
+        try { Directory.Delete(_dir, true); } catch { }
+    }
+
+    private static void PonerMotorActual(AppEngine? motor)
+        => typeof(AppEngine).GetField("<Current>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, motor);
+
+    private static string Carpeta(params string[] tramos)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "Etiquetador.App", "Views", "MainWindow.axaml"))) dir = dir.Parent;
+        Assert.True(dir != null, "no se encontró el árbol de fuentes desde " + AppContext.BaseDirectory);
+        return Path.Combine(dir!.FullName, "Etiquetador.App", Path.Combine(tramos));
+    }
+
+    private static XDocument Xaml(string vista) => XDocument.Load(Carpeta("Views", vista + ".axaml"), LoadOptions.SetLineInfo);
+
+    private static string Nombre(XElement e) => (string?)e.Attribute("Name") ?? (string?)e.Attribute(X + "Name") ?? "";
+
+    // --- Anchos de las tablas ---
+
+    public static TheoryData<string, Type, string> TablasConAnchos => new()
+    {
+        { "Biblioteca", typeof(LibraryView), "Archivo" },
+        { "Enriquecer", typeof(EnrichView), "Archivo propuesto" },
+        { "Duplicados", typeof(DuplicatesView), "Archivo" },
+        { "Volumen", typeof(LoudnessView), "Archivo" },
+        { "OrganizarDestinos", typeof(OrganizarPorGeneroView), "Estado" },
+        { "OrganizarOmitidas", typeof(OrganizarPorGeneroView), "Motivo" },
+    };
+
+    // Se buscaba la tabla cuando la vista entra en la ventana, y entonces su contenido aún no está: no se
+    // encontraba, así que los anchos ni se aplicaban ni se volvían a guardar.
+    [Theory]
+    [MemberData(nameof(TablasConAnchos))]
+    public void El_ancho_que_se_ajusto_vuelve_al_abrir_la_vista(string tabla, Type vista, string columna)
+    {
+        _motor.Config.ColumnWidths[tabla + "/v2"] = new() { [columna] = 333 };
+        PonerMotorActual(_motor);
+
+        var control = (Control)Activator.CreateInstance(vista)!;
+
+        Assert.Contains(control.GetLogicalDescendants().OfType<DataGrid>().SelectMany(t => t.Columns),
+                        c => c.Header?.ToString() == columna && c.Width is { IsAbsolute: true, Value: 333 });
+    }
+
+    // Diecisiete columnas no caben en una ventana normal. Con algún ancho «*» la tabla llena la ventana si
+    // puede; si no, el mínimo de cada columna la mantiene legible y sale la barra horizontal.
+    [Fact]
+    public void Las_columnas_de_Enriquecer_no_bajan_de_un_ancho_legible()
+    {
+        var columnas = new EnrichView().GetLogicalDescendants().OfType<DataGrid>().First().Columns;
+
+        Assert.Contains(columnas, c => c.Width.IsStar);
+        foreach (var c in columnas)
+        {
+            var minimo = c.Header?.ToString() is "Artista" or "Título" or "Álbum" or "Género" or "Archivo (original)" or "Archivo propuesto" or "Por qué" ? 80 : 45;
+            Assert.True(c.MinWidth >= minimo, $"«{c.Header}» puede quedarse en {c.MinWidth} píxeles");
+        }
+    }
+
+    // --- Páginas y barras que no caben ---
+
+    // Con MinHeight, el ScrollViewer mide el contenido con alto infinito y la tabla crea todas sus filas.
+    [Theory]
+    [InlineData(1000, 900, 900)]
+    [InlineData(1000, 300, 600)]
+    [InlineData(600, 300, 720)]
+    public void Un_contenido_que_no_cabe_se_desplaza_con_un_alto_concreto(double ancho, double alto, double esperado)
+    {
+        var contenido = new Grid { Height = 600 };
+        var hueco = new ScrollViewer { Content = contenido };
+        GridBehaviors.DesplazarSiNoCabe(hueco);
+
+        hueco.RaiseEvent(new SizeChangedEventArgs(Control.SizeChangedEvent, hueco, default, new Size(ancho, alto)));
+
+        Assert.Equal(esperado, contenido.Height);
+        Assert.Equal(0, contenido.MinHeight);
+    }
+
+    [Theory]
+    [InlineData("MainWindow", "Hueco", 600)]
+    [InlineData("AsistenteView", "GeneroScroll", 620)]
+    public void Las_paginas_con_tablas_tienen_un_alto_minimo_que_se_desplaza(string vista, string hueco, double alMenos)
+    {
+        var scroll = Assert.Single(Xaml(vista).Descendants(Av + "ScrollViewer"), e => Nombre(e) == hueco);
+        var contenido = Assert.Single(scroll.Elements());
+
+        Assert.True((double?)contenido.Attribute("Height") >= alMenos, $"{vista}: el contenido de {hueco} no fija su alto");
+        Assert.Null(contenido.Attribute("MinHeight"));
+        Assert.Contains($"GridBehaviors.DesplazarSiNoCabe({hueco});", File.ReadAllText(Carpeta("Views", vista + ".axaml.cs")));
+    }
+
+    // Un StackPanel horizontal ni pasa de línea ni deja que el texto lo haga: lo que no cabe se queda fuera
+    // de la ventana, sin barra para llegar. Las barras largas van en un WrapPanel.
+    [Fact]
+    public void Ninguna_barra_larga_ni_texto_con_salto_van_en_una_fila_que_no_pasa_de_linea()
+    {
+        string[] controles = ["Button", "CheckBox", "ComboBox", "TextBox", "NumericUpDown", "RadioButton", "ToggleSwitch"];
+        var malas = new List<string>();
+        foreach (var archivo in Directory.GetFiles(Carpeta("Views"), "*.axaml"))
+        foreach (var fila in XDocument.Load(archivo, LoadOptions.SetLineInfo).Descendants(Av + "StackPanel")
+                                      .Where(e => (string?)e.Attribute("Orientation") == "Horizontal"))
+        {
+            var hijos = fila.Elements().ToList();
+            var linea = ((System.Xml.IXmlLineInfo)fila).LineNumber;
+            if (hijos.Count(h => controles.Contains(h.Name.LocalName)) >= 5) malas.Add($"{Path.GetFileName(archivo)}:{linea} (barra larga)");
+            if (hijos.Any(h => h.Name.LocalName == "TextBlock" && (string?)h.Attribute("TextWrapping") == "Wrap")) malas.Add($"{Path.GetFileName(archivo)}:{linea} (texto con salto)");
+        }
+
+        Assert.True(malas.Count == 0, string.Join("\n", malas));
+    }
+
+    // «Cancelar», «Todas las marcadas (1.234)» y «Solo las visibles (98)» miden 475 píxeles y con 480 de ancho el hueco era de 440.
+    [Fact]
+    public void La_confirmacion_tiene_sitio_para_sus_tres_botones()
+        => Assert.True((double?)Xaml("ConfirmDialog").Root!.Attribute("Width") >= 560);
+
+    // --- Diálogos ---
+
+    [Fact]
+    public void Todos_los_dialogos_se_cierran_con_Escape()
+    {
+        foreach (var archivo in Directory.GetFiles(Carpeta("Views"), "*Dialog.axaml"))
+            Assert.True(XDocument.Load(archivo).Descendants(Av + "Button").Count(b => (string?)b.Attribute("IsCancel") == "True") == 1,
+                        Path.GetFileName(archivo) + " no se cierra con Escape desde cualquier control");
+    }
+
+    // Con 3.000 descartadas, crear todas las casillas eran 2,4 s al abrir y 2,7 s por letra en el buscador.
+    [Fact]
+    public void Recuperar_descartadas_solo_crea_las_casillas_a_la_vista()
+    {
+        var lista = Assert.Single(Xaml("RestoreIgnoredDialog").Descendants(Av + "ItemsControl"), e => Nombre(e) == "List");
+
+        Assert.Single(lista.Element(Av + "ItemsControl.ItemsPanel")!.Descendants(Av + "VirtualizingStackPanel"));
+    }
+
+    // Se abre buscando el nombre del archivo; si se corrige y se pulsa Intro antes de que responda, no puede
+    // quedar elegida una canción de lo que había antes.
+    [Fact]
+    public async Task Lo_que_se_escribe_durante_la_busqueda_inicial_tambien_se_busca()
+    {
+        var pedidas = new List<string>();
+        var primera = new TaskCompletionSource();
+        var d = (SearchDialog)RuntimeHelpers.GetUninitializedObject(typeof(SearchDialog));   // la ventana de verdad pide plataforma gráfica
+        d.ArtistBox = new TextBox();
+        d.TitleBox = new TextBox { Text = "pista01" };
+        d.SearchBtn = new Button();
+        d.SearchStatus = new TextBlock();
+        d.Results = new ListBox();
+        d.UseSelectedBtn = new Button();
+        typeof(SearchDialog).GetField("_svc", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(d, new SearchServices(
+            async (_, titulo) =>
+            {
+                pedidas.Add(titulo);
+                if (pedidas.Count == 1) await primera.Task;
+                return [new Candidate("Deezer", "", titulo, "", "", 0)];
+            }, null!, null!));
+
+        var inicial = d.RunSearchAsync();
+        d.TitleBox.Text = "Tití Me Preguntó";
+        await d.RunSearchAsync();
+        primera.SetResult();
+        await inicial;
+
+        Assert.Equal(["pista01", "Tití Me Preguntó"], pedidas);
+        Assert.Equal("Tití Me Preguntó", Assert.Single(d.Results.ItemsSource!.Cast<Candidate>()).Title);
+    }
+
+    // --- Lectores de pantalla ---
+
+    [Theory]
+    [InlineData("EditorView")]
+    [InlineData("SettingsView")]
+    public void Cada_caja_de_texto_dice_que_dato_es(string vista)
+    {
+        foreach (var caja in Xaml(vista).Descendants(Av + "TextBox"))
+            Assert.False(string.IsNullOrWhiteSpace((string?)caja.Attribute("AutomationProperties.Name")),
+                         $"{vista}: la caja {(string?)caja.Attribute("Text")} se anuncia sin nombre");
+    }
+
+    [Fact]
+    public void El_boton_de_quitar_carpeta_no_se_lee_como_una_equis()
+        => Assert.Equal("Quitar esta carpeta", (string?)QuitarCarpeta().Attribute("AutomationProperties.Name"));
+
+    private static XElement QuitarCarpeta()
+        => Assert.Single(Xaml("FolderListView").Descendants(Av + "Button"), b => (string?)b.Attribute("Content") == "✕");
+
+    // --- Contraste ---
+
+    /// <summary>Los colores de un tema de Tema.axaml, por clave.</summary>
+    private static Dictionary<string, string> Colores(string tema)
+        => XDocument.Load(Carpeta("Tema.axaml")).Descendants(Av + "ResourceDictionary")
+                    .Single(d => (string?)d.Attribute(X + "Key") == tema).Elements(Av + "SolidColorBrush")
+                    .ToDictionary(b => (string)b.Attribute(X + "Key")!, b => (string)b.Attribute("Color")!);
+
+    private static double Contraste(string a, string b)
+    {
+        static double Luz(string hex)
+        {
+            double Canal(int i)
+            {
+                var c = int.Parse(hex.AsSpan(1 + 2 * i, 2), NumberStyles.HexNumber) / 255.0;
+                return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+            }
+            return 0.2126 * Canal(0) + 0.7152 * Canal(1) + 0.0722 * Canal(2);
+        }
+        var (x, y) = (Luz(a), Luz(b));
+        return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+    }
+
+    // 4,5:1 es el mínimo recomendado para texto normal (WCAG AA). Los fondos son los de la lista del registro.
+    [Theory]
+    [InlineData("Light", "#F2F2F2")]
+    [InlineData("Dark", "#2B2B2B")]
+    public void El_registro_y_los_titulos_de_la_barra_lateral_se_leen(string tema, string fondoRegistro)
+    {
+        var colores = Colores(tema);
+
+        Assert.True(Contraste(colores["NavGrupo"], colores["NavFondo"]) >= 4.5, "títulos de la barra lateral");
+        foreach (var tipo in Enum.GetNames<LogKind>())
+            Assert.True(Contraste(colores["Log" + tipo], fondoRegistro) >= 4.5, $"línea «{tipo}» del registro, tema {tema}");
+    }
+
+    // --- Vaciar carpetas ---
+
+    [Theory]
+    [InlineData("LibraryView")]
+    [InlineData("EnrichView")]
+    public void Vaciar_carpetas_pregunta_y_espera_a_que_no_haya_un_proceso(string vista)
+    {
+        var boton = Assert.Single(Xaml(vista).Descendants(Av + "Button"), b => (string?)b.Attribute("Content") == "Vaciar carpetas");
+
+        Assert.Null(boton.Attribute("Command"));   // sin pasar por la confirmación
+        Assert.Equal("ClearFolders_Click", (string?)boton.Attribute("Click"));
+        Assert.Equal("{Binding !IsBusy}", (string?)boton.Attribute("IsEnabled"));
+        Assert.Contains("ConfirmarVaciarAsync", File.ReadAllText(Carpeta("Views", vista + ".axaml.cs")));
+        Assert.Contains("!DataContext.IsBusy", (string?)QuitarCarpeta().Attribute("IsEnabled"));
+    }
+
+    [Fact]
+    public void Vaciar_carpetas_dice_cuantas_se_quitan()
+    {
+        Assert.Equal("Quitar la carpeta de la lista", FolderListView.TextosVaciar(1).Titulo);
+        Assert.Contains("las 3 carpetas", FolderListView.TextosVaciar(3).Titulo);
+        Assert.Contains("No se borra ningún archivo de música", FolderListView.TextosVaciar(3).Nota);
+    }
+
+    // Soltar una carpeta no pasa por ningún botón apagado: el escaneo que venía detrás daba por terminado el
+    // proceso en marcha y desbloqueaba el resto de la aplicación.
+    [Fact]
+    public void Una_carpeta_que_se_suelta_durante_un_proceso_no_se_anade()
+    {
+        Directory.CreateDirectory(_dir);
+        var biblioteca = new LibraryViewModel(_motor) { IsBusy = true };
+        var enriquecer = new EnrichViewModel(_motor) { IsBusy = true };
+
+        Assert.False(biblioteca.AddFolder(_dir));
+        enriquecer.AddFolder(_dir);
+
+        Assert.Empty(_biblioteca.Folders);
+        Assert.Contains("Espera", biblioteca.Status);
+        Assert.Contains("Espera", enriquecer.Status);
+
+        biblioteca.IsBusy = false;
+        Assert.True(biblioteca.AddFolder(_dir));
+    }
+}
