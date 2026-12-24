@@ -123,7 +123,7 @@ public class BandejaRevisionTests : IDisposable
     // título. Salían como copias, y «Descartar» las mandaba a la papelera diciendo que ya las tenías.
     [Theory]
     [InlineData("Tema (Dirty).mp3", 200)]
-    [InlineData("Tema.mp3", 320)]
+    [InlineData("Tema (Clean) (1).mp3", 320)]
     [InlineData("Tema (Clean Instrumental).mp3", 200)]
     [InlineData("Tema (Clean) (Acapella).mp3", 200)]
     public void Otra_version_con_las_mismas_etiquetas_no_es_una_copia(string nombre, int segundos)
