@@ -194,23 +194,28 @@ public class VistasTests : IDisposable
         Assert.Empty(contenido.Descendants(Av + "Expander"));   // el alto es fijo: al abrirse, les quitaba el sitio a las tablas
     }
 
-    // El primer clic en una tabla le da el foco, y al recibirlo pide verse entera: la página se movía bajo el
-    // puntero y el segundo clic marcaba otra canción. Con el teclado sí hay que traerla a la vista.
-    [Fact]
-    public void Pinchar_una_tabla_no_desplaza_la_pagina()
+    // Al coger el foco, la tabla se trae entera a la vista: la página se movía bajo el puntero y el siguiente
+    // clic marcaba otra canción. «Unspecified» es al volver a la ventana o al cerrarse el menú del clic derecho.
+    [Theory]
+    [InlineData(NavigationMethod.Pointer, false)]
+    [InlineData(NavigationMethod.Unspecified, false)]
+    [InlineData(NavigationMethod.Tab, true)]
+    [InlineData(NavigationMethod.Directional, true)]
+    public void La_pagina_solo_se_desplaza_a_lo_que_coge_el_foco_con_el_teclado(NavigationMethod como, bool seTraeALaVista)
     {
         var tabla = new DataGrid();
         var contenido = new Grid { Height = 600, Children = { tabla } };
-        GridBehaviors.DesplazarSiNoCabe(new ScrollViewer { Content = contenido });
-        var atendidas = new List<bool>();
-        contenido.AddHandler(Control.RequestBringIntoViewEvent, (_, e) => atendidas.Add(e.Handled), handledEventsToo: true);
-        void PedirVerse() => tabla.RaiseEvent(new RequestBringIntoViewEventArgs { RoutedEvent = Control.RequestBringIntoViewEvent, TargetObject = tabla });
-        tabla.PointerPressed += (_, _) => PedirVerse();   // lo que hace al recibir el foco
+        var hueco = new ScrollViewer { Content = contenido };
+        Hijos(hueco).Add(contenido);   // lo pone la plantilla, y por ahí suben los eventos
+        GridBehaviors.DesplazarSiNoCabe(hueco);
+        var peticiones = 0;
+        hueco.AddHandler(Control.RequestBringIntoViewEvent, (_, _) => peticiones++);
+        tabla.Measure(new Size(500, 300));   // sin tamaño, la petición se deja para más tarde
+        tabla.Arrange(new Rect(0, 0, 500, 300));
 
-        tabla.RaiseEvent(Pulsar(tabla));
-        PedirVerse();
+        tabla.RaiseEvent(new FocusChangedEventArgs(InputElement.GotFocusEvent) { NavigationMethod = como });
 
-        Assert.Equal([true, false], atendidas);
+        Assert.Equal(seTraeALaVista ? 1 : 0, peticiones);
     }
 
     // Un StackPanel horizontal ni pasa de línea ni deja que el texto lo haga: lo que no cabe se queda fuera

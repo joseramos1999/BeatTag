@@ -58,12 +58,10 @@ public static class GridBehaviors
         var minimo = contenido.Height;
         hueco.SizeChanged += (_, e) => contenido.Height = Math.Max(e.NewSize.Height, e.NewSize.Width < 700 ? minimo + 120 : minimo);
 
-        // Al pincharla, la tabla coge el foco y pide verse entera: la página saltaba bajo el puntero y el
-        // siguiente clic caía en otra canción. Si el foco llega con el teclado, sí se la trae a la vista.
-        var pinchando = false;
-        contenido.AddHandler(InputElement.PointerPressedEvent, (_, _) => pinchando = true, RoutingStrategies.Tunnel);
-        contenido.AddHandler(InputElement.PointerPressedEvent, (_, _) => pinchando = false, RoutingStrategies.Bubble, handledEventsToo: true);
-        contenido.AddHandler(Control.RequestBringIntoViewEvent, (_, e) => { if (pinchando && e.TargetObject is DataGrid) e.Handled = true; });
+        // Solo se trae a la vista lo que coge el foco con el teclado. Una tabla también lo coge al pincharla,
+        // al volver a la ventana o al cerrarse su menú, y se quería enseñar entera: la página saltaba bajo el
+        // puntero y el siguiente clic caía en otra canción. El ScrollViewer lee esto después, al subir el evento.
+        contenido.GotFocus += (_, e) => hueco.BringIntoViewOnFocusChange = e.NavigationMethod is NavigationMethod.Tab or NavigationMethod.Directional;
     }
 
     /// <summary>
