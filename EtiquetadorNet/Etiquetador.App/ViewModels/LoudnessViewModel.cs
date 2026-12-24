@@ -413,12 +413,12 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
         _cts = new CancellationTokenSource();
         Progress = 0;
         _engine.ReleaseAudio();   // no conviene medir mientras suena algo
-        var rutas = new List<string>();
+        var tracks = new List<Track>();
         try
         {
             if (!_engine.Library.IsScanned) { Status = "Escaneando biblioteca…"; await _engine.Library.ScanAsync(); }
-            var tracks = _engine.Library.Tracks.ToList();
-            rutas = tracks.Select(t => t.FilePath).ToList();
+            tracks = _engine.Library.Tracks.ToList();
+            var rutas = tracks.Select(t => t.FilePath).ToList();
             _engine.Logger.Head($"Volumen: midiendo {rutas.Count} canciones (objetivo {Target:0.0} LUFS)");
 
             // Los mono medidos antes del mono doble se vuelven a medir; solo ellos (el resto de
@@ -475,9 +475,17 @@ public partial class LoudnessViewModel : ViewModelBase, IEstadoPagina, IProgreso
         {
             // Se cuenta lo guardado y no las filas: la tabla se llena al terminar. No se enseña a medias,
             // porque la referencia automática saldría solo de las primeras carpetas y «Ajustar volumen»
-            // llevaría las canciones a un nivel que cambia al acabar el análisis.
-            Status = AjusteVolumenSeleccion.TextoAnalisisCancelado(
-                (await MedidasGuardadasAsync(rutas)).Values.Count(m => m is { Ok: true }));
+            // llevaría las canciones a un nivel que cambia al acabar el análisis. Las que siguen
+            // pendientes de volver a medir no cuentan: tienen medida, pero la de antes.
+            if (force) Status = AjusteVolumenSeleccion.TextoRepeticionCancelada;
+            else
+            {
+                var rutas = tracks.Select(t => t.FilePath).ToList();
+                var pendientes = _engine.Loudness.Mp3PorVolverAMedir(rutas);
+                pendientes.UnionWith(_engine.Loudness.MonoPorVolverAMedir(tracks.Select(t => (t.FilePath, t.Channels))));
+                Status = AjusteVolumenSeleccion.TextoAnalisisCancelado(
+                    (await MedidasGuardadasAsync(rutas)).Count(m => m.Value is { Ok: true } && !pendientes.Contains(m.Key)));
+            }
         }
         catch (Exception e)
         {

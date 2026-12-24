@@ -336,6 +336,13 @@ public static class AjusteVolumenSeleccion
                _ => $" En este sistema solo se miden archivos {AudioSamples.FormatosFueraDeWindows}: {noAdmitidas} archivos de otros formatos quedan sin medir.",
            };
 
+    /// <summary>
+    /// Al cancelar «Analizar de nuevo». Sin cifra y sin remitir a «Analizar»: las que faltaban por repetir
+    /// siguen teniendo su medida de antes, y «Analizar» la da por buena.
+    /// </summary>
+    public const string TextoRepeticionCancelada =
+        "Análisis cancelado: lo que se ha vuelto a medir queda guardado y las demás grabaciones conservan la medida que ya tuvieran.";
+
     /// <summary>Al cancelar el análisis: cuántas quedan medidas, porque el siguiente sigue desde ahí.</summary>
     public static string TextoAnalisisCancelado(int medidas)
         => medidas switch

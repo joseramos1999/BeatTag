@@ -344,7 +344,7 @@ public sealed class LoudnessScanner
     internal static bool MonoSinDoble(int? version, int canales) => canales == 1 && (version ?? 1) < 2;
 
     /// <summary>Los MP3 se miden con NLayer y no con el códec de Windows. Se cambia solo en las pruebas.</summary>
-    internal bool FueraDeWindows { get; init; } = !OperatingSystem.IsWindows();
+    internal bool FueraDeWindows { get; set; } = !OperatingSystem.IsWindows();
 
     /// <summary>
     /// Los MP3 que hay que volver a medir fuera de Windows: su medida es anterior a la versión 3, cuando
@@ -399,7 +399,11 @@ public sealed class LoudnessScanner
             }
 
             var r = meter.GetResult();
-            if (!r.Ok) return r;   // silencio: se devuelve pero no se cachea
+            if (!r.Ok)   // se devuelve pero no se cachea
+            {
+                _log?.Err($"Volumen: '{Path.GetFileName(path)}' no se puede medir: está en silencio o es demasiado corta");
+                return r;
+            }
             r = r with { TruePeakDb = Finito(picoReal.Db) };
 
             if (Stat(path, out var m, out var s))
@@ -423,7 +427,11 @@ public sealed class LoudnessScanner
         catch (OperationCanceledException) { throw; }
         catch (Exception e)
         {
-            _log?.Detail($"    sonoridad: no se pudo medir '{Path.GetFileName(path)}': {e.Message}");
+            // A la vista, porque la pestaña remite al registro para saber cuáles son. Las de un formato que
+            // este sistema no lee ya las cuenta aparte, y una a una llenarían el registro.
+            var texto = $"Volumen: no se pudo medir '{Path.GetFileName(path)}': {e.Message}";
+            if (EspectroScanner.Analizable(path)) _log?.Err(texto);
+            else _log?.Detail(texto);
             return null;
         }
     }
