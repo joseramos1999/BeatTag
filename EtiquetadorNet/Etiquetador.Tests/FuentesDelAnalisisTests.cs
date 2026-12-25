@@ -183,10 +183,20 @@ public class FuentesDelAnalisisTests : IDisposable
         Assert.Equal("Oasis", r.Artist);
     }
 
+    // El «Live» es del título: «Third Party - Again» daba otra canción suya.
+    [Fact]
+    public async Task El_Live_con_el_que_empieza_el_titulo_no_se_quita_al_buscar()
+    {
+        var r = await AnalizarEnDeezerAsync("Third Party - Live Again.mp3", "", "",
+            ("Live Again&", "HALO", "Live Again", 1), ("Third Party Again&", "Third Party", "Rise Again", 1));
+        Assert.Equal("HALO", r.Artist);
+    }
+
     // El nombre no dice de quién es y la etiqueta sí. Pero una etiqueta equivocada no gana a la que cuadra.
     [Theory]
     [InlineData("Oasis", 1, 160, "Oasis")]
     [InlineData("Queen", 160, 1, "Lil Peep")]
+    [InlineData("Various Artists", 1, 1, "Lil Peep")]
     public async Task Sin_artista_en_el_nombre_se_mira_tambien_el_de_la_etiqueta(string deLaEtiqueta, int suya, int otra, string elegido)
     {
         var r = await AnalizarEnDeezerAsync("Live Forever.mp3", deLaEtiqueta, "Live Forever",
@@ -212,6 +222,17 @@ public class FuentesDelAnalisisTests : IDisposable
         var r = await AnalizarEnDeezerAsync("J Balvin - Mi Gente (Alesso Extended Remix).mp3", "", "", ("J Balvin Mi Gente", "J Balvin", "Mi Gente (Alesso Remix)", 60));
         Assert.Equal("J Balvin - Mi Gente (Alesso Remix) (Extended).mp3", r.New);
         Assert.Contains("Alesso", r.Why);
+    }
+
+    // Sin paréntesis, detrás de otro o de dos espacios, el «Extended» solo quedaba en la firma, y se escribía el ISRC de la corta.
+    [Theory]
+    [InlineData("J Balvin - Mi Gente (feat. Willy William) Alesso Extended Remix.mp3", "Extended")]
+    [InlineData("J Balvin - Mi Gente  Alesso Instrumental Remix.mp3", "Instrumental")]
+    public async Task La_firma_que_ya_nombra_el_catalogo_no_se_lleva_su_version(string archivo, string version)
+    {
+        var r = await AnalizarEnDeezerAsync(archivo, "", "", ("J Balvin Mi Gente", "J Balvin", "Mi Gente (Alesso Remix)", 60));
+        Assert.EndsWith($"({version}).mp3", r.New);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(r.New, "Alesso"));
     }
 
     // Con Spotify en pausa por sus 429 no se le pregunta: guardarla como «no encontrada» la cerraba.
