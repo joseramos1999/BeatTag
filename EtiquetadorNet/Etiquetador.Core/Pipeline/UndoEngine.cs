@@ -736,6 +736,11 @@ public sealed class UndoEngine
             if (aplazadas.Contains(i)) { pendiente[i] = true; resultado[i] = Outcome.Error; SigueOcupando(i); continue; }
             var node = lineas[i].Nodo;
             if (node == null) continue;
+            procesadas.Add(i);
+            // Primero la de después y luego la de antes: al deshacer, el archivo acaba en la de antes,
+            // y la biblioteca relee la lista del final al principio. Con un cambio solo de mayúsculas
+            // («tema» → «Tema»), las dos rutas valen para el mismo archivo y debe entrar con «tema».
+            tocadas.AddRange(RutasDe(node).Reverse());
             // Si la suya no está donde la dejó y en su nombre anterior sigue otra de la ejecución, falta: no se toma a esa por ella.
             if (Rutas3(node) is { } ru && ocupados.Contains(ru.Antes) && !(ru.Renombra && File.Exists(ru.Despues)))
             {
@@ -743,11 +748,6 @@ public sealed class UndoEngine
                 pendiente[i] = true; resultado[i] = Outcome.Missing;
                 continue;
             }
-            procesadas.Add(i);
-            // Primero la de después y luego la de antes: al deshacer, el archivo acaba en la de antes,
-            // y la biblioteca relee la lista del final al principio. Con un cambio solo de mayúsculas
-            // («tema» → «Tema»), las dos rutas valen para el mismo archivo y debe entrar con «tema».
-            tocadas.AddRange(RutasDe(node).Reverse());
             var efecto = new Efecto();
             Outcome outcome;
             try

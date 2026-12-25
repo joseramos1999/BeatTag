@@ -275,7 +275,7 @@ public sealed class FileProcessor
         }
         if (remix.HasRemixer) _log?.Detail($"    remix  -> '{remix.Remixer}' ({remix.Kind})"
             + (remixBusqueda.HasRemixer && remixBusqueda.Remixer != remix.Remixer ? $" · se busca la versión de '{remixBusqueda.Remixer}'" : ""));
-        var remixerBusqueda = remixBusqueda.Remixer ?? "";
+        var remixerBusqueda = RemixParser.Autor(remixBusqueda.Remixer);
         // A iTunes y Spotify se les dice solo si lo que firma es el único remix que nombra el archivo: en «(Remix) (DJ Nev
         // Intro)» el remix es el publicado, y DJ Nev solo hizo la intro.
         var firmados = RemixParser.ConAutor(nameForRemix).Count(r => Regex.IsMatch(r.Kind, DeezerProvider.RemixRe));
@@ -301,10 +301,15 @@ public sealed class FileProcessor
             {
                 Step("Deezer", 0.15);
                 dz = await _dz.SearchAsync(fnArtist, qTitle, wantRemix, wantLive, localDur, isEdit, ct, remixerBusqueda, verbatim: manual, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false); if (dz != null) variant = "nombre";
+                // Sin artista en el nombre vale cualquiera con ese título («Live Forever»): si el de la etiqueta es otro y cuadra mejor, el suyo.
+                if (dz != null && !manual && fnArtist.Length == 0 && tagArtist.Length > 0 && !Matching.ArtistMatch(TextUtils.Nk(tagArtist), TextUtils.Nk(dz.Artist))
+                    && await _dz.SearchAsync(tagArtist, tagTitle, wantRemix, wantLive, localDur, isEdit, ct, remixerBusqueda, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false) is { } suya && suya.Score > dz.Score) { dz = suya; variant = "tag"; }
                 if (dz == null && fnArtist.Length > 0) { dz = await _dz.SearchAsync(fnTitle, fnArtist, wantRemix, wantLive, localDur, isEdit, ct, remixerBusqueda, verbatim: manual, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false); if (dz != null) variant = "invertido"; }
                 if (dz == null && tagTitle.Length > 0 && Nk2(tagArtist, tagTitle) != Nk2(fnArtist, qTitle)) { dz = await _dz.SearchAsync(tagArtist, tagTitle, wantRemix, wantLive, localDur, isEdit, ct, remixerBusqueda, verbatim: manual, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false); if (dz != null) variant = "tag"; }
                 if (dz == null && firstArtist.Length > 0 && firstTitle.Length > 0 && Nk2(firstArtist, firstTitle) != Nk2(fnArtist, qTitle)) { dz = await _dz.SearchAsync(firstArtist, firstTitle, wantRemix, wantLive, localDur, isEdit, ct, remixerBusqueda, verbatim: manual, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false); if (dz != null) variant = "principal"; }
                 if (dz == null && firstTitleArtist.Length > 0 && firstArtist.Length > 0 && Nk2(firstTitleArtist, firstArtist) != Nk2(fnTitle, fnArtist)) { dz = await _dz.SearchAsync(firstTitleArtist, firstArtist, wantRemix, wantLive, localDur, isEdit, ct, remixerBusqueda, verbatim: manual, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false); if (dz != null) variant = "principal"; }
+                // «Wonderwall Live Session»: si con el «Live» no está, la canción sin él, antes de que el título solo dé la de otro.
+                if (dz == null && !manual && fnArtist.Length > 0 && Descriptors.CleanTitle(fnTitle) is { Length: > 0 } sinLive && sinLive != qTitle) { dz = await _dz.SearchAsync(fnArtist, sinLive, wantRemix, wantLive, localDur, isEdit, ct, remixerBusqueda, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false); if (dz != null) variant = "nombre"; }
                 if (dz == null && firstTitle.Length > 0) { dz = await _dz.SearchAsync("", firstTitle, wantRemix, wantLive, localDur, isEdit, ct, remixerBusqueda, verbatim: manual, wantTool: wantTool, letra: letraArchivo).ConfigureAwait(false); if (dz != null) variant = "titulo"; }
             }
             if (onlyIt || (o.Itunes && dz == null && !onlyDz && !onlySp))
@@ -482,7 +487,8 @@ public sealed class FileProcessor
         var tituloDelBpm = dz is { Bpm: > 0 } ? dz.Title : bpmCatalogo > 0 ? sec!.Title : "";
         var cover = Pick(sp?.CoverUrl, it?.CoverUrl, dz?.CoverUrl, sec?.CoverUrl);
 
-        title = Descriptors.CleanDbTitle(title, @base);
+        // Encontrada por la etiqueta o por la huella, el nombre («Track 07») no dice si es un directo: lo dice el título elegido.
+        title = Descriptors.CleanDbTitle(title, variant is "tag" or "acoustid" ? $"{@base} {title}" : @base);
         title = TextUtils.UnScream(title);
 
         // feat/ft del nombre original (no descriptor DJ): se conserva en el título si no está ya
@@ -534,12 +540,13 @@ public sealed class FileProcessor
         // Cada firma del nombre sustituye a su descriptor pelado («Remix» → «Tiesto Remix»), en el
         // orden del nombre y sin perder ninguna: «CHEVERE (premium remix) (Davidmusic Slam Acapella)»
         // lleva dos. Las que el catálogo ya nombra en su título («Get Ready For This (Rio & Le Jean
-        // '92 Remix)») no se repiten, y las que son el propio título se descartan.
+        // '92 Remix)») no se repiten, tampoco con otra palabra («(Alok Extended Remix)» y «(Alok Remix)»: queda el
+        // «Extended»), y las que son el propio título se descartan.
         var firmas = RemixParser.ConAutor(nameForRemix).ToList();
         if (remix.HasRemixer && !firmas.Contains(remix)) firmas.Add(remix);
         foreach (var f in firmas)
         {
-            if (EsElPropioTitulo(f.Remixer, title, qTitle) || ContieneAlAutor(title, f.Remixer)) continue;
+            if (EsElPropioTitulo(f.Remixer, title, qTitle) || ContieneAlAutor(title, f.Remixer) || ContieneAlAutor(title, RemixParser.Autor(f.Remixer))) continue;
             var etiqueta = TextUtils.Nk(f.Label);
             if (otros.Any(x => TextUtils.Nk(x) == etiqueta)) continue;
             var kindKey = TextUtils.Nk(f.Kind);
@@ -875,7 +882,7 @@ public sealed class FileProcessor
     /// ¿El título contiene al autor como palabras enteras y seguidas? «Get Ready For This (Rio &amp; Le
     /// Jean '92 Remix)» contiene a «Rio &amp; Le Jean»; «Animals» no contiene a «Ani».
     /// </summary>
-    private static bool ContieneAlAutor(string? titulo, string? autor)
+    internal static bool ContieneAlAutor(string? titulo, string? autor)
     {
         var t = PalabrasNk(titulo);
         var a = PalabrasNk(autor);

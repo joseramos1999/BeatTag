@@ -231,6 +231,7 @@ public class CatalogosPuntuacionTests
     [Theory]
     [InlineData("One Kiss (Valentino Khan Extended Remix)", "valentinokhan")]
     [InlineData("One Kiss (Ozuna & Mora Remix)", "ozunamora")]
+    [InlineData("Satisfaction (Dimitri Vegas & Like Mike Remix)", "dimitrivegaslikemike")]
     [InlineData("One Kiss (2024 Remix)", "")]
     [InlineData("One Kiss (El Remix)", "")]
     [InlineData("One Kiss (Remix)", "")]
@@ -246,6 +247,8 @@ public class CatalogosPuntuacionTests
     [InlineData("Get Up (R3HAB Remix)", "Get Up (KSHMR Remix)", "R3HAB", true)]
     [InlineData("One Kiss (R3HAB Remix)", "One Kiss (Remix)", "Calvin Harris", true)]
     [InlineData("One Kiss (R3HAB Remix)", "One Kiss", "Calvin Harris", true)]
+    [InlineData("Levitating (Dua Lipa Remix)", "Levitating - Boys Noize Remix", "Dua Lipa", true)]
+    [InlineData("Levitating (Dua Lipa Remix)", "Levitating - Remix", "Dua Lipa", false)]
     [InlineData("One Kiss", "One Kiss (Jauz Remix)", "Calvin Harris", false)]
     public void Cuando_el_catalogo_da_otro_remix(string titulo, string enCatalogo, string artista, bool cambia)
         => Assert.Equal(cambia, ReglasCatalogo.CambiaElRemix(titulo, enCatalogo, artista));
@@ -261,6 +264,18 @@ public class CatalogosPuntuacionTests
         var firma = RemixParser.PrimeraFirma(Path.GetFileNameWithoutExtension(archivo)).Remixer ?? "";
         var data = Deezer((n.FnArtist, otra, 240), (n.FnArtist, original, 230));
         Assert.Equal(original, DeezerProvider.SelectBest(data, n.FnArtist, n.QTitle, false, false, 290, true, out _, expectedRemixer: firma)?["title"]?.ToString());
+    }
+
+    // El desempate es para la versión que se pide, no para otra que se le parece.
+    [Theory]
+    [InlineData("Alok", true, "Lullaby (Alok Remix)", true)]
+    [InlineData("Alok", true, "Lullaby (Alok VIP Mix)", false)]
+    [InlineData("Alok", false, "Lullaby (Alok VIP Mix)", true)]   // el archivo es una edición, no un remix
+    [InlineData("Rob", true, "Lullaby (Robin Schulz Remix)", false)]
+    public void El_remix_de_quien_firma_gana_a_la_original(string firma, bool pideRemix, string version, bool gana)
+    {
+        var data = Deezer(("R3HAB", "Lullaby", 180), ("R3HAB", version, 300));
+        Assert.Equal(gana ? version : "Lullaby", DeezerProvider.SelectBest(data, "R3HAB", "Lullaby", pideRemix, false, 200, true, out _, expectedRemixer: firma)?["title"]?.ToString());
     }
 
     // Seguido de otra palabra, «Live» es del título; al final es la versión, y sin quitarlo no se encontraba la canción.
@@ -282,6 +297,10 @@ public class CatalogosPuntuacionTests
     [InlineData("Guns N' Roses - Live And Let Die", "Live And Let Die", false)]
     [InlineData("Taylor Swift - Long Live", "Long Live", false)]
     [InlineData("Radiohead - Creep (Live)", "Creep (Live)", false)]
+    [InlineData("Guns N' Roses - Live And Let Die - Live", "Live And Let Die", true)]
+    [InlineData("motley_crue-live_wire-live", "Live Wire", true)]
+    [InlineData("Motley Crue - Live Wire", "Livewire", false)]
+    [InlineData("Romeo Santos - Propuesta Indecente (Live)", "Propuesta Indecente Live From MetLife Stadium", false)]
     public void El_directo_no_pierde_su_Live(string archivo, string titulo, bool seConserva)
         => Assert.Equal(seConserva, Descriptors.ExtractOtros(archivo, titulo).Contains("Live"));
 

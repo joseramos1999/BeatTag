@@ -607,10 +607,11 @@ public class HistorialDeshacerTests : IDisposable
     // «Tres» deja su nombre a «Dos» y «Dos» el suyo a «Uno». Falta una, y la siguiente no puede volver o aún no se deshace:
     // el registro de la que falta encontraba a esa en su nombre anterior y le escribía sus etiquetas.
     [Theory]
-    [InlineData("Tres", false)]
-    [InlineData("Dos", false)]
-    [InlineData("Dos", true)]
-    public void El_registro_de_una_cancion_que_falta_no_se_aplica_a_otra(string falta, bool porPartes)
+    [InlineData("Tres", false, true)]
+    [InlineData("Dos", false, true)]
+    [InlineData("Dos", true, true)]
+    [InlineData("Tres", false, false)]   // la que no puede volver falla al deshacer, sin que el plan la aparte
+    public void El_registro_de_una_cancion_que_falta_no_se_aplica_a_otra(string falta, bool porPartes, bool conPlan)
     {
         string R(string n) => Path.Combine(_musica, n);
         var cadena = new[] { ("Tres", "Tema (Extended).mp3", "Tema (Extended Mix).mp3"), ("Dos", "Tema.mp3", "Tema (Extended).mp3"), ("Uno", "track.mp3", "Tema.mp3") };
@@ -633,9 +634,10 @@ public class HistorialDeshacerTests : IDisposable
             Assert.Equal(1, new UndoEngine(_paths).DeshacerCambios(Ejecucion().Manifiesto!, new[] { tres }).Reverted);
         }
         var plan = h.Analizar(Ejecucion(), null);
-        var res = new UndoEngine(_paths).DeshacerCambios(Ejecucion().Manifiesto!, plan.Huellas);
+        var res = conPlan ? new UndoEngine(_paths).DeshacerCambios(Ejecucion().Manifiesto!, plan.Huellas) : new UndoEngine(_paths).UndoLastRun(Ejecucion().Manifiesto!);
         Assert.Single(plan.NoEncontrados);
         Assert.Equal(1, res.Missing);
+        if (!porPartes) Assert.Contains(R(cadena.Single(c => c.Item1 == falta).Item3), res.Tocadas);   // la biblioteca la quita
         Assert.All(Directory.GetFiles(_musica).Where(f => f != estorbo), f =>
         {
             var suya = Mp3Fixture.GetTitle(f)!.Split(' ')[0];

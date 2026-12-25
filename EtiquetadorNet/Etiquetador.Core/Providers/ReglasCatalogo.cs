@@ -59,7 +59,8 @@ public static class ReglasCatalogo
     public static bool EsSuRemix(string remixer, string titulo, string artista)
     {
         // El artista solo cuenta si el título no firma el remix: «Te Boté (Remix)», de Nio García, Ozuna, Bad Bunny…
-        var catalogo = TextUtils.Nk(RemixerDelTitulo(titulo).Length == 0 ? $"{titulo} {artista}" : titulo);
+        // CleanDbTitle pone entre paréntesis el que Spotify escribe tras un guion: «Levitating - Boys Noize Remix».
+        var catalogo = TextUtils.Nk(RemixerDelTitulo(Descriptors.CleanDbTitle(titulo, titulo)).Length == 0 ? $"{titulo} {artista}" : titulo);
         return Regex.Split(remixer, @"(?i)[,&+/]|\b(?:x|vs|and|y|feat|ft|dj)\b").All(n => catalogo.Contains(TextUtils.Nk(n)));
     }
 

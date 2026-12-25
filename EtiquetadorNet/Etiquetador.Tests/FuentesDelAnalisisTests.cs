@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Nodes;
 using Etiquetador.Core;
 using Etiquetador.Core.Ai;
 using Etiquetador.Core.Pipeline;
@@ -71,17 +72,17 @@ public class FuentesDelAnalisisTests : IDisposable
     }
 
     /// <summary>«Track 07.mp3», de 2 segundos, que la etiqueta o la huella llaman «One Kiss (R3HAB Remix)».</summary>
-    private async Task<ProcessResult> AnalizarOneKissAsync(string fuente, bool porHuella, IReadOnlyList<(string Titulo, int Seg)> pistas)
+    private async Task<ProcessResult> AnalizarOneKissAsync(string fuente, bool porHuella, IReadOnlyList<(string Titulo, int Seg)> pistas, string titulo = "One Kiss (R3HAB Remix)")
     {
         string Lista(Func<string, int, string> pista) => string.Join(",", pistas.Select(p => pista(p.Titulo, p.Seg)));
         _m.Red.Responde("api.deezer.com/search", "{\"data\":[" + Lista((t, s) => $$"""{"id":1,"title":"{{t}}","duration":{{s}},"artist":{"name":"Calvin Harris"},"album":{"title":"A","id":7} }""") + "]}")
               .Responde("itunes.apple.com/search", "{\"results\":[" + Lista((t, s) => $$"""{"artistName":"Calvin Harris","trackName":"{{t}}","trackTimeMillis":{{s * 1000}} }""") + "]}")
               .Responde("accounts.spotify.com/api/token", Token)
               .Responde("api.spotify.com/v1/search", "{\"tracks\":{\"items\":[" + Lista((t, s) => $$"""{"name":"{{t}}","artists":[{"name":"Calvin Harris"}],"duration_ms":{{s * 1000}} }""") + "]}}")
-              .Responde("api.acoustid.org", """{"status":"ok","results":[{"score":0.95,"recordings":[{"title":"One Kiss (R3HAB remix)","artists":[{"name":"Calvin Harris"}]}]}]}""");
+              .Responde("api.acoustid.org", "{\"status\":\"ok\",\"results\":[{\"score\":0.95,\"recordings\":[{\"title\":\"" + titulo + "\",\"artists\":[{\"name\":\"Calvin Harris\"}]}]}]}");
         var cancion = Path.Combine(Directory.CreateDirectory(_m.Dir).FullName, "Track 07.mp3");
         Mp3Fixture.WriteMinMp3(cancion, frames: 77);   // unos 2 segundos
-        if (!porHuella) Mp3Fixture.SetTags(cancion, "One Kiss (R3HAB Remix)", "Calvin Harris", null);
+        if (!porHuella) Mp3Fixture.SetTags(cancion, titulo, "Calvin Harris", null);
         const string huella = "{\"duration\": 2.0, \"fingerprint\": \"AQAAHUELLA\"}";
         var procesador = new FileProcessor(new DeezerProvider(_m.Api), new ItunesProvider(_m.Api), new SpotifyProvider(_m.Api),
             new MusicBrainzProvider(_m.Api), new DiscogsProvider(_m.Api), new AcoustIdProvider(_m.Api), new OllamaClient(_m.Api, http: _m.Http),
@@ -159,6 +160,58 @@ public class FuentesDelAnalisisTests : IDisposable
         var r = await Procesador().ProcessAsync(cancion, isAcapella: false, new ProcessOptions { Deezer = true });
 
         Assert.Equal("La suya", r.Album);
+    }
+
+    private async Task<ProcessResult> AnalizarEnDeezerAsync(string archivo, string artista, string titulo, params (string Busqueda, string Artista, string Titulo, int Seg)[] pistas)
+    {
+        var red = new CatalogoFalso();
+        foreach (var (busqueda, a, t, seg) in pistas)
+            red.Responde(u => u.Contains("/search?q=" + busqueda, StringComparison.OrdinalIgnoreCase), JsonNode.Parse($$"""
+                {"data":[{"id":1,"title":"{{t}}","duration":{{seg}},"artist":{"name":"{{a}}"},"album":{"title":"A","id":7} }]}
+                """)!);
+        var cancion = Cancion(archivo);
+        if (titulo.Length > 0) Mp3Fixture.SetTags(cancion, titulo, artista, null);
+        return await red.Procesador(_m.Dir).ProcessAsync(cancion, isAcapella: false, new ProcessOptions { Deezer = true });
+    }
+
+    // Con el «Live» no estaba, y el título solo daba la de otro artista.
+    [Fact]
+    public async Task Si_con_el_Live_no_esta_se_busca_la_cancion_sin_el()
+    {
+        var r = await AnalizarEnDeezerAsync("Oasis - Wonderwall Live Session.mp3", "", "",
+            ("Wonderwall Live Session&", "Ika", "Wonderwall (Live Session)", 1), ("Oasis Wonderwall Session&", "Oasis", "Wonderwall", 1));
+        Assert.Equal("Oasis", r.Artist);
+    }
+
+    // El nombre no dice de quién es y la etiqueta sí. Pero una etiqueta equivocada no gana a la que cuadra.
+    [Theory]
+    [InlineData("Oasis", 1, 160, "Oasis")]
+    [InlineData("Queen", 160, 1, "Lil Peep")]
+    public async Task Sin_artista_en_el_nombre_se_mira_tambien_el_de_la_etiqueta(string deLaEtiqueta, int suya, int otra, string elegido)
+    {
+        var r = await AnalizarEnDeezerAsync("Live Forever.mp3", deLaEtiqueta, "Live Forever",
+            ("Live Forever", "Lil Peep", "Live Forever", otra), (deLaEtiqueta, deLaEtiqueta, "Live Forever", suya));
+        Assert.Equal(elegido, r.Artist);
+    }
+
+    // «Track 07» no dice que sea un directo, y quedaba con el nombre de la de estudio.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Un_directo_encontrado_por_la_etiqueta_o_la_huella_conserva_su_Live(bool porHuella)
+    {
+        var r = await AnalizarOneKissAsync("Deezer", porHuella, [("One Kiss (Live in Ibiza)", 2)], "One Kiss (Live in Ibiza)");
+        Assert.Contains("Live", r.Title);
+        Assert.Contains("Live", r.New);
+    }
+
+    // De «Alesso Extended» firma Alesso, y su firma no se repite en el nombre.
+    [Fact]
+    public async Task El_Extended_del_remix_de_alguien_es_su_remix()
+    {
+        var r = await AnalizarEnDeezerAsync("J Balvin - Mi Gente (Alesso Extended Remix).mp3", "", "", ("J Balvin Mi Gente", "J Balvin", "Mi Gente (Alesso Remix)", 60));
+        Assert.Equal("J Balvin - Mi Gente (Alesso Remix) (Extended).mp3", r.New);
+        Assert.Contains("Alesso", r.Why);
     }
 
     // Con Spotify en pausa por sus 429 no se le pregunta: guardarla como «no encontrada» la cerraba.

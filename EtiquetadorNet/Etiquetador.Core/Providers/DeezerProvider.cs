@@ -229,9 +229,11 @@ public sealed class DeezerProvider
                 if (nRemixer.Length > 2 && tn.Contains(nRemixer))
                 {
                     sc += 9; esLaVersionPedida = true; why.Add($"version de '{expectedRemixer}' +9");
-                    // Si dura lo mismo que la original, que vale un punto más por el título, gana. Pero de «Despacito Extended»,
-                    // sin paréntesis, se lee que firma «Despacito»: eso lo cumple cualquier versión.
-                    if (!nt.Contains(nRemixer)) desempate = 1.5;
+                    // Si dura lo mismo que la original, que vale un punto más por el título, gana. Salvo que la firma sea del propio
+                    // título (de «Despacito Extended» se lee «Despacito»), un trozo de otra («Rob», «Robin Schulz») o que se pida
+                    // su remix y esto sea su VIP o su Club Mix.
+                    if (!nt.Contains(nRemixer) && Pipeline.FileProcessor.ContieneAlAutor(rt, expectedRemixer)
+                        && (!wantRemix || Regex.IsMatch(rt, RemixRe, IC))) desempate = 1.5;
                 }
                 else if (wantRemix && Regex.IsMatch(rt, RemixRe, IC))
                 {

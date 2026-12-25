@@ -210,7 +210,8 @@ public static class RevisionBandeja
         (new(@"\bremastered\b", IC), "remaster"),
         // La calidad del archivo, no la versión. La «k» suelta solo pegada: «128 K-391 Remix» es el remix de K-391.
         (new(@"\b(?:\d{2,3}\s*kb(?:p?s|it)?|(?:128|160|192|224|256|320)k)\b", IC), " "),
-        (new(@"\b(?:19|20)\d\d([-. ])\d\d\1\d\d\b", IC), " "),   // la fecha de descarga: su año no es el de la versión
+        // La fecha de descarga: su año no es el de la versión. Entre paréntesis sí: «(Live 1985-07-13)» no es «(Live 1986-07-12)».
+        (new(@"(?<![(\[][^()\[\]]*)\b(?:19|20)\d\d([-. ])\d\d\1\d\d\b", IC), " "),
         (new(Descriptors.PoolRe, IC), " "),
         // Los dos tempos de una transición, en una sola palabra: «100-128» no es «128-100».
         (new(@"\b(\d{2,3})\s*bpm\b", IC), "$1 "),

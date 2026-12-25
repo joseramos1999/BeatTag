@@ -294,6 +294,20 @@ public class FichasDjTests : IDisposable
         Assert.Equal(1, almacen.Count);
     }
 
+    // Al nombre que dejó «a» llegó «b»: si «a» se borra, su ficha no es de la que hay ahora en «a.mp3».
+    [Fact]
+    public void La_ficha_de_una_cancion_borrada_no_pasa_a_la_que_ocupo_su_nombre()
+    {
+        var almacen = new AlmacenFichas(Path.Combine(_dir, "fichas.json"));
+        almacen.Poner("c.mp3", Ficha(energia: 6));
+        var existen = new HashSet<string> { "a.mp3" };
+
+        almacen.Reubicar(new Dictionary<string, string> { ["a.mp3"] = "c.mp3", ["b.mp3"] = "a.mp3" }, existen.Contains);
+
+        Assert.Null(almacen.Obtener("a.mp3"));
+        Assert.NotNull(almacen.Obtener("c.mp3"));
+    }
+
     // Si el archivo sigue donde estaba, un renombrado antiguo de esa ruta no se la lleva.
     [Fact]
     public void Una_ficha_cuyo_archivo_existe_no_se_mueve()

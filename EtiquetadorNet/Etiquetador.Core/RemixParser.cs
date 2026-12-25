@@ -218,7 +218,7 @@ public static class RemixParser
         if (w.Length == 0) return "";
 
         var words = w.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (words.Length > 4) return "";                        // demasiado largo: no es un nombre
+        if (words.Count(x => x.Length > 1) > 4) return "";      // demasiado largo: no es un nombre («Dimitri Vegas & Like Mike» sí)
 
         // Si TODAS las palabras son genéricas ("Extended", "Radio", "Club"…), no hay autor.
         if (words.All(x => Generic.Contains(x.Trim('.', ',', '&')))) return "";

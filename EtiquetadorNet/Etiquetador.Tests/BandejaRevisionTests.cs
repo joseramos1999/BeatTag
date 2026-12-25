@@ -156,6 +156,7 @@ public class BandejaRevisionTests : IDisposable
     [InlineData("Fisher - Losing It DJ X Remix", "Fisher - Losing It DJ Y Remix")]
     [InlineData("fisher-losing-it-dj-x-remix", "fisher-losing-it-dj-y-remix")]
     [InlineData("Losing It (Remix 1)", "Losing It (Remix 2)")]
+    [InlineData("Losing It (Live 1985-07-13)", "Losing It (Live 1986-07-12)")]
     [InlineData("Fisher - Losing It Remix 1", "Fisher - Losing It Remix 2")]
     [InlineData("Losing It (Intro 128)", "Losing It (Intro 100 Bpm)")]
     [InlineData("Losing It (Transition 100-128)", "Losing It (Transition 128-100)")]

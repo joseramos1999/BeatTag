@@ -219,13 +219,14 @@ public static class Descriptors
     public static string[] ExtractOtros(string? origBase, string? title, IEnumerable<string?>? artistas = null,
         string? artistaDelNombre = null)
     {
+        // «Live And Let Die - Live» con el título «Live And Let Die»: el nombre lo dice una vez más.
+        var faltaElDirecto = TextUtils.Rx(@"(?<!\p{L})live", IC).Matches(origBase ?? "").Count > TextUtils.Rx(@"(?<!\p{L})live", IC).Matches(title ?? "").Count;
         origBase = SinArtistas(origBase, artistas);
         if (!string.IsNullOrEmpty(artistaDelNombre)) origBase = SinArtistas(origBase, new[] { artistaDelNombre }, soloDebiles: true);
         var found = new List<string>();
         foreach (Match m in TextUtils.Rx(DescRe).Matches(origBase))
             found.Add(TextUtils.TitleCase(m.Value));
         var nt = TextUtils.Nk(title);
-        var faltaElDirecto = TextUtils.Rx(@"[(\[][^)\]]*\blive\b", IC).IsMatch(origBase) && !Providers.ReglasCatalogo.EsDirecto(title ?? "", title ?? "");
         var seen = new HashSet<string>();
         var outList = new List<string>();
         foreach (var raw in found)

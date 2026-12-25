@@ -122,7 +122,8 @@ public sealed class AlmacenFichas
 
                 string? destino = null;
                 if (renombres.TryGetValue(ruta, out var adelante) && existe(adelante)) destino = adelante;
-                else if (inverso.TryGetValue(ruta, out var atras) && existe(atras)) destino = atras;
+                // Si a ese nombre llegó otra canción, la que hay ahí es esa.
+                else if (inverso.TryGetValue(ruta, out var atras) && existe(atras) && !inverso.ContainsKey(atras)) destino = atras;
                 if (destino == null || _fichas.ContainsKey(destino)) continue;
 
                 _fichas[destino] = _fichas[ruta];
