@@ -335,11 +335,19 @@ public class BandejaPasarTests : IDisposable
         Assert.True(new IgnoreList(_paths.AppliedPath).Contains(b));
         Assert.False(motor.Applied.Contains(a));
 
+        // La ficha se guarda antes que las cachés, que con el sistema apagándose pueden no llegar. Se sabe
+        // cuándo llega a ellas porque una no se puede guardar (hay una carpeta con su nombre).
+        FichaDj? alLlegarALasCaches = null;
+        motor.AudioAceptadas.Add("otra.mp3");
+        Directory.CreateDirectory(_paths.AudioAceptadasPath);
+        motor.Logger.OnLog += e => { if (e.Message.Contains("avisos aceptados")) alLlegarALasCaches = new AlmacenFichas(_paths.FichasDjPath).Obtener(a); };
+
         var deshecho = motor.DeshacerUltima();
 
         Assert.Equal(1, deshecho.Reverted);
         Assert.True(File.Exists(a));
         Assert.Equal(6, motor.Fichas.Obtener(a)!.Energia);
+        Assert.Equal(6, alLlegarALasCaches?.Energia);
         Assert.True(motor.Applied.Contains(a));
     }
 }

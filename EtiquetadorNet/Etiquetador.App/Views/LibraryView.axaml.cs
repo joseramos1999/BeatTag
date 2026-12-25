@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
@@ -131,6 +130,12 @@ public partial class LibraryView : UserControl
         if (added) await vm.ScanAsync();
     }
 
+    private async void ClearFolders_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not LibraryViewModel vm) return;
+        if (await FolderListView.ConfirmarVaciarAsync(this, vm.Folders.Count) && !vm.IsBusy) vm.ClearFoldersCommand.Execute(null);
+    }
+
     private void Grid_DoubleTapped(object? sender, TappedEventArgs e) => GridBehaviors.AutoFitOnHeaderDoubleTap(sender, e);
 
     private void ExpandAll_Click(object? sender, RoutedEventArgs e) => GridBehaviors.SetAllGroups(this.FindDescendantOfType<DataGrid>(), true);
@@ -154,21 +159,14 @@ public partial class LibraryView : UserControl
     }
 
     private void OnDragOver(object? sender, DragEventArgs e)
-        => e.DragEffects = e.DataTransfer.Contains(DataFormat.File) ? DragDropEffects.Copy : DragDropEffects.None;
+        => e.DragEffects = FolderListView.TraeRutas(e.DataTransfer) ? DragDropEffects.Copy : DragDropEffects.None;
 
     private async void OnDrop(object? sender, DragEventArgs e)
     {
         if (DataContext is not LibraryViewModel vm) return;
-        var items = e.DataTransfer.TryGetFiles();
-        if (items is null) return;
         var added = false;
-        foreach (var it in items)
-        {
-            var p = it.TryGetLocalPath();
-            if (string.IsNullOrEmpty(p)) continue;
-            var dir = Directory.Exists(p) ? p : Path.GetDirectoryName(p);
-            if (!string.IsNullOrEmpty(dir) && vm.AddFolder(dir)) added = true;
-        }
+        foreach (var dir in FolderListView.CarpetasSoltadas(e.DataTransfer))
+            if (vm.AddFolder(dir)) added = true;
         if (added) await vm.ScanAsync();
     }
 }

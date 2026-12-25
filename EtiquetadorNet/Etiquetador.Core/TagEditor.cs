@@ -29,6 +29,7 @@ public static class TagEditor
     public static void Write(string path, string? title, string? artist, string? album,
         string? genre, uint year, uint bpm, string? comment)
     {
+        ErroresDeArchivo.ExigirEscribible(path);
         using var f = Pipeline.Tagging.AbrirParaEscribir(path);   // TagLib no escribe AIFF-C: así el motivo sale en español
         f.Tag.Title = string.IsNullOrEmpty(title) ? null : title;
         f.Tag.Performers = SplitArtists(artist);
@@ -55,7 +56,9 @@ public static class TagEditor
     {
         using var f = Pipeline.Tagging.AbrirParaEscribir(path);
         var log = PonerBpmKey(f, bpm, key, overwrite);
-        if (log.Count > 0) f.Save();
+        if (log.Count == 0) return log;
+        ErroresDeArchivo.ExigirEscribible(path);
+        f.Save();
         return log;
     }
 
@@ -70,15 +73,19 @@ public static class TagEditor
     {
         var log = new Dictionary<string, Pipeline.FieldChange>();
         var bpmActual = BpmEtiqueta.Leer(f.Tag);
-        if (bpm > 0 && (overwrite || bpmActual == 0))
+        // Lo que ya está igual no se reescribe: repetir una importación no toca los archivos.
+        if (bpm > 0 && bpm != bpmActual && (overwrite || bpmActual == 0))
         {
             log["Bpm"] = Pipeline.FieldChange.Num(bpmActual, bpm);
             f.Tag.BeatsPerMinute = bpm;
         }
-        if (!string.IsNullOrWhiteSpace(key) && (overwrite || string.IsNullOrWhiteSpace(f.Tag.InitialKey)))
+        var tag = Pipeline.Tagging.SinAgrupar(f.Tag);
+        var claveActual = tag.InitialKey ?? "";
+        if (!string.IsNullOrWhiteSpace(key) && key != claveActual && (overwrite || string.IsNullOrWhiteSpace(claveActual)))
         {
-            log["Key"] = Pipeline.FieldChange.Str(f.Tag.InitialKey ?? "", key);
-            f.Tag.InitialKey = key;
+            tag.InitialKey = key;
+            // Hay formatos sin ese campo (WMA): solo se anota lo que de verdad ha quedado escrito.
+            if (tag.InitialKey == key) log["Key"] = Pipeline.FieldChange.Str(claveActual, key);
         }
         return log;
     }

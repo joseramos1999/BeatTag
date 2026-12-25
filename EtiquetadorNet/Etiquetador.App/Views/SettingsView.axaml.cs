@@ -121,25 +121,21 @@ public partial class SettingsView : UserControl
         vm.Status = $"{vm.Log.Count} líneas copiadas al portapapeles.";
     }
 
-    // Limpiar borra archivos del usuario: se dice exactamente qué se va y qué se queda.
+    // Limpiar borra archivos del usuario: se dice exactamente qué se va y qué se queda. La página queda
+    // ocupada desde el clic, como al vaciar la caché.
     private async void CleanData_Click(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not ViewModels.SettingsViewModel vm) return;
+        if (DataContext is not ViewModels.SettingsViewModel vm || vm.IsBusy) return;
         if (TopLevel.GetTopLevel(this) is not Window owner) return;
 
-        var (resumen, bytes, rutas) = vm.InspeccionarLimpieza();
-        if (rutas.Count == 0) { vm.Status = "No hay nada que limpiar."; return; }
-
-        var ok = await ConfirmDialog.AskAsync(owner,
+        await vm.LimpiarCarpetaDatosAsync(resumen => ConfirmDialog.AskAsync(owner,
             "Limpiar la carpeta de datos",
             "Se va a borrar:\n" + resumen,
             "NO se tocan los ajustes ni las claves, ni las listas de nombres de artista, ni el historial "
             + "para deshacer (es la única forma de revertir cambios ya aplicados a tus archivos). "
             + "Las cachés se regeneran solas, pero el próximo análisis será más lento porque volverá "
             + "a consultarlo todo.",
-            "Limpiar");
-
-        if (ok) vm.LimpiarCarpetaDatos();
+            "Limpiar"));
     }
 
     // --- Pendientes: búsqueda del pool (equipo «listas», tanda 3) ---

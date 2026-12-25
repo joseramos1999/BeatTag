@@ -85,6 +85,10 @@ public partial class LibraryViewModel : ViewModelBase, IEstadoPagina
     /// </summary>
     public bool AddFolder(string folder)
     {
+        // Soltar una carpeta no pasa por un botón que se apague: el escaneo que viene detrás daba por
+        // terminado el proceso en curso y desbloqueaba el resto de la aplicación. La comprobación de
+        // fondo no cuenta (por eso IsBusy y no Ocupada): la biblioteca admite carpetas mientras dura.
+        if (IsBusy) { Status = "Espera a que termine el proceso en curso para añadir carpetas."; return false; }
         var alta = _store.AddFolder(folder);
         if (alta.Aviso.Length > 0) Status = alta.Aviso;
         return alta.Anadida;
@@ -103,46 +107,65 @@ public partial class LibraryViewModel : ViewModelBase, IEstadoPagina
         IsBusy = true;
         Status = "Escaneando…";
         try { await _store.ScanAsync(); }
+        // El registro ya lo anota LibraryStore. Sin esto, el estado se quedaba en «Escaneando…».
+        catch (Exception e) { Status = $"No se ha podido escanear la biblioteca: {e.Message}. Pulsa «Escanear» para intentarlo de nuevo."; }
         finally { IsBusy = false; }
     }
 
     /// <summary>
     /// Importa BPM y clave musical desde un XML de rekordbox, casando por ruta de archivo.
-    /// Anota un manifiesto reversible (se puede Deshacer desde Enriquecer) y registra los fallos.
+    /// Anota un manifiesto reversible (se puede Deshacer desde Enriquecer) y registra los fallos. Se
+    /// puede cancelar entre canción y canción (<see cref="Cancelar"/>).
     /// </summary>
     public async Task ImportRekordboxAsync(string xmlPath)
     {
         if (IsBusy) return;
+        using var cts = new CancellationTokenSource();
+        _ctsImportacion = cts;
         IsBusy = true;
+        Importando = true;
         Status = "Importando de rekordbox…";
+        // Un aviso de avance que llegue tarde no debe tapar el resultado.
+        var avance = new Progress<(int Hechas, int Total)>(p => { if (Importando) Status = $"Importando de rekordbox… {p.Hechas:N0} de {p.Total:N0}"; });
         try
         {
             var engine = Engine;
             var overwrite = engine.Config.Overwrite;
             // La lista se copia aquí, en el hilo de la interfaz, que es donde cambia.
             var canciones = _store.Tracks.Select(t => (t.FilePath, t.FileName)).ToList();
+            var escritas = new List<string>();
             var r = await Task.Run(() =>
             {
                 var res = ImportarConHistorial(xmlPath, canciones, overwrite, engine.Paths.NuevoManifiesto(),
-                                               (ruta, sello) => engine.SeguirArchivo(ruta, ruta, sello));
+                                               (ruta, sello) => { escritas.Add(ruta); engine.SeguirArchivo(ruta, ruta, sello); },
+                                               cts.Token, avance);
                 if (res.Actualizadas > 0) engine.GuardarCachesLigeras();
                 return res;
             });
+            Importando = false;
 
             foreach (var f in r.Fallos) engine.Logger.Log("rekordbox: " + f, LogKind.Err);
             if (r.Detenido.Length > 0) engine.Logger.Err("rekordbox: " + r.Detenido);
-            await _store.ScanAsync();
-            Status = TextoImportacionRekordbox(r.Entradas, r.Coincidencias, r.Actualizadas, r.Fallos.Count, r.Detenido);
+            // Solo lo escrito (M12): recorrer todas las carpetas retrasaría el cierre que la ha cancelado.
+            await _store.RefrescarAsync(escritas);
+            Status = TextoImportacionRekordbox(r.Entradas, r.Coincidencias, r.Actualizadas, r.Fallos.Count, r.Detenido, r.Cancelada);
         }
         // Un XML cortado o que no es la colección se dice tal cual (antes salía «0 coincidencias»).
         catch (RekordboxXmlException e) { Status = "No se ha importado nada de rekordbox: " + e.Message; }
         catch (Exception e) { Status = "Error importando rekordbox: " + e.Message; }
-        finally { IsBusy = false; }
+        finally { _ctsImportacion = null; Importando = false; IsBusy = false; }
     }
+
+    private CancellationTokenSource? _ctsImportacion;
+
+    /// <summary>Hay una importación de rekordbox escribiendo en las canciones: se enseña «Cancelar la importación».</summary>
+    [ObservableProperty] private bool _importando;
 
     /// <summary>Lo que dejó la importación de BPM y tonalidad: para el texto de estado y el registro.</summary>
     /// <param name="Detenido">Por qué se paró sin poder anotar en el historial para deshacer, o "".</param>
-    internal sealed record ImportacionRekordbox(int Entradas, int Coincidencias, int Actualizadas, List<string> Fallos, string Detenido = "");
+    /// <param name="Cancelada">Se paró a petición del usuario antes de llegar a la última.</param>
+    internal sealed record ImportacionRekordbox(int Entradas, int Coincidencias, int Actualizadas, List<string> Fallos, string Detenido = "",
+                                                bool Cancelada = false);
 
     /// <summary>
     /// <see cref="ImportarBpmYTonalidad"/> con el historial de verdad: un manifiesto nuevo de esta
@@ -150,10 +173,12 @@ public partial class LibraryViewModel : ViewModelBase, IEstadoPagina
     /// anotarse nada, el propio manifiesto se borra al cerrarlo y no ensucia el historial.
     /// </summary>
     internal static ImportacionRekordbox ImportarConHistorial(string xmlPath, IReadOnlyList<(string Ruta, string Nombre)> canciones,
-                                                              bool overwrite, string manifiesto, Action<string, SelloArchivo> seguir)
+                                                              bool overwrite, string manifiesto, Action<string, SelloArchivo> seguir,
+                                                              CancellationToken ct = default,
+                                                              IProgress<(int Hechas, int Total)>? avance = null)
     {
         using var historial = ManifiestoDeshacer.Abrir(manifiesto, out var error);
-        return ImportarBpmYTonalidad(xmlPath, canciones, overwrite, historial, error, seguir);
+        return ImportarBpmYTonalidad(xmlPath, canciones, overwrite, historial, error, seguir, ct, avance);
     }
 
     /// <summary>
@@ -172,10 +197,14 @@ public partial class LibraryViewModel : ViewModelBase, IEstadoPagina
     /// cambia, así que la calidad real, las huellas, la sonoridad y las identificaciones por audio (de
     /// pago) deben seguir valiendo. Sin eso caducaban por la fecha: importar 9.213 canciones obligaba a
     /// volver a medirlas todas y a mandar otra vez al servicio de pago las que AcoustID no reconoce.
+    ///
+    /// <paramref name="ct"/> se mira SOLO entre canción y canción. MEDIDO: sin él, cerrar BeatTag a mitad
+    /// cortaba el guardado de una canción cuya etiqueta tenía que crecer, y quedaba con el audio dañado.
     /// </summary>
     internal static ImportacionRekordbox ImportarBpmYTonalidad(string xmlPath, IReadOnlyList<(string Ruta, string Nombre)> canciones,
                                                                bool overwrite, IHistorialDeshacer? historial, string errorHistorial,
-                                                               Action<string, SelloArchivo> seguir)
+                                                               Action<string, SelloArchivo> seguir, CancellationToken ct = default,
+                                                               IProgress<(int Hechas, int Total)>? avance = null)
     {
         // Las rutas de un Mac pueden llegar con los acentos en otra forma Unicode (ComparadorRutas).
         var byPath = new Dictionary<string, RekordboxEntry>(ComparadorRutas.Instancia);
@@ -188,9 +217,12 @@ public partial class LibraryViewModel : ViewModelBase, IEstadoPagina
             return new ImportacionRekordbox(byPath.Count, aImportar.Count, 0, fails,
                                             aImportar.Count > 0 ? AppEngine.SinHistorial(errorHistorial, null) : "");
 
-        int u = 0;
+        int u = 0, vistas = 0;
         foreach (var (ruta, nombre) in aImportar)
         {
+            if (ct.IsCancellationRequested)
+                return new ImportacionRekordbox(byPath.Count, aImportar.Count, u, fails, Cancelada: true);
+            avance?.Report((++vistas, aImportar.Count));
             var e = byPath[ruta];
             try
             {
@@ -199,6 +231,7 @@ public partial class LibraryViewModel : ViewModelBase, IEstadoPagina
                 {
                     var cambios = TagEditor.PonerBpmKey(f, RekordboxImporter.ParseBpm(e.Bpm), e.Key, overwrite);
                     if (cambios.Count == 0) continue;
+                    ErroresDeArchivo.ExigirEscribible(ruta);
                     // Antes de guardar: si el historial ya no se puede escribir, esta canción y las
                     // siguientes se quedan como estaban, y lo anterior sigue pudiéndose deshacer.
                     var anotado = historial.Anotar(new UndoRecord
@@ -228,7 +261,8 @@ public partial class LibraryViewModel : ViewModelBase, IEstadoPagina
     /// <paramref name="detenido"/> es el motivo por el que se paró sin poder anotar para deshacer: va en
     /// el estado y no solo en el registro, porque a las canciones que quedan les sigue faltando el BPM.
     /// </summary>
-    internal static string TextoImportacionRekordbox(int entradas, int coincidencias, int actualizadas, int fallos, string detenido = "")
+    internal static string TextoImportacionRekordbox(int entradas, int coincidencias, int actualizadas, int fallos, string detenido = "",
+                                                     bool cancelada = false)
     {
         if (entradas == 0) return "La colección de rekordbox no trae ninguna pista con archivo en el disco: no hay nada que importar.";
         if (coincidencias == 0)
@@ -236,7 +270,8 @@ public partial class LibraryViewModel : ViewModelBase, IEstadoPagina
                        ? "La única pista de la colección de rekordbox no está en las carpetas de la biblioteca. "
                        : $"Ninguna de las {entradas:N0} pistas de la colección de rekordbox está en las carpetas de la biblioteca. ")
                  + "En la página rekordbox se ve qué falta en cada lado y qué rutas están rotas.";
-        var texto = $"rekordbox: {coincidencias:N0} " + (coincidencias == 1 ? "canción encontrada" : "canciones encontradas")
+        var texto = (cancelada ? "Importación cancelada. " : "")
+                  + $"rekordbox: {coincidencias:N0} " + (coincidencias == 1 ? "canción encontrada" : "canciones encontradas")
                   + $" · {actualizadas:N0} " + (actualizadas == 1 ? "actualizada" : "actualizadas");
         if (fallos > 0) texto += $" · {fallos:N0} " + (fallos == 1 ? "fallo" : "fallos") + " (el detalle está en el registro)";
         if (detenido.Length > 0) texto += " · ⚠ " + detenido.TrimEnd('.');
@@ -328,9 +363,16 @@ public partial class LibraryViewModel : ViewModelBase, IEstadoPagina
     /// <summary>Se están enviando canciones a la papelera: se enseña «Cancelar el envío».</summary>
     [ObservableProperty] private bool _enviandoPapelera;
 
-    /// <summary>Para el envío a la papelera entre un archivo y el siguiente. Lo ya enviado se queda en la papelera.</summary>
+    /// <summary>
+    /// Para lo que esté en marcha entre un archivo y el siguiente: el envío a la papelera o la
+    /// importación de rekordbox. Lo usan los botones y el cierre de la ventana.
+    /// </summary>
     [RelayCommand]
-    private void Cancelar() => CancelarPapelera();
+    public void Cancelar()
+    {
+        CancelarPapelera();
+        _ctsImportacion?.Cancel();
+    }
 
     /// <summary>La nota del diálogo de confirmación (<see cref="Papelera.NotaConfirmacion"/>), calculada fuera del hilo de la interfaz.</summary>
     public async Task<string> NotaPapeleraAsync(IReadOnlyList<string> rutas)
@@ -379,7 +421,7 @@ public partial class LibraryViewModel : ViewModelBase, IEstadoPagina
 
     /// <summary>
     /// Para el envío a la papelera entre un archivo y el siguiente; lo ya enviado sale de la
-    /// biblioteca. Lo usa el cierre de la ventana. POR QUÉ (hallazgo rendimiento-3): sin esto, cerrar
+    /// biblioteca. POR QUÉ (hallazgo rendimiento-3): sin esto, cerrar
     /// a mitad de un envío de cientos de archivos esperaba 15 s y cortaba el proceso de golpe, sin
     /// quitar de la biblioteca lo que ya estaba en la papelera.
     /// </summary>

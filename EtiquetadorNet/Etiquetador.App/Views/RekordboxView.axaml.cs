@@ -17,15 +17,10 @@ public partial class RekordboxView : UserControl
     {
         InitializeComponent();
         // Cuatro tablas con columnas distintas: cada una recuerda sus anchos por separado.
-        AttachedToVisualTree += (_, _) =>
-        {
-            var engine = Services.AppEngine.Current;
-            if (engine == null) return;
-            GridBehaviors.RememberColumnWidths(TablaFaltan, "RekordboxFaltan", engine.Config, engine.SaveConfig);
-            GridBehaviors.RememberColumnWidths(TablaRotas, "RekordboxRotas", engine.Config, engine.SaveConfig);
-            GridBehaviors.RememberColumnWidths(TablaSinPreparar, "RekordboxSinPreparar", engine.Config, engine.SaveConfig);
-            GridBehaviors.RememberColumnWidths(TablaNunca, "RekordboxNunca", engine.Config, engine.SaveConfig);
-        };
+        GridBehaviors.EnableWidthMemory(TablaFaltan, "RekordboxFaltan");
+        GridBehaviors.EnableWidthMemory(TablaRotas, "RekordboxRotas");
+        GridBehaviors.EnableWidthMemory(TablaSinPreparar, "RekordboxSinPreparar");
+        GridBehaviors.EnableWidthMemory(TablaNunca, "RekordboxNunca");
     }
 
     private RekordboxViewModel? Vm => DataContext as RekordboxViewModel;

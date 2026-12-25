@@ -25,6 +25,54 @@ public static class Rutas
     public static bool Solapan(string a, string b)
         => MismaCarpeta(a, b) || EstaDentroDe(a, b) || EstaDentroDe(b, a);
 
+    /// <summary>
+    /// De unos archivos, los que cuelgan de <paramref name="raices"/> y se puede asegurar que ya no existen. No
+    /// basta con no encontrarlos: tampoco se ven en un disco sin conectar, en una carpeta sin permiso o detrás
+    /// de un enlace a otro disco que no está, y darlos por borrados perdería lo guardado de canciones que volverán.
+    /// </summary>
+    public static List<string> YaNoExisten(IEnumerable<string> rutas, IReadOnlyCollection<string> raices)
+    {
+        var carpetas = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);   // cada carpeta se mira una vez
+        var idos = new List<(string Ruta, string Raiz)>();
+        foreach (var ruta in rutas)
+        {
+            var raiz = raices.FirstOrDefault(r => EstaDentroDe(ruta, r));
+            if (raiz == null || File.Exists(ruta)) continue;
+            var carpeta = Path.GetDirectoryName(ruta)!;
+            if (!carpetas.TryGetValue(carpeta, out var vale)) carpetas[carpeta] = vale = SePuedeMirar(carpeta, raiz);
+            if (vale) idos.Add((ruta, raiz));
+        }
+        // Lo último: si el disco se ha desconectado mientras se miraba, lo suyo no cuenta.
+        var siguen = raices.Where(Directory.Exists).ToHashSet();
+        return idos.Where(i => siguen.Contains(i.Raiz)).Select(i => i.Ruta).ToList();
+    }
+
+    /// <summary>
+    /// Que un archivo no se vea en esta carpeta quiere decir que no está. Si la han borrado o cambiado de
+    /// nombre, lo dice la primera de más arriba que exista.
+    /// </summary>
+    private static bool SePuedeMirar(string carpeta, string raiz)
+    {
+        try
+        {
+            if (!new ArchivosEnDisco().DiscoDisponible(carpeta)) return false;
+            for (var c = carpeta; c != null; c = Path.GetDirectoryName(c))
+            {
+                var info = new DirectoryInfo(c);
+                if (info.LinkTarget != null && info.ResolveLinkTarget(returnFinalTarget: true) is not { Exists: true }) return false;
+                if (info.Exists)
+                {
+                    using var e = Directory.EnumerateFileSystemEntries(c).GetEnumerator();
+                    e.MoveNext();   // sin permiso, lanza
+                    return true;
+                }
+                if (MismaCarpeta(c, raiz)) return false;
+            }
+        }
+        catch { /* no se puede saber */ }
+        return false;
+    }
+
     // --- Unidades (Organizar por género, B2) ---
     //
     // File.Move entre dos unidades no renombra: copia el archivo entero y borra el original. MEDIDO en

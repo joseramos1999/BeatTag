@@ -52,7 +52,7 @@ public static class RemixParser
         "extended", "radio", "club", "original", "album", "single", "short", "quick", "main",
         "clean", "dirty", "explicit", "instrumental", "acapella", "percapella", "intro", "outro",
         "hype", "melodic", "break", "starter", "transition", "segue", "redrum", "dj", "the",
-        "official", "special", "new", "old", "live", "studio", "master", "remaster", "remastered",
+        "official", "oficial", "special", "new", "old", "live", "studio", "master", "remaster", "remastered",
         "version", "mix", "edit", "remix", "bootleg", "rework", "flip", "blend", "vip", "dub",
     };
 
@@ -93,6 +93,9 @@ public static class RemixParser
         // «@SAMUVIP» era «@Samu» + «VIP».
         $@"(?<who>[^\-–—\(\)\[\]]{{0,60}}?)\s*\b{KindRe}\s*$",
     };
+
+    /// <summary>La palabra describe la versión y no es el nombre de nadie («extended», «official»).</summary>
+    public static bool EsGenerica(string palabra) => Generic.Contains(palabra);
 
     /// <summary>
     /// Las versiones con autor que van entre paréntesis o corchetes, en el orden en que aparecen.
@@ -215,7 +218,7 @@ public static class RemixParser
         if (w.Length == 0) return "";
 
         var words = w.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (words.Length > 4) return "";                        // demasiado largo: no es un nombre
+        if (words.Count(x => x.Length > 1) > 4) return "";      // demasiado largo: no es un nombre («Dimitri Vegas & Like Mike» sí)
 
         // Si TODAS las palabras son genéricas ("Extended", "Radio", "Club"…), no hay autor.
         if (words.All(x => Generic.Contains(x.Trim('.', ',', '&')))) return "";

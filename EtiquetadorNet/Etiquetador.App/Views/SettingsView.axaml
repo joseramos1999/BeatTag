@@ -58,7 +58,7 @@
                            Text="Se aplica al momento y se recuerda. La ventana también guarda su tamaño y su posición al cerrarla." />
 
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="Tema" VerticalAlignment="Center" Width="60" />
+                    <TextBlock Text="Tema" VerticalAlignment="Center" Width="68" />
                     <ComboBox ItemsSource="{Binding Temas}" SelectedItem="{Binding Tema}" MinWidth="180"
                               ToolTip.Tip="«Como el sistema» sigue a Windows o macOS. Forzarlo sirve para pinchar de noche sin que el sistema te encienda la pantalla en blanco por la mañana." />
                 </StackPanel>
@@ -71,7 +71,7 @@
                 <TextBlock Classes="ayuda"
                            Text="Se ejecuta en tu equipo mediante Ollama: no necesita clave y no envía información a ningún servicio externo. Ayuda a interpretar nombres de archivo muy alterados (etiquetas de pool, BPM, tonalidad) para poder buscarlos en el catálogo. Es opcional: si no la instalas, el resto del análisis funciona igual." />
 
-                <StackPanel Orientation="Horizontal" Spacing="8">
+                <WrapPanel ItemSpacing="8" LineSpacing="6">
                     <Button Content="Instalar Ollama" Command="{Binding InstallAiCommand}" IsEnabled="{Binding !IaOcupada}"
                             Background="#2563EB" Foreground="White" FontWeight="SemiBold"
                             ToolTip.Tip="Lo instala con el gestor de paquetes del sistema: winget en Windows, que pedirá confirmación de administrador, y Homebrew en macOS. Puedes seguir usando la aplicación mientras tanto." />
@@ -83,21 +83,21 @@
                     <Button Content="Cancelar" Command="{Binding CancelarIaCommand}" IsVisible="{Binding IaEnSegundoPlano}"
                             Background="#DC2626" Foreground="White" FontWeight="SemiBold"
                             ToolTip.Tip="Detiene la instalación o la descarga en curso." />
-                </StackPanel>
+                </WrapPanel>
 
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="Modelo" VerticalAlignment="Center" Width="60" />
+                <WrapPanel ItemSpacing="8" LineSpacing="6">
+                    <TextBlock Text="Modelo" VerticalAlignment="Center" Width="68" />
                     <ComboBox ItemsSource="{Binding AiOpciones}" SelectedItem="{Binding AiModel}"
                               MinWidth="220" IsEnabled="{Binding !IaOcupada}"
                               ToolTip.Tip="Primero los modelos instalados; después los recomendados, que hay que descargar." />
                     <TextBlock Text="{Binding AiModelNota}" Foreground="{DynamicResource TextoSecundario}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                </StackPanel>
+                </WrapPanel>
 
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="Dirección" VerticalAlignment="Center" Width="60" />
-                    <TextBox Text="{Binding AiHost}" Width="240" PlaceholderText="http://localhost:11434"
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                    <TextBlock Text="Dirección" VerticalAlignment="Center" Width="68" />
+                    <TextBox Grid.Column="1" Text="{Binding AiHost}" AutomationProperties.Name="Dirección de Ollama" PlaceholderText="http://127.0.0.1:11434"
                              ToolTip.Tip="Solo hace falta cambiarlo si Ollama no está en este equipo o usa otro puerto." />
-                </StackPanel>
+                </Grid>
 
                 <ProgressBar Minimum="0" Maximum="100" Value="{Binding AiProgress}" Height="8"
                              IsVisible="{Binding AiShowProgress}" />
@@ -110,15 +110,15 @@
 
                 <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" >
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="Spotify Client ID" VerticalAlignment="Center" Margin="0,2" />
-                    <TextBox   Grid.Row="0" Grid.Column="1" Text="{Binding SpotifyId}" Margin="0,2" />
+                    <TextBox   Grid.Row="0" Grid.Column="1" Text="{Binding SpotifyId}" AutomationProperties.Name="Spotify Client ID" Margin="0,2" />
                     <TextBlock Grid.Row="1" Grid.Column="0" Text="Spotify Client Secret" VerticalAlignment="Center" Margin="0,2" />
-                    <TextBox   Grid.Row="1" Grid.Column="1" Text="{Binding SpotifySecret}" PasswordChar="•" Margin="0,2" />
+                    <TextBox   Grid.Row="1" Grid.Column="1" Text="{Binding SpotifySecret}" AutomationProperties.Name="Spotify Client Secret" PasswordChar="•" Margin="0,2" />
                     <TextBlock Grid.Row="2" Grid.Column="0" Text="Token de Discogs" VerticalAlignment="Center" Margin="0,2" />
-                    <TextBox   Grid.Row="2" Grid.Column="1" Text="{Binding DiscogsToken}" PasswordChar="•" Margin="0,2" />
+                    <TextBox   Grid.Row="2" Grid.Column="1" Text="{Binding DiscogsToken}" AutomationProperties.Name="Token de Discogs" PasswordChar="•" Margin="0,2" />
                     <TextBlock Grid.Row="3" Grid.Column="0" Text="Clave de AcoustID" VerticalAlignment="Center" Margin="0,2" />
-                    <TextBox   Grid.Row="3" Grid.Column="1" Text="{Binding AcoustIdKey}" PasswordChar="•" Margin="0,2" />
+                    <TextBox   Grid.Row="3" Grid.Column="1" Text="{Binding AcoustIdKey}" AutomationProperties.Name="Clave de AcoustID" PasswordChar="•" Margin="0,2" />
                     <TextBlock Grid.Row="4" Grid.Column="0" Text="Clave de AudD" VerticalAlignment="Center" Margin="0,2" />
-                    <TextBox   Grid.Row="4" Grid.Column="1" Text="{Binding AuddToken}" PasswordChar="•" Margin="0,2"
+                    <TextBox   Grid.Row="4" Grid.Column="1" Text="{Binding AuddToken}" AutomationProperties.Name="Clave de AudD" PasswordChar="•" Margin="0,2"
                                ToolTip.Tip="Para la pestaña Comprobar audio. Se obtiene en dashboard.audd.io; las primeras 300 consultas son gratuitas." />
                 </Grid>
 
@@ -126,26 +126,26 @@
                 <TextBlock Classes="sec" Text="Nombres de artista" />
                 <TextBlock Classes="ayuda"
                            Text="Dos listas que puedes ampliar. Los alias agrupan nombres distintos de un mismo artista, para que una coincidencia correcta no se descarte (por ejemplo, Cruz Cafuné aparece en el catálogo como Cruzzi). Las grafías fijan cómo debe escribirse un nombre. Se aplican al arrancar la aplicación." />
-                <StackPanel Orientation="Horizontal" Spacing="8">
+                <WrapPanel ItemSpacing="8" LineSpacing="6">
                     <Button Content="Alias de artista" Command="{Binding OpenAliasesFileCommand}" Classes="gris"
                             ToolTip.Tip="Abre la carpeta con ArtistAliases.json. Formato: [[&quot;Nombre bueno&quot;, &quot;alias&quot;]]. El primero es el que se escribe." />
                     <Button Content="Grafías especiales" Command="{Binding OpenExceptionsFileCommand}" Classes="gris"
                             ToolTip.Tip="Abre la carpeta con ArtistsExceptions.json: nombres cuya escritura no debe alterarse (deadmau5, AC/DC…)." />
-                </StackPanel>
+                </WrapPanel>
 
                 <!-- ================= REKORDBOX ================= -->
                 <TextBlock Classes="sec" Text="rekordbox" />
                 <!-- La reparación está en la página rekordbox (equipo «rekordbox», tanda 4); aquí queda el acceso. -->
                 <TextBlock Classes="ayuda"
                            Text="rekordbox guarda los cue points y el beatgrid en su base de datos, ligados a la ruta del archivo. Al renombrar o mover un archivo, los da por perdidos. La reparación de la colección está en la página rekordbox: abre allí la colección exportada (Archivo → Exportar colección en formato xml) y BeatTag busca cada entrada rota en la biblioteca, por los renombrados que tiene anotados y por nombre de archivo, tamaño y duración. Se escribe un XML nuevo para importar; ni el exportado ni la base de datos de rekordbox se tocan." />
-                <StackPanel Orientation="Horizontal" Spacing="8">
+                <WrapPanel ItemSpacing="8" LineSpacing="6">
                     <Button Content="Reparar colección de rekordbox" Command="{Binding AbrirRekordboxCommand}"
                             Background="#0D9488" Foreground="White" FontWeight="SemiBold"
                             ToolTip.Tip="{Binding AyudaAbrirRekordbox}" ToolTip.ShowOnDisabled="True" />
                     <TextBlock Text="{Binding TextoRenombradosAnotados}"
                                Foreground="{DynamicResource TextoSecundario}" VerticalAlignment="Center"
                                ToolTip.Tip="Archivos que BeatTag renombró y que siguen con el nombre nuevo. No cuenta los renombrados que se deshicieron." />
-                </StackPanel>
+                </WrapPanel>
 
                 <!-- ================= ISRC (equipo catalogo_bandeja, C14) ================= -->
                 <TextBlock Classes="sec" Text="Código ISRC" />
@@ -158,6 +158,8 @@
                 <TextBlock Classes="sec" Text="Mantenimiento" />
                 <CheckBox Content="Usar caché de respuestas (recomendado)" IsChecked="{Binding Cache}"
                           ToolTip.Tip="Guarda las respuestas de las fuentes para que volver a analizar sea inmediato." />
+                <CheckBox Content="Avisar cuando haya una versión nueva" IsChecked="{Binding AvisarVersionNueva}"
+                          ToolTip.Tip="Al abrir BeatTag, como mucho una vez al día, se consulta en GitHub cuál es la última versión publicada. No se envía ningún dato tuyo ni se descarga nada. Se aplica al momento." />
                 <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
                     <Button Content="Vaciar caché" Click="ClearCache_Click" IsEnabled="{Binding !IsBusy}" Classes="gris"
                             ToolTip.Tip="Borra las respuestas guardadas de los catálogos y las cachés de escaneo y de análisis, después de confirmar. El siguiente escaneo y el siguiente análisis tardarán bastante más." />
@@ -169,7 +171,7 @@
                             ToolTip.Tip="Abre la carpeta de registros con el archivo de esta sesión (traza detallada de cada canción)." />
                     <Button Content="📂 Carpeta de datos" Command="{Binding OpenDataFolderCommand}" Classes="gris"
                             ToolTip.Tip="Abre la carpeta de Documentos donde la aplicación guarda todo." />
-                    <Button Content="🧹 Limpiar carpeta de datos" Click="CleanData_Click"
+                    <Button Content="🧹 Limpiar carpeta de datos" Click="CleanData_Click" IsEnabled="{Binding !IsBusy}"
                             Background="#B45309" Foreground="White" FontWeight="SemiBold"
                             ToolTip.Tip="Borra registros, informes y cachés. No toca los ajustes, las listas de artista ni el historial para deshacer." />
                 </WrapPanel>
@@ -178,14 +180,14 @@
                 <TextBlock Classes="sec" Text="Pendientes" />
                 <TextBlock Classes="ayuda"
                            Text="«Buscar en mi pool» abre en el navegador la búsqueda de la canción en el pool de música donde descargas. Escribe la dirección de búsqueda de tu pool poniendo {q} donde va lo que se busca: BeatTag lo sustituye por el artista principal y el título. Para encontrarla, busca cualquier canción en la web del pool, copia la dirección de la página de resultados y cambia lo que buscaste por {q}. BeatTag no inicia sesión en el pool ni lee nada de él: el navegador usa tu sesión." />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="Búsqueda" VerticalAlignment="Center" Width="60" />
-                    <TextBox Text="{Binding PoolBusquedaUrl}" Width="320" PlaceholderText="{Binding EjemploPoolBusqueda}"
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                    <TextBlock Text="Búsqueda" VerticalAlignment="Center" Width="68" />
+                    <TextBox Grid.Column="1" Text="{Binding PoolBusquedaUrl}" AutomationProperties.Name="Dirección de búsqueda del pool" PlaceholderText="{Binding EjemploPoolBusqueda}"
                              LostFocus="PoolBusqueda_LostFocus"
                              ToolTip.Tip="Por ejemplo, https://www.mipool.com/search?q={q}. Se guarda al salir de la casilla." />
-                    <Button Content="Probar" Command="{Binding ProbarPoolBusquedaCommand}" Classes="gris"
+                    <Button Grid.Column="2" Content="Probar" Command="{Binding ProbarPoolBusquedaCommand}" Classes="gris"
                             ToolTip.Tip="Abre en el navegador la búsqueda de una canción de ejemplo, para comprobar que la dirección lleva a los resultados de tu pool." />
-                </StackPanel>
+                </Grid>
                 <TextBlock Text="{Binding AvisoPoolBusqueda}" Foreground="{DynamicResource AvisoTexto}" TextWrapping="Wrap" FontSize="12"
                            IsVisible="{Binding AvisoPoolBusqueda, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
@@ -207,23 +209,23 @@
                         Background="{DynamicResource AvisoFondo}" BorderBrush="{DynamicResource AvisoBorde}" BorderThickness="1" CornerRadius="4">
                     <StackPanel Spacing="6">
                         <TextBlock Foreground="{DynamicResource AvisoTexto}" TextWrapping="Wrap" FontSize="12" Text="{Binding RestauracionPendiente}" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+                        <WrapPanel ItemSpacing="8" LineSpacing="6">
                             <Button Content="Cerrar BeatTag ahora" Click="CerrarParaRestaurar_Click" Classes="gris"
                                     ToolTip.Tip="Cierra la aplicación guardando lo pendiente, como al cerrar la ventana. La restauración se completa al volver a abrirla." />
                             <Button Content="Cancelar la restauración" Command="{Binding CancelarRestauracionCommand}" Classes="gris"
                                     IsEnabled="{Binding !CopiaOcupada}"
                                     ToolTip.Tip="Descarta la restauración preparada. Los datos actuales no cambian." />
-                        </StackPanel>
+                        </WrapPanel>
                     </StackPanel>
                 </Border>
 
                 <!-- ================= ACCIONES ================= -->
-                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,14,0,0">
+                <WrapPanel ItemSpacing="8" LineSpacing="6" Margin="0,14,0,0">
                     <Button Content="Guardar" Command="{Binding SaveCommand}"
                             Background="#16A34A" Foreground="White" FontWeight="SemiBold" />
                     <Button Content="Probar conexión" Command="{Binding TestConnectionCommand}" IsEnabled="{Binding !IsBusy}"
                             Background="#2563EB" Foreground="White" FontWeight="SemiBold" />
-                </StackPanel>
+                </WrapPanel>
 
                 <TextBlock Text="Resultado de la prueba" FontWeight="Bold" Margin="0,10,0,0" />
                 <Border BorderBrush="Gray" BorderThickness="1" CornerRadius="4" Padding="8" MinHeight="90">
@@ -235,7 +237,7 @@
         </ScrollViewer>
 
         <DockPanel Grid.Column="1">
-            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+            <WrapPanel DockPanel.Dock="Top" ItemSpacing="8" LineSpacing="6" Margin="0,0,0,6">
                 <TextBlock Text="Registro" FontWeight="Bold" FontSize="15" VerticalAlignment="Center" />
                 <CheckBox Content="Solo lo importante" IsChecked="{Binding SoloImportante}" VerticalAlignment="Center"
                           ToolTip.Tip="Deja únicamente errores, avisos y resúmenes. En una tirada larga pasan miles de líneas de detalle." />
@@ -244,7 +246,7 @@
                 <Button Content="Copiar" Click="CopyLog_Click" Classes="gris"
                         ToolTip.Tip="Copia al portapapeles lo que se ve, para pegarlo donde haga falta." />
                 <Button Content="Limpiar" Command="{Binding ClearLogCommand}" Classes="gris" />
-            </StackPanel>
+            </WrapPanel>
 
             <TextBlock DockPanel.Dock="Bottom" Text="{Binding LogFilePath}" Foreground="{DynamicResource TextoSecundario}" FontSize="11"
                        TextTrimming="CharacterEllipsis" Margin="0,4,0,0"
@@ -254,11 +256,17 @@
                 <ListBox Name="LogList" ItemsSource="{Binding Log}" FontFamily="Consolas,monospace" FontSize="12">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <TextBlock Text="{Binding Hora}" Foreground="{DynamicResource TextoSecundario}" />
-                                <TextBlock Text="{Binding Message}" Foreground="{Binding Color}"
-                                           FontWeight="{Binding Peso}" TextWrapping="Wrap" />
-                            </StackPanel>
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Left" Text="{Binding Hora}" Margin="0,0,6,0" Foreground="{DynamicResource LogDim}" />
+                                <TextBlock Text="{Binding Message}" FontWeight="{Binding Peso}" TextWrapping="Wrap">
+                                    <TextBlock.Foreground>
+                                        <MultiBinding Converter="{x:Static vm:LogLine.Pincel}">
+                                            <Binding Path="Kind" />
+                                            <Binding Path="$parent[ListBox].ActualThemeVariant" />
+                                        </MultiBinding>
+                                    </TextBlock.Foreground>
+                                </TextBlock>
+                            </DockPanel>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>

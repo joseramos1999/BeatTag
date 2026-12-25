@@ -37,6 +37,7 @@ public partial class RestoreIgnoredDialog : Window
     {
         foreach (var p in descartadas) _todas.Add(new DescartadaItem { FilePath = p });
         AplicarFiltro();
+        Opened += (_, _) => FilterBox.Focus();
     }
 
     /// <summary>Muestra el diálogo; devuelve las rutas a recuperar, o null si se cancela.</summary>

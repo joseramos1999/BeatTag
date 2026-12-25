@@ -60,7 +60,7 @@ public sealed class AppConfig
     /// <summary>Modelo de la IA local (Ollama). No es un secreto: se guarda en claro.</summary>
     public string AiModel { get; set; } = "";
 
-    /// <summary>Dirección de Ollama. Vacío = la de siempre (http://localhost:11434).</summary>
+    /// <summary>Dirección de Ollama. Vacío = la de siempre (http://127.0.0.1:11434).</summary>
     public string AiHost { get; set; } = "";
 
     // --- Opciones de ejecución ---
@@ -101,6 +101,9 @@ public sealed class AppConfig
 
     // --- Varios ---
     public bool Cache { get; set; } = true;
+
+    /// <summary>Preguntar a GitHub al abrir, como mucho una vez al día, si hay una versión nueva.</summary>
+    public bool AvisarVersionNueva { get; set; } = true;
 
     // --- Bandeja de entrada ---
 
@@ -225,7 +228,7 @@ public sealed class AppConfig
     // («"Cache": true,» antes del «}»), y antes eso solo bastaba para que el archivo entero se diera
     // por ilegible -y el rescate tampoco lo entendía, así que se perdían todos los ajustes-. Al
     // guardar se escribe JSON estricto, así que la siguiente vez ya sale limpio.
-    private static readonly JsonSerializerOptions JsonLectura = new()
+    internal static readonly JsonSerializerOptions JsonLectura = new()
     {
         AllowTrailingCommas = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
@@ -425,21 +428,9 @@ public sealed class AppConfig
         try { json = JsonSerializer.Serialize(this, JsonOpts); }   // cifra los secretos aquí
         catch (Exception e) { error = "No se pudieron cifrar las credenciales: " + e.Message; return false; }
 
-        var tmp = paths.ConfigPath + ".tmp";
-        try
-        {
-            Directory.CreateDirectory(paths.DataDir);
-            File.WriteAllText(tmp, json, Encoding.UTF8);
-            if (File.Exists(paths.ConfigPath)) File.Replace(tmp, paths.ConfigPath, null);   // intercambio atómico
-            else File.Move(tmp, paths.ConfigPath);
-            return true;
-        }
-        catch (Exception e)
-        {
-            error = "No se pudo guardar la configuración: " + e.Message;
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-            return false;
-        }
+        var motivo = ArchivoDatos.Escribir(paths.ConfigPath, json);   // temporal e intercambio
+        if (motivo.Length > 0) error = "No se pudo guardar la configuración: " + motivo;
+        return motivo.Length == 0;
     }
 
     // --- Pendientes: «Buscar en mi pool» (equipo «listas», tanda 3) ---
@@ -482,6 +473,12 @@ public sealed class AppConfig
 
     /// <summary>Canciones sueltas que no se ajustan en Volumen, por su ruta.</summary>
     public List<string> VolumenCancionesExcluidas { get; set; } = new();
+
+    /// <summary>
+    /// El nivel de referencia elegido en Volumen: «» (el automático), «club», «streaming» o «cine». Es una
+    /// clave y no el texto del desplegable, que puede cambiar. Un valor desconocido cuenta como automático.
+    /// </summary>
+    public string VolumenModo { get; set; } = "";
 
     // --- rekordbox: cruce y exportación (equipo «rekordbox», tanda 4, P3 y P11) ---
 

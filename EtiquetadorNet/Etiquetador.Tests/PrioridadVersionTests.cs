@@ -32,6 +32,10 @@ public class PrioridadVersionTests
     [InlineData("Bad Bunny - Monaco (Clean).mp3")]
     [InlineData("Bad Bunny - Monaco (Dirty).mp3")]
     [InlineData("Bad Bunny - Monaco (Album Version).mp3")]
+    [InlineData("Bad Bunny - Monaco [DJ Tools VIP].mp3")]
+    [InlineData("Bad Bunny - Monaco [Remix Planet].mp3")]
+    [InlineData("Dub Inc - Rudeboy.mp3")]
+    [InlineData("Lil Flip - Game Over.mp3")]
     public void La_cancion_publicada_es_la_original(string nombre)
         => Assert.Equal(TipoVersion.Original, PrioridadVersion.De(nombre));
 
@@ -43,6 +47,8 @@ public class PrioridadVersionTests
     [InlineData("Bad Bunny - Monaco (Rework).mp3")]
     [InlineData("Bad Bunny - Monaco (Flip).mp3")]
     [InlineData("Bad Bunny - Monaco (VIP Mix).mp3")]
+    [InlineData("Bad Bunny - Monaco VIP [DJ Tools VIP].mp3")]
+    [InlineData("Dub Inc - Rudeboy (Dub).mp3")]
     public void Los_remixes_van_los_ultimos(string nombre)
         => Assert.Equal(TipoVersion.Remix, PrioridadVersion.De(nombre));
 

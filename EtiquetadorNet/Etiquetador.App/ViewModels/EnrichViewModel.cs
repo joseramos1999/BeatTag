@@ -64,6 +64,9 @@ public partial class PreviewRow : ObservableObject, IFilaBuscable
     /// <summary>Cuánto cambia el archivo si se aplica, de 0 a 10 (ver Tagging.ChangeIndex).</summary>
     public double Cambio { get; init; }
 
+    /// <summary>Fecha y tamaño del archivo al crear la fila: si ya son otros, puede ser otra canción.</summary>
+    public (long M, long S)? Sello { get; init; }
+
     public required ProcessResult Result { get; set; }
 
     /// <summary>
@@ -90,18 +93,59 @@ public partial class PreviewRow : ObservableObject, IFilaBuscable
     public void UpdateFrom(ProcessResult r)
     {
         Result = r;
+        _heredados = Array.Empty<string>();
         Huella = EnrichViewModel.HuellaPropuesta(r);
         New = r.New; Score = r.Score; Source = r.Source;
         Remixer = r.Remixer.Length > 0 ? $"{r.Remixer} ({r.RemixKind})" : r.RemixKind;
         Title = r.Title; Artist = r.Artist; Album = r.Album; Genre = r.Genre; Year = r.Year; Bpm = r.Bpm;
     }
 
-    /// <summary>Copia los valores editados en la tabla al ProcessResult antes de aplicar.</summary>
-    public void SyncToResult()
+    /// <summary>¿Ha escrito el usuario algo en las celdas que no esté aplicado todavía?</summary>
+    public bool Editada => Escritos().Any();
+
+    /// <summary>Los campos que el usuario ha escrito en las celdas.</summary>
+    private IEnumerable<string> Escritos()
+        => new (string Campo, string? Celda, string? Propuesto)[]
+        {
+            (nameof(New), New, Result.New),
+            (nameof(Title), Title, Result.Title), (nameof(Artist), Artist, Result.Artist), (nameof(Album), Album, Result.Album),
+            (nameof(Genre), Genre, Result.Genre), (nameof(Year), Year, Result.Year), (nameof(Bpm), Bpm, Result.Bpm),
+        }.Where(c => Limpio(c.Celda) != Limpio(c.Propuesto)).Select(c => c.Campo).Union(_heredados);
+
+    private static string Limpio(string? celda) => (celda ?? "").Trim();
+
+    private IReadOnlyList<string> _heredados = Array.Empty<string>();
+
+    /// <summary>
+    /// Pone encima de la propuesta lo que el usuario escribió en la fila anterior de esta canción, que se ha
+    /// vuelto a analizar. Cuenta como escrito a mano aunque la propuesta nueva diga ya lo mismo.
+    /// </summary>
+    public void Heredar(PreviewRow anterior)
     {
-        Result.New = New;
-        Result.Title = Title; Result.Artist = Artist; Result.Album = Album;
-        Result.Genre = Genre; Result.Year = Year; Result.Bpm = Bpm;
+        _heredados = anterior.Escritos().ToList();
+        if (_heredados.Contains(nameof(New))) New = anterior.New;
+        if (_heredados.Contains(nameof(Title))) Title = anterior.Title;
+        if (_heredados.Contains(nameof(Artist))) Artist = anterior.Artist;
+        if (_heredados.Contains(nameof(Album))) Album = anterior.Album;
+        if (_heredados.Contains(nameof(Genre))) Genre = anterior.Genre;
+        if (_heredados.Contains(nameof(Year))) Year = anterior.Year;
+        if (_heredados.Contains(nameof(Bpm))) Bpm = anterior.Bpm;
+    }
+
+    /// <summary>
+    /// La propuesta con lo que dicen las celdas, para aplicarla, y anotado qué ha escrito el usuario: eso se
+    /// escribe aunque la canción ya tenga esa etiqueta (ver Tagging.ApplyTags). Es una copia porque la del
+    /// análisis es la que está en la caché: si aplicar falla, no puede quedar allí lo escrito a mano como si
+    /// lo propusiera el catálogo.
+    /// </summary>
+    public ProcessResult ParaAplicar()
+    {
+        var r = Result.Copia();
+        r.Editados = Escritos().ToHashSet();
+        r.New = Limpio(New);
+        r.Title = Limpio(Title); r.Artist = Limpio(Artist); r.Album = Limpio(Album);
+        r.Genre = Limpio(Genre); r.Year = Limpio(Year); r.Bpm = Limpio(Bpm);
+        return r;
     }
 }
 
@@ -174,7 +218,12 @@ public sealed partial class RecuentoMarcadas : ObservableObject
     private void AlCambiarLista(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (e.OldItems != null) foreach (PreviewRow f in e.OldItems) f.PropertyChanged -= AlCambiarFila;
-        if (e.NewItems != null) foreach (PreviewRow f in e.NewItems) f.PropertyChanged += AlCambiarFila;
+        if (e.NewItems != null)
+            foreach (PreviewRow f in e.NewItems)
+            {
+                f.PropertyChanged -= AlCambiarFila;   // vaciar la lista no dice qué filas salen, y una editada vuelve a entrar
+                f.PropertyChanged += AlCambiarFila;
+            }
         if (_lote > 0) return;
 
         // Al analizar, las filas llegan de una en una: se suman sin recorrer la lista entera.
@@ -313,7 +362,11 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         nameof(CoverMode), nameof(CoverPath), nameof(MinChangeIndex),
     };
 
-    public EnrichViewModel(AppEngine engine) : this(engine, engine.Config, retirar => engine.ArchivosSustituidos += retirar) { }
+    public EnrichViewModel(AppEngine engine) : this(engine, engine.Config, retirar =>
+    {
+        engine.ArchivosSustituidos += retirar;
+        engine.Library.Quitadas += retirar;
+    }) { }
 
     /// <summary>
     /// Con la configuración y el aviso de «Sustituir» por separado, para que una prueba recorra la
@@ -348,13 +401,20 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         };
         // I14 (equipo catalogo): «Sustituir» de la Bandeja pone otro archivo en la ruta de una copia
         // de la biblioteca. Su propuesta se calculó con el archivo anterior y, con la casilla marcada,
-        // «Aplicar marcadas» la escribiría en la descarga: se retira, como tras deshacer.
-        alSustituir(rutas => RetirarFilasDe(rutas));
+        // «Aplicar marcadas» la escribiría en la descarga: se retira, como tras deshacer. Lo mismo si la
+        // canción se ha corregido, renombrado, movido o enviado a la papelera desde otra página: aplicarla le
+        // pondría el nombre equivocado o fallaría porque el archivo ya no está ahí.
+        alSustituir(rutas =>
+        {
+            var retiradas = RetirarFilasDe(rutas);
+            if (retiradas > 0) Status = TextoRetiradas(retiradas);
+        });
     }
 
     /// <summary>Quita de la lista las propuestas de esas rutas y devuelve cuántas (I14, equipo catalogo).</summary>
     public int RetirarFilasDe(IEnumerable<string> rutas)
     {
+        foreach (var r in rutas) _editadas.Remove(r);
         var quitar = FilasRevertidas(Rows, rutas);
         if (quitar.Count == 0) return 0;
         using (Recuento.EnLote())
@@ -375,6 +435,8 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
     /// </summary>
     public void AddFolder(string folder)
     {
+        // Soltar una carpeta no pasa por un botón que se apague.
+        if (IsBusy) { Status = "Espera a que termine el proceso en curso para añadir carpetas."; return; }
         var alta = _engine.Library.AddFolder(folder);
         if (alta.Aviso.Length > 0) Status = alta.Aviso;
     }
@@ -469,12 +531,12 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         try
         {
             if (!_engine.Library.IsScanned) { Status = "Escaneando biblioteca…"; await _engine.Library.ScanAsync(); }
-            Rows.Clear();
             var opts = _engine.BuildOptions();
             var sig = opts.Signature();
             // Biblioteca compartida (sin re-escanear), o solo la carpeta elegida (F1).
             var ambito = Ambito;
             var tracks = PistasDelAmbito(_engine.Library.Tracks, ambito);
+            VaciarLista();
             var donde = ambito == null ? "" : $" de «{NombreAmbito(ambito)}»";
             if (ambito != null) AmbitoTexto = TextoAmbito(ambito, tracks.Count);
             _engine.Logger.Head($"{(force ? "REANÁLISIS COMPLETO" : "Análisis")} de {tracks.Count} canciones{(ambito == null ? "" : $" de {ambito.Carpeta} (solo esa carpeta)")}"
@@ -482,6 +544,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             _engine.Logger.Detail($"Firma de opciones: {sig}");
             var seen = new System.Collections.Generic.HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
 
+            var tiempo = new TiempoParaPreguntar { Queda = _engine.TopeParaPreguntar };
             int i = 0, fromCache = 0, alreadyApplied = 0, sinCambio = 0, yaCorrectas = 0;
             var campos = _engine.BuildFields();
             foreach (var t in tracks)
@@ -506,12 +569,12 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
 
                 StepProgress = 0; StepInfo = "";   // la barra secundaria arranca de cero en cada canción
 
-                var cached = force ? null : _engine.Analysis.Get(t.FilePath, sig);
+                var cached = force ? null : _engine.DeLaCache(t.FilePath, opts, sig);
                 ProcessResult r;
                 if (cached != null) { r = cached; fromCache++; StepProgress = 100; StepInfo = "de caché"; }
                 else
                 {
-                    try { r = await Task.Run(() => _engine.AnalyzeCachedAsync(t.FilePath, opts, sig, force, ct), ct); }
+                    try { r = await Task.Run(() => _engine.AnalyzeCachedAsync(t.FilePath, opts, sig, force, ct, tiempo), ct); }
                     catch (OperationCanceledException) { throw; }
                     catch { continue; }
                     // Restos de la tanda 2: una pasada completa puede durar horas; cada ~200
@@ -531,6 +594,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             // carpeta sin canciones -un disco desconectado- tampoco se poda. Con una subcarpeta (F1)
             // la raíz es la subcarpeta, no la carpeta de la lista: si no, se borraría el resto.
             var raices = RaicesAPodar(tracks, ambito);
+            ReponerEditadas();
             _engine.Analysis.Prune(seen, raices);
             _engine.Analysis.Save();
             PodarMarcas(_engine.Marks, HuellasVigentes(seenResults));
@@ -542,6 +606,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                    + (yaCorrectas > 0 ? $" · {yaCorrectas} saltadas (nombre y tags ya coinciden)" : "")
                    + (sinCambio > 0 ? $" · {sinCambio} ya estaban bien" : "")
                    + $" · en {TextUtils.FormatEta(sw.Elapsed.TotalSeconds)}."
+                   + tiempo.Aviso
                    + (AvisoIa.Length > 0 ? "  ⚠ " + AvisoIa : "");
             var low = Rows.Count(r => r.RowStatus.StartsWith('⚠'));
             if (alreadyApplied > 0)
@@ -558,6 +623,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         }
         catch (OperationCanceledException)
         {
+            ReponerEditadas();
             _engine.Analysis.Save(); RowsView.Refresh();
             PodarMarcas(_engine.Marks, HuellasVigentes(seenResults));   // de lo que sí se llegó a ver
             _engine.Marks.Save();
@@ -568,6 +634,13 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             // otra, y una pasada larga que se corta a medias no debe dejar el registro sin cifras.
             _engine.Logger.Sum("(tirada CANCELADA: las cifras siguientes son parciales)");
             WriteAnalysisReport(seenResults);
+        }
+        catch (Exception e)
+        {
+            ReponerEditadas();
+            _engine.Analysis.Save(); RowsView.Refresh();
+            Status = "Error durante el análisis: " + e.Message;
+            _engine.Logger.Error("Enriquecer: fallo al analizar", e);
         }
         finally
         {
@@ -580,14 +653,25 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
     /// <summary>
     /// Crea la fila de previsualización. Devuelve false si la propuesta no cambiaría NADA del
     /// archivo, en cuyo caso no se añade: en una biblioteca ya ordenada esas filas son la mayoría y
-    /// solo entorpecen la revisión de lo que sí hay que mirar.
+    /// solo entorpecen la revisión de lo que sí hay que mirar. Lo que el usuario hubiera escrito a mano en
+    /// esa canción (ver <see cref="_editadas"/>) se conserva, llegue o no al umbral.
     /// </summary>
     private bool AddRow(ProcessResult r, Track t)
     {
-        var indice = Tagging.ChangeIndex(r, t, _engine.Config.Overwrite, _engine.BuildFields());
-        if (indice < MinChangeIndex) return false;
+        _editadas.Remove(r.FilePath, out var anterior);
+        // Es la misma propuesta: vuelve la misma fila, con su casilla y su aviso.
+        if (anterior != null && ReferenceEquals(anterior.Result, r)) { Rows.Add(anterior); return true; }
+        // Si dura otra cosa, en esa ruta hay ahora otra grabación y lo escrito no era para ella (0: no se pudo leer).
+        if (anterior is { Result.DurLocal: > 0 and var antes } && r.DurLocal > 0 && Math.Abs(antes - r.DurLocal) > 1) anterior = null;
 
-        var row = new PreviewRow { Result = r, Old = r.Old, Folder = t.Folder, Duration = t.Duration, Quality = t.Quality, Cambio = indice, Why = r.Why };
+        var indice = Tagging.ChangeIndex(r, t, _engine.Config.Overwrite, _engine.BuildFields());
+        if (indice < MinChangeIndex && anterior == null) return false;
+
+        var row = new PreviewRow
+        {
+            Result = r, Old = r.Old, Folder = t.Folder, Duration = t.Duration, Quality = t.Quality, Cambio = indice, Why = r.Why,
+            Sello = _engine.Library.Sello(t.FilePath),
+        };
         row.UpdateFrom(r);
         var (apply, estado) = EstadoInicial(r);
         row.Apply = apply;
@@ -601,6 +685,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         // A partir de aquí, cualquier cambio de la casilla es cosa del usuario (la casilla de la
         // tabla escribe directamente en la propiedad, sin pasar por ningún comando).
         row.PropertyChanged += RowChanged;
+        if (anterior != null) row.Heredar(anterior);
         Rows.Add(row);
         return true;
     }
@@ -721,6 +806,36 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         row.PropertyChanged += RowChanged;
     }
 
+    /// <summary>
+    /// Filas con celdas escritas a mano y sin aplicar que no están ahora en la lista, por ruta. Ese texto solo
+    /// está en la fila: al cambiar el umbral o analizar otra vez se perdía sin avisar.
+    /// </summary>
+    private readonly Dictionary<string, PreviewRow> _editadas = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Vacía la lista para rehacerla. Lo escrito a mano se aparta, y vuelve con <see cref="AddRow"/> o <see cref="ReponerEditadas"/>.</summary>
+    private void VaciarLista()
+    {
+        foreach (var f in Rows.Where(f => f.Editada)) _editadas[f.Result.FilePath] = f;
+        Rows.Clear();
+    }
+
+    /// <summary>
+    /// Devuelve a la lista, tal como estaban, las filas escritas a mano que se han quedado sin propuesta al
+    /// rehacerla: un análisis cancelado antes de llegar a ellas, o que esta vez no ha encontrado la canción.
+    /// Si el archivo ha cambiado siguen apartadas hasta que se analice: su propuesta podría ser de otra canción.
+    /// </summary>
+    private void ReponerEditadas()
+    {
+        if (_editadas.Count == 0) return;
+        foreach (var t in PistasDelAmbito(_engine.Library.Tracks, Ambito))
+            if (_editadas.TryGetValue(t.FilePath, out var fila) && !_engine.Ignored.Contains(t.FilePath) && !_engine.Applied.Contains(t.FilePath)
+                && SelloArchivo.De(t.FilePath) is { Existe: true } s && fila.Sello == (s.M, s.S))
+            {
+                _editadas.Remove(t.FilePath);
+                Rows.Add(fila);
+            }
+    }
+
     /// <summary>Al iniciar: rellena la previsualización SOLO con lo que ya hay en la caché (sin red).</summary>
     public void LoadCached()
     {
@@ -728,11 +843,10 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         if (_engine.Library.Tracks.Count == 0) return;
         // Con un ámbito (F1), solo lo de esa carpeta; si la carpeta ya no cuenta, otra vez todas.
         if (Ambito != null && !AmbitoVigente(Folders, Ambito)) Ambito = null;
-        var tracks = PistasDelAmbito(_engine.Library.Tracks, Ambito);
+        var tracks = PistasDelAmbito(_engine.Library.PistasDisponibles(), Ambito);
         if (Ambito != null) AmbitoTexto = TextoAmbito(Ambito, tracks.Count);
         var sig = _engine.BuildOptions().Signature();
-        Rows.Clear();
-        int loaded = 0;
+        VaciarLista();
         var campos = _engine.BuildFields();
         var vistas = new List<ProcessResult>();
         foreach (var t in tracks)
@@ -741,14 +855,15 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             if (_engine.Applied.Contains(t.FilePath)) continue;   // ya aplicada
             // Lo analizado antes de existir esta regla sigue en la caché: sin esto, reaparecería.
             if (SeSalta(t, campos)) continue;
-            var c = _engine.Analysis.Get(t.FilePath, sig);
+            var c = _engine.Analysis.Get(t.FilePath, sig, _engine.Library.Sello(t.FilePath));
             if (c == null || c.Skip) continue;
             vistas.Add(c);
-            if (c.Found || c.CleanOnly) { if (AddRow(c, t)) loaded++; }
+            if (c.Found || c.CleanOnly) AddRow(c, t);
         }
+        ReponerEditadas();
         PodarMarcas(_engine.Marks, HuellasVigentes(vistas));
         RowsView.Refresh();
-        if (loaded > 0) Status = $"{loaded} propuestas cargadas de la caché. Pulsa Analizar para completar el resto.";
+        if (Rows.Count > 0) Status = $"{Rows.Count} propuestas cargadas de la caché. Pulsa Analizar para completar el resto.";
     }
 
     [RelayCommand]
@@ -897,7 +1012,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
     {
         var filas = FilasAAplicar(Rows, EsVisible, soloVisibles);
         if (filas.Count == 0) { Status = "No hay ninguna canción marcada."; return Task.CompletedTask; }
-        return ApplyRowsAsync(filas);
+        return ApplyRowsAsync(filas, soloMarcadas: true);
     }
 
     /// <summary>Aplica SOLO la canción seleccionada (menú contextual), esté marcada o no.</summary>
@@ -909,7 +1024,8 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         return ApplyRowsAsync(new List<PreviewRow> { row });
     }
 
-    private async Task ApplyRowsAsync(List<PreviewRow> toApply)
+    /// <param name="soloMarcadas">Lo que se desmarque mientras se aplica ya no se toca (lo descartado, nunca).</param>
+    private async Task ApplyRowsAsync(List<PreviewRow> toApply, bool soloMarcadas = false)
     {
         if (IsBusy) return;
         _engine.ReleaseAudio();   // si suena la canción, el archivo está abierto y fallaría al escribir
@@ -935,16 +1051,18 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             }
 
             int applied = 0, marked = toApply.Count, done = 0;
-            int sinHistorial = 0;   // cambios que ya están en disco pero no se pudieron anotar
+            var detenido = "";   // por qué se paró al no poder anotar en el historial para deshacer
             _engine.Logger.Head($"Aplicando {marked} canción(es) · manifiesto {Path.GetFileName(undoFile)}");
             Progress = 0; TimeInfo = "";
             var sw = Stopwatch.StartNew();
             var cancelled = false;
             var appliedRows = new List<PreviewRow>();   // filas aplicadas con éxito: se quitan de la lista al terminar
             var tocadas = new List<string>();           // origen y destino de cada una: lo que se relee en la biblioteca
+            var aplicadas = new List<string>();         // las dos rutas de cada aplicada, para las demás páginas
             foreach (var row in toApply)
             {
                 if (ct.IsCancellationRequested) { cancelled = true; break; }
+                if (!Rows.Contains(row) || (soloMarcadas && !row.Apply)) { marked--; continue; }
                 done++;
                 Progress = marked == 0 ? 0 : (double)done / marked * 100;
                 Status = $"Aplicando {done}/{marked}…  {row.Old}";
@@ -952,29 +1070,32 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                 tocadas.Add(origen);
                 try
                 {
-                    row.SyncToResult();   // respeta lo editado en la tabla (nombre y tags)
-                    var res = await Task.Run(() => _engine.AplicarUnoAsync(row.Result, Overwrite, fields, CoverMode, png, undoFile, doneLog, ct, aplicada: true), ct);
+                    var info = row.ParaAplicar();   // respeta lo editado en la tabla (nombre y tags)
+                    var res = await Task.Run(() => _engine.AplicarUnoAsync(info, Overwrite, fields, CoverMode, png, undoFile, doneLog, ct, aplicada: true), ct);
                     tocadas.Add(res.FinalPath);
+                    _engine.SeguirDecisiones(origen, res.FinalPath);   // antes de darla por aplicada en su ruta nueva
                     row.RowStatus = res is { TagOk: true, RenOk: true }
                         ? (res.UndoErr.Length > 0 ? "✔ aplicado (sin marcha atrás)" : "✔ aplicado")
                         : $"⚠ {res.TagErr}{res.RenErr}";
-                    if (res.UndoErr.Length > 0)
-                    {
-                        // El archivo ya está cambiado y no ha quedado anotado: hay que decirlo.
-                        sinHistorial++;
-                        _engine.Logger.Err($"'{row.Old}' se aplicó pero NO se pudo anotar para deshacer: {res.UndoErr}");
-                    }
                     if (res.TagOk && res.RenOk)
                     {
                         applied++; appliedRows.Add(row);
+                        aplicadas.AddRange(new[] { origen, res.FinalPath });
                         // Queda marcada como aplicada: ni "Analizar" ni "Reanalizar todo" volverán a
                         // proponerla. Se recupera con "Olvidar aplicadas" o deshaciendo la tirada.
                         _engine.Applied.Add(res.FinalPath);
-                        OlvidarDecision(_engine.Marks, row.Result.FilePath, row.Huella);   // ya aplicada: su casilla deja de tener sentido
+                        OlvidarDecision(_engine.Marks, res.FinalPath, row.Huella);   // ya aplicada: su casilla deja de tener sentido
                         _engine.Logger.Detail($"    OK  '{row.Old}' -> '{row.New}'");
                     }
                     else
                         _engine.Logger.Err($"No se pudo aplicar '{row.Old}': {res.TagErr}{res.RenErr}");
+                    // Aquí, con la fila ya asentada: como en Volumen, no se siguen cambiando canciones
+                    // que no se podrían devolver a como estaban.
+                    if (res.UndoErr.Length > 0)
+                    {
+                        detenido = AppEngine.ParadaAlAplicar(origen, res, done == 1, _engine.Logger);
+                        break;
+                    }
                 }
                 catch (OperationCanceledException) { cancelled = true; break; }
                 catch (Exception e)
@@ -992,11 +1113,11 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                 foreach (var r in appliedRows) Rows.Remove(r);
                 RowsView.Refresh();
             }
-            _engine.Applied.Save();
-            _engine.Marks.Save();
+            await Task.Run(_engine.GuardarLoQueSigueAlArchivo);
+            _engine.AvisarArchivosSustituidos(aplicadas);
             _engine.Logger.Sum($"Aplicación terminada: {applied} de {marked} correctas"
                              + (applied < marked ? $" · {marked - applied} con problemas" : "")
-                             + (cancelled ? " (cancelada)" : ""));
+                             + (cancelled ? " (cancelada)" : detenido.Length > 0 ? " (detenida)" : ""));
             // M12: se releen solo los archivos tocados (de cada renombrado, el nombre de antes y el de
             // después) en lugar de recorrer las 15-20k canciones de todas las carpetas.
             if (tocadas.Count > 0) await _engine.Library.RefrescarAsync(tocadas);
@@ -1007,43 +1128,96 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                         ? $"Aplicada «{toApply[0].Old}». Manifiesto: {Path.GetFileName(undoFile)}"
                         : $"No se pudo aplicar «{toApply[0].Old}»: {toApply[0].RowStatus}")
                     : $"Aplicados {applied} de {marked}. Biblioteca actualizada. Manifiesto: {Path.GetFileName(undoFile)}";
-            if (sinHistorial > 0)
-                Status += $"  ⚠ {sinHistorial} no se pudieron anotar en el historial: esos cambios NO se pueden deshacer desde la aplicación.";
+            if (detenido.Length > 0) Status = (applied > 0 ? Status + "  ⚠ " : "⚠ ") + detenido;
         }
         finally { IsBusy = false; _cts.Dispose(); _cts = null; }
     }
 
-    [RelayCommand]
-    private async Task UndoAsync()
+    /// <summary>
+    /// «Deshacer última»: busca la ejecución pendiente más reciente, dice cuál es y a cuántos archivos
+    /// afecta, y deshace ESA. Puede ser de otra pestaña y de miles de canciones (Organizar por género),
+    /// y antes empezaba con el clic. Solo va sin preguntar una canción suelta aplicada.
+    /// </summary>
+    /// <param name="confirmar">Enseña el plan y dice si se sigue adelante.</param>
+    public async Task DeshacerUltimaAsync(Func<PlanDeshacer, Task<bool>> confirmar)
     {
         if (IsBusy) return;
-        _engine.ReleaseAudio();   // deshacer también renombra: el archivo no puede estar sonando
+        PlanDeshacer? plan;
         IsBusy = true;
-        Status = "Deshaciendo la última ejecución…";
-        _engine.Logger.Head("Deshaciendo la última ejecución…");
-        UndoResult res;
-        var vuelven = 0;
-        try
-        {
-            res = await Task.Run(_engine.DeshacerUltima);   // con las cachés de audio al día (datos-3)
-            vuelven = await AsentarDeshacerAsync(res);
-        }
+        Status = "Comprobando la última ejecución…";
+        try { plan = await Task.Run(PlanDeLaUltima); }
+        catch (Exception e) { NoSeHaDeshecho(e); return; }
         finally { IsBusy = false; }
 
-        Status = ResumenDeshacer(res, vuelven, RetirarRevertidas(res),
-                                 nada: "No hay ninguna ejecución que deshacer.",
-                                 reintento: "«Deshacer última» reintentará solo lo pendiente.");
+        if (plan == null) { Status = "No hay ninguna ejecución que deshacer."; return; }
+        if (!plan.Posible)
+        {
+            Status = $"No se ha podido deshacer {HistorialDeshacerViewModel.Nombre(plan.Ejecucion)}, la ejecución más reciente. {plan.Motivo} "
+                   + "Mientras siga pendiente, «Deshacer última» no pasa a las anteriores: puedes deshacerlas, o dar esta por perdida, en «Historial de cambios…».";
+            return;
+        }
+        var unaAplicada = plan.Ejecucion is { Tipo: TipoEjecucion.AplicarPropuestas, Archivos: 1 };
+        if (!unaAplicada && !await confirmar(plan)) { Status = "No se ha deshecho nada."; return; }
+        await DeshacerDelHistorialAsync(plan.Ejecucion, plan.Huellas, "«Deshacer última» reintentará solo lo pendiente.");
+    }
+
+    /// <summary>Qué se desharía de la ejecución pendiente más reciente; null si no hay ninguna.</summary>
+    private PlanDeshacer? PlanDeLaUltima()
+    {
+        var historial = new HistorialDeshacer(_engine.Paths.UndoDir);
+        string? anterior = null;
+        while (_engine.Undo.PrimeroConRegistros() is { } manifiesto && manifiesto != anterior)
+        {
+            var todas = historial.Listar();
+            // Con el manifiesto abierto por otro programa, el historial lo da por vacío: se dice, en vez de
+            // pasar a deshacer una ejecución anterior.
+            var ejecucion = todas.FirstOrDefault(e => string.Equals(e.Manifiesto, manifiesto, StringComparison.OrdinalIgnoreCase))
+                            ?? throw HistorialEnUso(manifiesto);
+            var a = historial.Analizar(ejecucion, null, todas);
+            if (a.ADeshacer.Count + a.Bloqueados.Count + a.NombreOcupado.Count > 0)
+                return HistorialDeshacerViewModel.Planificar(a, soloMarcadas: false);
+            // Solo le quedan líneas que no se dejan leer: se archivan sin tocar ningún archivo y se sigue
+            // con la anterior.
+            _engine.DeshacerCambios(manifiesto, SoloIlegibles(historial, ejecucion));
+            anterior = manifiesto;
+        }
+        return null;
+    }
+
+    private static IOException HistorialEnUso(string manifiesto)
+        => new($"otro programa está usando el historial ({Path.GetFileName(manifiesto)}). Vuelve a intentarlo dentro de unos segundos.");
+
+    /// <summary>
+    /// Las huellas de lo pendiente de una ejecución de la que solo quedan líneas ilegibles. Si falta alguna
+    /// por ver, lanza: el análisis no encontró nada porque otro programa tenía abierto el historial, y
+    /// seguir la desharía entera sin haber preguntado.
+    /// </summary>
+    internal static IReadOnlyCollection<string> SoloIlegibles(HistorialDeshacer historial, EjecucionDeshacer ejecucion)
+    {
+        var ilegibles = historial.Cambios(ejecucion).Where(c => c.Estado == EstadoCambio.Pendiente && !c.Legible).Select(c => c.Huella).ToList();
+        return ilegibles.Count == ejecucion.Pendientes ? ilegibles : throw HistorialEnUso(ejecucion.Manifiesto!);
+    }
+
+    /// <summary>El deshacer no ha podido ni empezar (el historial en uso, por ejemplo): se dice y se registra.</summary>
+    private void NoSeHaDeshecho(Exception e)
+    {
+        Status = "No se ha podido deshacer: " + e.Message;
+        _engine.Logger.Error("No se ha podido deshacer", e);
     }
 
     /// <summary>
     /// Lo que se hace tras deshacer, venga de «Deshacer última» o del historial (E14): olvidar como
-    /// aplicado lo revertido y releer en la biblioteca lo tocado. Devuelve cuántas canciones vuelven
-    /// a estar pendientes.
+    /// aplicado lo revertido. Devuelve cuántas canciones vuelven a estar pendientes.
+    ///
+    /// Va en el mismo trabajo de fondo que deshace: al apagarse el sistema, la interfaz ya no vuelve a
+    /// ejecutar nada, y lo ya deshecho seguiría constando como aplicado. Repetir el deshacer no lo
+    /// arregla, porque eso ya no está pendiente.
     /// </summary>
-    private async Task<int> AsentarDeshacerAsync(UndoResult res)
+    private int AsentarDeshacer(UndoResult res)
     {
         if (res.None) return 0;
-        _engine.Logger.Sum($"Deshacer: {res.Reverted} revertidos · {res.Manual} conservados · {res.Missing} ausentes · {res.Errors} errores.");
+        _engine.Logger.Sum($"Deshacer: {res.Reverted} revertidos · {res.Manual} conservados · {res.Missing} ausentes · {res.Errors} errores"
+                         + (res.SinProcesar > 0 ? $" · cancelado con {res.SinProcesar} por deshacer." : "."));
         // Solo lo que se había dado por aplicado: deshacer un ajuste de volumen, Unificar géneros
         // o la importación de rekordbox no devuelve a pendientes nada de Enriquecer.
         var vuelven = OlvidarRevertidas(_engine.Applied, _engine.Marks, res.AplicadasRevertidas);
@@ -1051,15 +1225,18 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
         // anterior, como su registro (datos-1). Va después: lo que esta ejecución dio por aplicado
         // ya se ha olvidado arriba.
         var siguen = SeguirAplicadas(_engine.Applied, res.Vueltas);
+        // Las descartadas y las casillas también vuelven con su archivo. En un traslado ya lo ha hecho el
+        // motor (SeguirTraslado), y entonces aquí no queda nada en la ruta de la que vuelve.
+        foreach (var (desde, hasta) in res.Vueltas)
+            if (_engine.Ignored.Mover(desde, hasta)) siguen++;
+        siguen += _engine.Marks.Mover(res.Vueltas);   // de una vez: archivo por archivo recorre todas las casillas cada vez
         if (vuelven + siguen > 0)
         {
             _engine.Applied.Save();
+            _engine.Ignored.Save();
             _engine.Marks.Save();
             if (vuelven > 0) _engine.Logger.Detail($"    {vuelven} canciones revertidas dejan de contar como aplicadas.");
         }
-        // M12: refleja el estado revertido releyendo solo esos archivos (las dos rutas de cada
-        // registro), no las 15-20k canciones de todas las carpetas.
-        if (res.Tocadas.Count > 0) await _engine.Library.RefrescarAsync(res.Tocadas);
         return vuelven;
     }
 
@@ -1075,12 +1252,12 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
     private int RetirarRevertidas(UndoResult res)
     {
         if (res.None) return 0;
-        var quitar = FilasRevertidas(Rows, res.Revertidas);
-        if (quitar.Count == 0) return 0;
-        using (Recuento.EnLote())
-            foreach (var f in quitar) Rows.Remove(f);
-        RowsView.Refresh();
-        return quitar.Count;
+        var cambianDeRuta = res.Vueltas.SelectMany(v => new[] { v.Desde, v.Hasta }).ToList();
+        var retiradas = RetirarFilasDe(res.Revertidas.Concat(cambianDeRuta));
+        // En No encontradas, una canción a la que solo se le devuelve una etiqueta sigue siendo la misma y
+        // sin encontrar: retirarla obligaría a consultarla otra vez.
+        _engine.AvisarArchivosSustituidos(cambianDeRuta);
+        return retiradas;
     }
 
     /// <summary>Lo que se dice tras deshacer.</summary>
@@ -1091,10 +1268,14 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             ? nada
             : $"Deshecho: {Cuenta(res.Reverted, "revertido", "revertidos")} · {Cuenta(res.Manual, "conservado", "conservados")} · "
               + $"{Cuenta(res.Missing, "ausente", "ausentes")} · {Cuenta(res.Errors, "error", "errores")}."
+              + (res.SinProcesar > 0 ? $" Cancelado: {(res.SinProcesar == 1 ? "queda 1 cambio" : $"quedan {res.SinProcesar} cambios")} por deshacer; al repetirlo, sigue donde se quedó." : "")
               + (res.Pendientes > 0 ? $" {(res.Pendientes == 1 ? "Queda 1 pendiente" : $"Quedan {res.Pendientes} pendientes")}: {reintento}" : "")
               + (vuelven > 0 ? $" {(vuelven == 1 ? "1 canción vuelve" : $"{vuelven} canciones vuelven")} a estar pendiente{(vuelven == 1 ? "" : "s")}: pulsa «Analizar» para ver de nuevo sus propuestas." : "")
-              + (retiradas > 0 ? $" {(retiradas == 1 ? "Se retira 1 propuesta" : $"Se retiran {retiradas} propuestas")} de la lista porque su archivo ha cambiado: «Analizar» la{(retiradas == 1 ? "" : "s")} vuelve a calcular." : "")
+              + (retiradas > 0 ? " " + TextoRetiradas(retiradas) : "")
               + (res.Aviso.Length > 0 ? " ⚠ " + res.Aviso : "");
+
+    private static string TextoRetiradas(int n)
+        => $"{(n == 1 ? "Se retira 1 propuesta" : $"Se retiran {n} propuestas")} de la lista porque su archivo ha cambiado o ya no está: «Analizar» calcula las que falten.";
 
     /// <summary>«1 ausente», «0 ausentes», «3 ausentes».</summary>
     private static string Cuenta(int n, string singular, string plural) => n == 1 ? $"1 {singular}" : $"{n} {plural}";
@@ -1395,7 +1576,7 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             opts.SearchArtist = searchArtist;
             opts.SearchTitle = searchTitle;
             opts.SearchSource = searchSource;
-            var r = await Task.Run(() => _engine.Processor.ProcessAsync(row.Result.FilePath, isAcapella: false, opts));
+            var r = await Task.Run(() => _engine.ReanalizarAsync(row.Result.FilePath, opts));
             var huellaAntes = row.Huella;
             row.UpdateFrom(r);
             var encontrada = r.Found || r.CleanOnly;
@@ -1638,18 +1819,21 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
 
     /// <summary>El modelo del diálogo «Historial de cambios», conectado a esta pestaña.</summary>
     public HistorialDeshacerViewModel CrearHistorial()
-        => new(new HistorialDeshacer(_engine.Paths.UndoDir), DeshacerDelHistorialAsync, _engine.Undo.DarPorPerdidos);
+        => new(new HistorialDeshacer(_engine.Paths.UndoDir), (e, h) => DeshacerDelHistorialAsync(e, h), _engine.Undo.DarPorPerdidos, Cancel);
 
     /// <summary>
-    /// Deshace, desde el historial, los cambios elegidos de una ejecución (null: todos los
-    /// pendientes), con el mismo tratamiento que «Deshacer última»: lo revertido deja de contar como
-    /// aplicado, se relee en la biblioteca y sus propuestas salen de la lista. Fuera del hilo de la
-    /// interfaz. Devuelve lo que se dice al terminar, o null si había otro proceso en curso.
+    /// Deshace los cambios elegidos de una ejecución (null: todos los pendientes), venga del historial
+    /// o de «Deshacer última»: lo revertido deja de contar como aplicado, se relee en la biblioteca y
+    /// sus propuestas salen de la lista. Fuera del hilo de la interfaz, y se puede cancelar entre
+    /// cambio y cambio. Devuelve lo que se dice al terminar, o null si había otro proceso en curso.
     /// </summary>
-    public async Task<string?> DeshacerDelHistorialAsync(EjecucionDeshacer ejecucion, IReadOnlyCollection<string>? huellas)
+    public async Task<string?> DeshacerDelHistorialAsync(EjecucionDeshacer ejecucion, IReadOnlyCollection<string>? huellas,
+                                                         string reintento = "se puede reintentar desde el historial.")
     {
         if (IsBusy || ejecucion.Manifiesto is not { } manifiesto) return null;
         _engine.ReleaseAudio();   // deshacer también renombra: el archivo no puede estar sonando
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
         IsBusy = true;
         var cuantos = huellas?.Count ?? ejecucion.Pendientes;
         Status = $"Deshaciendo {(cuantos == 1 ? "1 cambio" : $"{cuantos} cambios")} de «{ejecucion.TipoTexto}»…";
@@ -1657,16 +1841,21 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                           + (huellas == null ? "todo lo pendiente" : $"{huellas.Count} cambio(s) elegidos") + "…");
         UndoResult res;
         var vuelven = 0;
+        var sinReleer = "";
         try
         {
-            res = await Task.Run(() => _engine.DeshacerCambios(manifiesto, huellas));
-            vuelven = await AsentarDeshacerAsync(res);
+            try { res = await Task.Run(() => _engine.DeshacerCambios(manifiesto, huellas, ct, r => vuelven = AsentarDeshacer(r))); }
+            catch (Exception e) { NoSeHaDeshecho(e); return Status; }
+            // M12: refleja el estado revertido releyendo solo esos archivos (las dos rutas de cada
+            // registro), no las 15-20k canciones de todas las carpetas.
+            // Si eso falla (el registro ya lo anota LibraryStore), lo deshecho sigue estando deshecho.
+            try { if (res.Tocadas.Count > 0) await _engine.Library.RefrescarAsync(res.Tocadas); }
+            catch (Exception e) { sinReleer = $" ⚠ Los archivos están como antes, pero no se ha podido releer la biblioteca: {e.Message}. Pulsa «Escanear» en Biblioteca."; }
         }
-        finally { IsBusy = false; }
+        finally { IsBusy = false; _cts.Dispose(); _cts = null; }
 
         Status = ResumenDeshacer(res, vuelven, RetirarRevertidas(res),
-                                 nada: "No quedaba nada pendiente en esa ejecución.",
-                                 reintento: "se puede reintentar desde el historial.");
+                                 nada: "No quedaba nada pendiente en esa ejecución.", reintento) + sinReleer;
         return Status;
     }
 }

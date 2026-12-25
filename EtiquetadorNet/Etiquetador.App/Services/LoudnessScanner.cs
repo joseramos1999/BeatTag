@@ -23,10 +23,11 @@ public sealed class LoudnessScanner
 {
     /// <summary>
     /// Versión de la medida que se guarda ahora: 2 = con pico real (dBTP) y con los archivos mono
-    /// medidos como mono doble. Las medidas sin versión son de BeatTag 1.10 o anterior: su sonoridad
-    /// sigue valiendo, salvo la de los archivos mono (ver <see cref="MonoPorVolverAMedir"/>).
+    /// medidos como mono doble; 3 = MP3 medidos fuera de Windows sin los picos falsos del decodificador
+    /// (ver <see cref="Mp3PorVolverAMedir"/>). Las medidas sin versión son de BeatTag 1.10 o anterior: su
+    /// sonoridad sigue valiendo, salvo la de los archivos mono (ver <see cref="MonoPorVolverAMedir"/>).
     /// </summary>
-    public const int VersionActual = 2;
+    public const int VersionActual = 3;
 
     /// <summary>
     /// Un pico de muestra a partir de aquí es el tope del decodificador (16 bits): la señal estaba
@@ -340,7 +341,27 @@ public sealed class LoudnessScanner
     }
 
     /// <summary>La regla de <see cref="MonoPorVolverAMedir"/>: un mono medido antes de la versión 2.</summary>
-    internal static bool MonoSinDoble(int? version, int canales) => canales == 1 && (version ?? 1) < VersionActual;
+    internal static bool MonoSinDoble(int? version, int canales) => canales == 1 && (version ?? 1) < 2;
+
+    /// <summary>Los MP3 se miden con NLayer y no con el códec de Windows. Se cambia solo en las pruebas.</summary>
+    internal bool FueraDeWindows { get; set; } = !OperatingSystem.IsWindows();
+
+    /// <summary>
+    /// Los MP3 que hay que volver a medir fuera de Windows: su medida es anterior a la versión 3, cuando
+    /// NLayer añadía picos falsos a algunos (ver AudioSamples.DescompresorMp3) y se quedaban sin aumentar
+    /// por un margen que sí tenían. Sin decodificarlos no se sabe a cuáles, así que se miden todos, una
+    /// vez. En Windows no hay ninguno.
+    /// </summary>
+    public HashSet<string> Mp3PorVolverAMedir(IEnumerable<string> rutas)
+    {
+        var r = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!FueraDeWindows) return r;
+        lock (_lock)
+            foreach (var ruta in rutas)
+                if (Path.GetExtension(ruta).Equals(".mp3", StringComparison.OrdinalIgnoreCase)
+                    && _map.TryGetValue(ruta, out var e) && (e.V ?? 1) < 3) r.Add(ruta);
+        return r;
+    }
 
     private static double? Finito(double? v) => v is { } x && double.IsFinite(x) ? x : null;
 
@@ -358,7 +379,7 @@ public sealed class LoudnessScanner
             // Decodifica a float -1..1. Va por AudioSamples y no por AudioFileReader directamente
             // para que también funcione fuera de Windows: NAudio decodifica MP3 con códecs del
             // sistema, y en macOS no los hay.
-            var reader = AudioSamples.Abrir(path, out var recurso);
+            var reader = AudioSamples.Abrir(path, out var recurso, ct);
             using var _ = recurso;
             var fmt = reader.WaveFormat;
             var meter = new LoudnessMeter(fmt.SampleRate, fmt.Channels);
@@ -378,16 +399,23 @@ public sealed class LoudnessScanner
             }
 
             var r = meter.GetResult();
-            if (!r.Ok) return r;   // silencio: se devuelve pero no se cachea
+            if (!r.Ok)   // se devuelve pero no se cachea
+            {
+                _log?.Err($"Volumen: '{Path.GetFileName(path)}' no se puede medir: está en silencio o es demasiado corta");
+                return r;
+            }
             r = r with { TruePeakDb = Finito(picoReal.Db) };
 
             if (Stat(path, out var m, out var s))
             {
                 lock (_lock)
                 {
-                    // La ganancia que BeatTag ya le había aplicado sigue valiendo si el audio es el mismo.
+                    // La ganancia que BeatTag ya le había aplicado sigue valiendo si el audio es el mismo:
+                    // lo dice el nivel, o que el archivo no se haya tocado desde la medida anterior (lo que
+                    // ha cambiado entonces es cómo se decodifica).
                     var g = _map.TryGetValue(path, out var anterior)
                         ? GananciaTrasMedir(anterior.G, anterior.V, anterior.Lufs, r.Lufs, fmt.Channels)
+                          ?? (anterior.M == m && anterior.S == s ? anterior.G : null)
                         : null;
                     _map[path] = new Entry { M = m, S = s, Lufs = r.Lufs, Peak = r.PeakDb, T = r.TruePeakDb, V = VersionActual, G = g };
                     _dirty = true;
@@ -399,7 +427,11 @@ public sealed class LoudnessScanner
         catch (OperationCanceledException) { throw; }
         catch (Exception e)
         {
-            _log?.Detail($"    sonoridad: no se pudo medir '{Path.GetFileName(path)}': {e.Message}");
+            // A la vista, porque la pestaña remite al registro para saber cuáles son. Las de un formato que
+            // este sistema no lee ya las cuenta aparte, y una a una llenarían el registro.
+            var texto = $"Volumen: no se pudo medir '{Path.GetFileName(path)}': {e.Message}";
+            if (EspectroScanner.Analizable(path)) _log?.Err(texto);
+            else _log?.Detail(texto);
             return null;
         }
     }
@@ -589,6 +621,28 @@ public sealed class LoudnessScanner
             _map[destino] = e;
             _dirty = true;
             return true;
+        }
+    }
+
+    /// <summary>
+    /// El mismo archivo se conocía por dos rutas (la de un enlace de carpeta, <paramref name="origen"/>) y ya solo
+    /// cuenta <paramref name="destino"/>: se queda su medida si vale y, si no, la otra. La ganancia aplicada, aunque
+    /// solo la supiera una: sin ella, el nivel ya ajustado contaría como el original al volver a medir.
+    /// </summary>
+    public void Juntar(string origen, string destino)
+    {
+        var vale = Get(destino) != null;
+        lock (_lock)
+        {
+            if (!_map.Remove(origen, out var e)) return;
+            if (_map.TryGetValue(destino, out var suya))
+            {
+                var g = suya.G ?? e.G;
+                if (vale) e = suya;
+                e.G = g;
+            }
+            _map[destino] = e;
+            _dirty = true;
         }
     }
 

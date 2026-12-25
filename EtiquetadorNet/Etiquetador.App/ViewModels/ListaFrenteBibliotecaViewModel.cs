@@ -49,6 +49,8 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
         // Seguir o dejar de seguir desde Pendientes, o «Actualizar todas», cambian lo que hay que
         // enseñar de la lista abierta aquí: el botón, la casilla «Solo nuevas» y la columna Novedad.
         Seguimiento.SeguidasCambiadas += AlCambiarSeguidas;
+        engine.Library.Changed += () => _ = SinEsperar.Lanzar(() => PonerAlDiaAsync(),
+            e => _engine.Logger.Error($"{Etiqueta}: fallo al poner al día la lista con la biblioteca", e));
     }
 
     /// <summary>
@@ -108,6 +110,15 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
     /// </summary>
     protected async Task<int> CruzarAsync(IReadOnlyList<ChartTrack> lista, CancellationToken ct)
     {
+        // Con el turno de PonerAlDiaAsync: si la biblioteca cambia a mitad, ese aviso espera y se aplica a
+        // la lista nueva. Sin él, se atendía con la tabla aún vacía y quedaban las rutas de antes.
+        await _turnoAlDia.WaitAsync(ct);
+        try { return await CruzarConTurnoAsync(lista, ct); }
+        finally { _turnoAlDia.Release(); }
+    }
+
+    private async Task<int> CruzarConTurnoAsync(IReadOnlyList<ChartTrack> lista, CancellationToken ct)
+    {
         // La instantánea se toma aquí, en el hilo de la interfaz: es el único que toca la colección
         // de la biblioteca. Copiar las referencias es inmediato; lo caro va dentro de Task.Run.
         var canciones = _engine.Library.Tracks.ToList();
@@ -147,6 +158,77 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
         Resumen = TextoResumen(tengo, Rows.Count);
         _ = RellenarDuracionesAsync(Rows.ToList());
         return tengo;
+    }
+
+    /// <summary>Hay biblioteca con la que comparar. Sin escanear o vacía, toda la lista pasaría a «No disponible».</summary>
+    private bool HayBiblioteca => _engine.Library.IsScanned && _engine.Library.Tracks.Count > 0;
+
+    private readonly SemaphoreSlim _turnoAlDia = new(1, 1);
+
+    /// <summary>
+    /// Vuelve a buscar en la biblioteca de ahora el archivo de cada fila de la lista abierta. Las rutas se
+    /// guardaban al cargarla: si después se renombraba o movía un archivo, el M3U8 llevaba la ruta que ya
+    /// no existe y decía que se había guardado bien, y lo que llegaba seguía como «No disponible».
+    ///
+    /// Se cambia la ruta de las filas que hay, sin rehacerlas: se conservan la selección y la columna
+    /// Novedad. Si la biblioteca no ha cambiado, el índice se reutiliza.
+    /// </summary>
+    internal async Task PonerAlDiaAsync(CancellationToken ct = default)
+    {
+        // Por turnos: una vuelta empezada antes no puede pisar lo que ha puesto otra más reciente.
+        await _turnoAlDia.WaitAsync(ct);
+        try
+        {
+            if (Rows.Count == 0 || !HayBiblioteca) return;
+            var filas = Rows.ToList();
+            var canciones = _engine.Library.Tracks.ToList();
+            var indice = (await IndiceBibliotecaCompartido.De(_engine.Library).ObtenerAsync(canciones, ct)).Indice;
+            var rutas = await Task.Run(() => filas.Select(f => indice.Buscar(f.Artist, f.Title)).ToList(), ct);
+            ct.ThrowIfCancellationRequested();
+
+            if (Rows.Count == 0 || !filas.Where((f, i) => f.FilePath != rutas[i]).Any()) return;   // sin filas: se ha cambiado de fuente mientras tanto
+            var antes = TextoRecuento();
+            for (var i = 0; i < filas.Count; i++) filas[i].FilePath = rutas[i];
+            Resumen = TextoResumen(Rows.Count(r => r.Tengo), Rows.Count);
+            // El recuento que se dejó en el estado al cargarla, si sigue ahí: en Tendencias no hay otro a la vista.
+            Status = Status.Replace(antes, TextoRecuento(), StringComparison.Ordinal);
+            if (RowsView.Filter != null) AplicarFiltro();
+        }
+        finally { _turnoAlDia.Release(); }
+    }
+
+    /// <summary>«49 de 50 en la biblioteca (98 %). Falta 1.», como lo escriben en el estado las tres páginas.</summary>
+    private string TextoRecuento()
+    {
+        var tengo = Rows.Count(r => r.Tengo);
+        return $"{TextoResumen(tengo, Rows.Count)}. {TextoFaltan(Rows.Count - tengo)}";
+    }
+
+    /// <summary>
+    /// Pone al día la lista antes de actuar sobre ella. No basta con hacerlo al cambiar la biblioteca: el
+    /// Editor renombra sin avisar a nadie. La página queda ocupada mientras tanto, para que no se cargue
+    /// otra lista a mitad, y «Cancelar» (también al cerrar la ventana) impide que la acción empiece. False
+    /// si ya había algo en marcha, se ha cancelado o no se ha podido.
+    /// </summary>
+    private async Task<bool> PrepararAccionAsync()
+    {
+        if (IsBusy) { Status = "Espera a que termine el proceso en curso."; return false; }
+        var cts = _ctsCopia = new CancellationTokenSource();
+        IsBusy = true;
+        try { await PonerAlDiaAsync(cts.Token); return true; }
+        catch (OperationCanceledException) { Status = "Cancelado: no se ha hecho nada."; return false; }
+        catch (Exception e)
+        {
+            Status = "No se ha podido cruzar la lista con la biblioteca: " + e.Message;
+            _engine.Logger.Error($"{Etiqueta}: fallo al poner al día la lista con la biblioteca", e);
+            return false;
+        }
+        finally
+        {
+            IsBusy = false;
+            _ctsCopia = null;
+            cts.Dispose();
+        }
     }
 
     /// <summary>«49 de 50 en la biblioteca (98 %)». Sin adjetivo que concordar: vale igual con una canción que con cien.</summary>
@@ -196,7 +278,8 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
     /// lo tenías. Para preparar una sesión eso es justo lo contrario de lo que hace falta saber,
     /// porque el día que lo busques no vas a tener más que la voz.
     ///
-    /// Los remixes, bootlegs y ediciones SÍ cuentan: siguen siendo la canción y se pueden pinchar.
+    /// Los remixes, bootlegs y ediciones SÍ cuentan: siguen siendo la canción y se pueden pinchar. Salvo
+    /// si la lista pide un remix: entonces solo cuenta ese (ver <see cref="IndiceBiblioteca.Buscar(string, string)"/>).
     /// </summary>
     internal static bool NoCuentaComoTenerla(Track t)
         => Identificacion.EsAcapella(t.FilePath)
@@ -227,22 +310,37 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
     /// Guarda como lista M3U8 las canciones de la lista que ya tienes, en su orden. Sirve para
     /// abrirla directamente en rekordbox o Engine sin tener que copiar archivos.
     /// </summary>
-    public string ExportarM3u(string destino)
+    public async Task<string> ExportarM3uAsync(string destino)
     {
+        if (!await PrepararAccionAsync()) return "ocupada";
         var tengo = Rows.Where(r => r.Tengo).OrderBy(r => r.Position).ToList();
         if (tengo.Count == 0) { Status = "Ninguna de esta lista está en la biblioteca."; return "vacio"; }
         return EscribirM3u(destino, tengo.Select(r => new PlaylistItem(r.FilePath, r.Artist, r.Title, 0)).ToList(), "");
     }
 
     /// <summary>
-    /// Como <see cref="ExportarM3u"/>, pero en el orden para mezclar (<see cref="OrdenarParaMezclarCommand"/>)
-    /// en vez de en el de la lista, y con la duración de cada archivo.
+    /// Como <see cref="ExportarM3uAsync"/>, pero en el orden para mezclar (<see cref="OrdenarParaMezclarCommand"/>)
+    /// en vez de en el de la lista, y con la duración de cada archivo. Los que han salido de la biblioteca
+    /// con esa ruta desde que se ordenó se apartan y se dice cuántos son: el programa de DJ no los encontraría.
     /// </summary>
     public string ExportarOrdenM3u(string destino)
     {
         if (PasosMezcla.Count == 0) { Status = "Pulsa antes «Ordenar para mezclar»."; return "vacio"; }
-        var items = PasosMezcla.Select(p => new PlaylistItem(p.FilePath, p.Artist, p.Title, p.Paso.Track.DurationSeconds)).ToList();
-        return EscribirM3u(destino, items, " en el orden para mezclar");
+        var pasos = PasosMezcla.ToList();
+        if (HayBiblioteca)
+        {
+            var enBiblioteca = _engine.Library.Tracks.Select(t => t.FilePath).ToHashSet(ComparadorRutas.Instancia);
+            pasos.RemoveAll(p => !enBiblioteca.Contains(p.FilePath));
+        }
+        var fuera = PasosMezcla.Count - pasos.Count;
+        const string rehacer = " Pulsa «Ordenar para mezclar» para rehacer el orden.";
+        if (pasos.Count == 0) { Status = "Los archivos de este orden se han movido, renombrado o retirado de la biblioteca: no hay nada que guardar." + rehacer; return "vacio"; }
+        var items = pasos.Select(p => new PlaylistItem(p.FilePath, p.Artist, p.Title, p.Paso.Track.DurationSeconds)).ToList();
+        var err = EscribirM3u(destino, items, " en el orden para mezclar");
+        if (err.Length == 0 && fuera > 0)
+            Status += (fuera == 1 ? ". 1 se ha quedado fuera porque su archivo se ha movido, renombrado o retirado de la biblioteca."
+                                  : $". {fuera} se han quedado fuera porque sus archivos se han movido, renombrado o retirado de la biblioteca.") + rehacer;
+        return err;
     }
 
     private string EscribirM3u(string destino, IReadOnlyList<PlaylistItem> items, string comoVa)
@@ -257,7 +355,7 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
     /// <summary>Copia a una carpeta las canciones de la lista que ya tienes (no las mueve).</summary>
     public async Task CopyToFolderAsync(string destino)
     {
-        if (IsBusy) return;
+        if (!await PrepararAccionAsync()) return;
         // Cada archivo, una sola vez y con su mejor posición. Si dos filas de la lista apuntan al mismo
         // archivo, copiarlo dos veces con prefijos distintos solo llena el USB de repetidas: es lo que
         // pasaba con los títulos en alfabetos no latinos, que casaban todos con el mismo archivo.
@@ -292,7 +390,10 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
         }
     }
 
-    /// <summary>La copia a una carpeta en marcha, para que «Cancelar» (y el cierre de la ventana) la detengan.</summary>
+    /// <summary>
+    /// La copia a una carpeta en marcha, o la acción que se está preparando, para que «Cancelar» (y el cierre
+    /// de la ventana) la detengan. Aparte de <see cref="_cts"/>: en Novedades la búsqueda sigue mientras tanto.
+    /// </summary>
     private CancellationTokenSource? _ctsCopia;
 
     /// <summary>Lo que dejó la copia a una carpeta.</summary>
@@ -350,7 +451,7 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
         return new ResultadoCopia(ok, skip, err, false);
     }
 
-    /// <summary>Detiene lo que esté en marcha en la página: la búsqueda y la copia a una carpeta.</summary>
+    /// <summary>Detiene lo que esté en marcha en la página: la búsqueda, la copia a una carpeta o lo que se esté preparando.</summary>
     [RelayCommand]
     private void Cancel()
     {
@@ -409,9 +510,9 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
     /// <paramref name="todasLasQueFaltan"/>, todas las de la lista. Las que ya están en la biblioteca
     /// no se añaden: no hay nada que conseguir.
     /// </summary>
-    public void AnadirAPendientes(IEnumerable<TrendRow> elegidas, bool todasLasQueFaltan)
+    public async Task AnadirAPendientesAsync(IEnumerable<TrendRow> elegidas, bool todasLasQueFaltan)
     {
-        if (IsBusy) { Status = "Espera a que termine el proceso en curso."; return; }
+        if (!await PrepararAccionAsync()) return;
         if (Rows.Count == 0) { Status = "Carga antes una lista."; return; }
         // Con la biblioteca sin escanear (se canceló o falló el escaneo) todas salen como que faltan, y
         // al escanear se tacharían de golpe con la fecha de hoy. Lo mismo que en la página Pendientes.
@@ -660,7 +761,7 @@ public abstract partial class ListaFrenteBibliotecaViewModel : ViewModelBase, IE
 
     private async Task OrdenarAsync(string? rutaPrimera)
     {
-        if (IsBusy) { Status = "Espera a que termine el proceso en curso."; return; }
+        if (!await PrepararAccionAsync()) return;
         if (Rows.Count == 0) { Status = "Carga antes una lista."; return; }
         if (!Rows.Any(r => r.Tengo)) { Status = "Ninguna canción de esta lista está en la biblioteca: no hay nada que ordenar."; return; }
 
@@ -858,9 +959,9 @@ public sealed class PasoListaFila : IFilaConArchivo
 }
 
 /// <summary>
-/// La biblioteca vista desde una lista de fuera: para cada pareja (artista, título) normalizada, la
-/// mejor copia que tienes. Se indexa tanto por las etiquetas como por el nombre del archivo, porque en
-/// material de DJ las etiquetas no siempre están.
+/// La biblioteca vista desde una lista de fuera: para cada pareja (artista, título) normalizada, las
+/// copias que tienes, la mejor primero. Se indexa tanto por las etiquetas como por el nombre del
+/// archivo, porque en material de DJ las etiquetas no siempre están.
 ///
 /// Cada canción entra bajo TODOS los artistas de su crédito, y una fila de la lista casa si casa
 /// cualquiera de los suyos. Antes solo contaba el primero, y el orden no es el mismo en todas partes:
@@ -870,7 +971,13 @@ public sealed class PasoListaFila : IFilaConArchivo
 /// </summary>
 public sealed class IndiceBiblioteca
 {
-    private readonly Dictionary<string, (string Ruta, int Orden)> _mejor;
+    /// <param name="Orden">Según <see cref="PrioridadVersion"/>: menor, antes se quiere.</param>
+    /// <param name="Remixes">Los remixes que nombra, como los escribe <see cref="RemixesDe"/>.</param>
+    private sealed record Copia(string Ruta, int Orden, IReadOnlyList<string> Remixes);
+
+    private static readonly int OrdenRemix = PrioridadVersion.Orden(TipoVersion.Remix);
+
+    private readonly Dictionary<string, List<Copia>> _copias;
 
     /// <summary>Canciones recorridas, contadas también las que no cuentan como tenerla.</summary>
     public int Canciones { get; }
@@ -878,30 +985,27 @@ public sealed class IndiceBiblioteca
     /// <summary>Acapellas y mezclas de varios temas: están, pero no cuentan como tener la canción.</summary>
     public int Apartadas { get; }
 
-    /// <summary>Veces que una copia mejor sustituyó a otra ya indexada bajo la misma clave.</summary>
+    /// <summary>Veces que una copia mejor se puso por delante de otra ya indexada bajo la misma clave.</summary>
     public int Mejoras { get; }
 
-    public int Claves => _mejor.Count;
+    public int Claves => _copias.Count;
 
-    private IndiceBiblioteca(Dictionary<string, (string Ruta, int Orden)> mejor, int canciones, int apartadas, int mejoras)
+    private IndiceBiblioteca(Dictionary<string, List<Copia>> copias, int canciones, int apartadas, int mejoras)
     {
-        _mejor = mejor;
+        _copias = copias;
         Canciones = canciones;
         Apartadas = apartadas;
         Mejoras = mejoras;
     }
 
     /// <summary>
-    /// Recorre la biblioteca y se queda, bajo cada clave, con la copia que antes se quiere pinchar
-    /// (<see cref="PrioridadVersion"/>). Es lo caro: cada canción pasa por la lectura del nombre y por
-    /// la limpieza de títulos. Se llama fuera del hilo de la interfaz.
+    /// Recorre la biblioteca y ordena, bajo cada clave, las copias según cuál se quiere pinchar antes
+    /// (<see cref="PrioridadVersion"/>); a igualdad, la primera del escaneo. Es lo caro: cada canción
+    /// pasa por la lectura del nombre y por la limpieza de títulos. Se llama fuera del hilo de la interfaz.
     /// </summary>
     public static IndiceBiblioteca Construir(IReadOnlyList<Track> canciones)
     {
-        // Se guarda también CON QUÉ prioridad entró cada ruta, para poder cambiarla si aparece una
-        // copia mejor. Antes se usaba TryAdd, que se queda con la primera que aparezca en el
-        // escaneo: puro azar del orden de las carpetas.
-        var mejor = new Dictionary<string, (string Ruta, int Orden)>(StringComparer.Ordinal);
+        var copias = new Dictionary<string, List<Copia>>(StringComparer.Ordinal);
         int apartadas = 0, mejoras = 0;
         var claves = new HashSet<string>(StringComparer.Ordinal);
 
@@ -911,43 +1015,171 @@ public sealed class IndiceBiblioteca
 
             // Las claves de las etiquetas y las del nombre suelen repetirse: una vez por canción basta.
             claves.Clear();
+            var remixes = new List<string>();
+            // Un remix entra también con la clave del título entero, para una lista que escriba
+            // «X Remix» sin paréntesis ni guion, y para preferirlo si la lista nombra justo ese.
+            void Indexar(string artistas, string titulo, List<string> deEste)
+            {
+                claves.UnionWith(ConArtistas(artistas, titulo));
+                if (deEste.Count > 0) claves.UnionWith(ConArtistas(artistas, ClaveEntera(titulo, deEste)));
+                remixes.AddRange(deEste);
+            }
+
             if (!string.IsNullOrEmpty(t.Artist) && !string.IsNullOrEmpty(t.Title))
-                claves.UnionWith(ClavesDe(t.Artist, t.Title));
+            {
+                var titulo = VersionEntreParentesis(t.Title);
+                Indexar(t.Artist, ClaveLimpia(titulo), RemixesDe(titulo, t.Artist));
+            }
+            var orden = PrioridadVersion.OrdenDe(t.FileName);
             var pr = Core.Pipeline.FileNameParser.Parse(t.FileName);
+            var delNombre = new List<string>();
+            if (orden == OrdenRemix || MezclaOEdicion.IsMatch(t.FileName))
+            {
+                // Sin la marca del pool: «[DJ Tools VIP]» no dice que sea la versión VIP.
+                var nombre = TextUtils.Rx(Descriptors.PoolRe).Replace(Path.GetFileNameWithoutExtension(t.FileName), " ");
+                delNombre = RemixesDe(VersionEntreParentesis(nombre), pr.FnArtist);
+                // El remix va suelto entre otras palabras («… Tiesto Remix [pool]»): el autor es alguna de ellas.
+                if (orden == OrdenRemix && !delNombre.Any(EsRemix))
+                    remixes.AddRange(RemixesDe("(" + TextUtils.Rx(@"[()\[\]]").Replace(nombre, " ") + ")", pr.FnArtist));
+            }
             if (pr.FnArtist.Length > 0 && pr.QTitle.Length > 0)
-                claves.UnionWith(ClavesDe(pr.FnArtist, pr.QTitle));
+            {
+                Indexar(pr.FnArtist, ClaveTitulo(pr.QTitle), delNombre);
+                // Y el título tal cual, si QTitle se ha llevado algo más que un paréntesis: de «Loca Remix»
+                // y «Dirty Diana» solo deja «Loca» y «Diana».
+                if (TextUtils.Rx(@"\s*\([^)]*\)").Replace(pr.FnTitle, "") != pr.QTitle)
+                    claves.UnionWith(ConArtistas(pr.FnArtist, ClaveTitulo(pr.FnTitle)));
+            }
             if (claves.Count == 0) continue;
 
-            var orden = PrioridadVersion.OrdenDe(t.FileName);
+            var copia = new Copia(t.FilePath, remixes.Any(EsRemix) ? OrdenRemix : orden, remixes);
             foreach (var clave in claves)
             {
-                if (mejor.TryGetValue(clave, out var actual))
-                {
-                    if (orden >= actual.Orden) continue;   // la que ya había es igual de buena o mejor
-                    mejoras++;
-                }
-                mejor[clave] = (t.FilePath, orden);
+                if (!copias.TryGetValue(clave, out var lista)) copias[clave] = lista = new List<Copia>(1);
+                var i = lista.FindIndex(c => c.Orden > copia.Orden);
+                if (i == 0) mejoras++;
+                lista.Insert(i < 0 ? lista.Count : i, copia);
             }
         }
-        return new IndiceBiblioteca(mejor, canciones.Count, apartadas, mejoras);
+        return new IndiceBiblioteca(copias, canciones.Count, apartadas, mejoras);
     }
 
     /// <summary>
     /// La ruta de la mejor copia de esa canción, o "" si no la tienes. Si la fila trae varios artistas,
     /// casa con cualquiera de ellos, y entre las copias que encuentre se queda con la mejor versión.
+    ///
+    /// Si el título nombra un remix, entre paréntesis o tras un guion, solo vale una copia que sea ese
+    /// remix (ver <see cref="EsEseRemix"/>), y entre varias, la que se llama igual: teniendo solo la
+    /// original, el remix falta. Al revés no: a una lista que pide la canción le vale un remix, y se
+    /// prefiere la original si también está.
     /// </summary>
-    public string Buscar(string? artistas, string? titulo)
+    public string Buscar(string? artistas, string? titulo) => Buscar(artistas, titulo, Array.Empty<string>());
+
+    /// <param name="excluidas">Archivos que no valen aunque casen (los descartados de una pendiente).</param>
+    public string Buscar(string? artistas, string? titulo, IReadOnlyCollection<string> excluidas)
     {
-        string? ruta = null;
-        var orden = int.MaxValue;
-        foreach (var clave in ClavesDe(artistas, titulo))
-            if (_mejor.TryGetValue(clave, out var x) && x.Orden < orden) { ruta = x.Ruta; orden = x.Orden; }
-        return ruta ?? "";
+        var t = VersionEntreParentesis(titulo);
+        var clave = ClaveLimpia(t);
+        var remixes = RemixesDe(t, artistas);
+        Copia? mejor = null;
+        void Mirar(string claveTitulo, Func<Copia, bool> vale)
+        {
+            foreach (var k in ConArtistas(artistas, claveTitulo))
+                if (_copias.TryGetValue(k, out var lista)
+                    && lista.Find(c => vale(c) && !excluidas.Contains(c.Ruta, StringComparer.OrdinalIgnoreCase)) is { } c
+                    && (mejor == null || c.Orden < mejor.Orden)) mejor = c;
+        }
+        // Primero, ese mismo: con «Remix» a secas vale cualquiera, pero si está «(Remix)» es ese el que se
+        // pide. Encuentra también «X Remix», escrito sin paréntesis ni guion en la etiqueta.
+        if (remixes.Count > 0) Mirar(ClaveEntera(clave, remixes), _ => true);
+        Mirar(clave, c => remixes.All(r => EsEseRemix(c, r)));
+        return mejor?.Ruta ?? "";
+    }
+
+    private static bool EsRemix(string version) => PrioridadVersion.De(version) == TipoVersion.Remix;
+
+    /// <summary>
+    /// ¿Es esa copia el remix que pide la lista? «Remix» a secas vale con cualquiera: exigir lo mismo
+    /// dejaría fuera «(Ozuna Remix)» cuando Spotify escribe «- Remix». Si nombra a alguien, tiene que ser
+    /// de quien dice, llame a la suya remix, mix, rework o flip, y si pide un VIP, un Dub o un Bootleg, tiene
+    /// que serlo, aunque la copia lo diga en otro paréntesis: «(Igor Frank Remix) [Dub Mix]».
+    /// </summary>
+    private static bool EsEseRemix(Copia copia, string pedido)
+    {
+        var autor = Autor(pedido).ToHashSet();
+        if (autor.Count == 0 && copia.Orden != OrdenRemix) return false;
+        var clase = pedido.Split(' ').Where(p => p is not ("remix" or "rmx") && EsRemix(p) && (autor.Count == 0 || p is "dub" or "vip" or "bootleg")).ToHashSet();
+        var suyas = copia.Remixes.Where(r => EsRemix(r) || !EsRemix(pedido) || r.Split(' ').Contains("mix")).Select(r => r.Split(' ')).ToList();
+        return (autor.Count == 0 || suyas.Any(autor.IsSubsetOf)) && clase.IsSubsetOf(suyas.SelectMany(r => r));
+    }
+
+    private static readonly Regex Invitados = new(@"\b(?:feat|ft|featuring|with|con)\b.*$", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Lo que acompaña a «Remix», «Mix» o «Edit» sin decir de quién es, además de las genéricas de
+    /// <see cref="RemixParser"/>. Los géneros y los países son los que nombran una edición, como «Club Mix»
+    /// o «UK Edit». MEDIDO en 8.983 títulos de listas públicas: 578 llevan un «… Mix» o «… Edit» con palabras
+    /// propias, y en 102 de ellos no hay más que estas.
+    /// </summary>
+    private static readonly HashSet<string> NoSonElAutor = new(StringComparer.Ordinal)
+    {
+        "x", "y", "n", "and", "vs", "by", "de", "del", "el", "la", "los", "las", "s", "re",
+        "oficial", "extendido", "extendida", "deluxe", "mixed", "cut", "full", "long", "length", "maxi", "inch",
+        "video", "vocal", "airplay", "alternate", "classic",
+        "uk", "us", "usa", "u", "k",   // «U.S.» llega ya partido en letras
+        "dance", "house", "disco", "techno", "trance", "deep", "tribal", "party",
+    };
+
+    /// <summary>
+    /// Las palabras que dicen de quién es una versión: «tiesto extended remix» → «tiesto». Un número suelto
+    /// no lo dice: es el año, el BPM o las pulgadas.
+    /// </summary>
+    private static IEnumerable<string> Autor(string version)
+        => Invitados.Replace(version, "").Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(p => !RemixParser.EsGenerica(p) && !NoSonElAutor.Contains(p) && !EsRemix(p) && !p.All(char.IsDigit));
+
+    private static readonly Regex MezclaOEdicion = new(@"\b(?:mix|edit|remixed)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // «Axwell Radio Edit» es la edición de Axwell. VersionesDelTitulo quita «Radio Edit», que a secas no
+    // cambia la canción, y con ello se iba el autor.
+    private static readonly Regex EdicionConAutor = new(
+        @"(?<!\b(?:remix|rmx)\s+)\b(?:radio|album|single|main|original)\s+(?=(?:mix|edit)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Los remixes que nombra un título ya preparado: «No Te Hagas (Tiësto Remix)» → «tiesto remix».
+    /// También «(Boris Dlugosch Mix)» y «(Axwell Radio Edit)», si las firma alguien que no es el artista de
+    /// la canción: «(Extended Mix)», «(Vocal Mix)» o la «(Klaas Radio Edit)» de Klaas no son un remix.
+    /// </summary>
+    private static List<string> RemixesDe(string titulo, string? artistas)
+    {
+        if (titulo.IndexOfAny(new[] { '(', '[' }) < 0) return new List<string>();
+        return NovedadesDeezer.VersionesDelTitulo(EdicionConAutor.Replace(titulo, "")).Where(v =>
+        {
+            if (EsRemix(v)) return true;
+            if (!MezclaOEdicion.IsMatch(v)) return false;
+            var propios = string.Concat(ClavesArtista(artistas));
+            return Autor(v).Any(p => !propios.Contains(p, StringComparison.Ordinal));
+        }).ToList();
     }
 
     /// <summary>
-    /// Las claves «artista|título» de un crédito, una por artista. Ninguna si el título o todos los
-    /// artistas se quedan en nada al normalizar: una clave a medias NUNCA casa.
+    /// Las claves «artista|título» de un crédito, una por artista: con las que Pendientes sabe si dos
+    /// entradas son la misma canción. La original y su remix no lo son; «X - Remix», «X (Remix)» y
+    /// «X Remix», sí.
+    /// </summary>
+    internal static IReadOnlyList<string> ClavesDe(string? artistas, string? titulo)
+    {
+        var t = VersionEntreParentesis(titulo);
+        return ConArtistas(artistas, ClaveEntera(ClaveLimpia(t), RemixesDe(t, artistas)));
+    }
+
+    /// <summary>La clave del título con el remix que nombra, que ya viene normalizado.</summary>
+    private static string ClaveEntera(string claveTitulo, List<string> remixes)
+        => claveTitulo.Length == 0 ? "" : claveTitulo + string.Concat(remixes.Select(r => Descriptors.CleanKeywords(r).Replace(" ", "")));
+
+    /// <summary>
+    /// Una clave por artista. Ninguna si el título o todos los artistas se quedan en nada al normalizar:
+    /// una clave a medias NUNCA casa.
     ///
     /// Visto al revisar Tendencias con países de alfabetos no latinos: la normalización de siempre solo
     /// conserva a-z y 0-9, así que un título en hangul o en cirílico quedaba en "" y todas esas filas
@@ -955,16 +1187,10 @@ public sealed class IndiceBiblioteca
     /// y «Crear carpeta» lo copiaba decenas de veces. Ahora se normaliza con <see cref="TextUtils.NkClave"/>,
     /// que conserva esas letras, y lo que aun así quede vacío no se indexa ni se busca.
     /// </summary>
-    internal static IReadOnlyList<string> ClavesDe(string? artistas, string? titulo)
-    {
-        var t = ClaveTitulo(titulo);
-        if (t.Length == 0) return Array.Empty<string>();
-        var a = ClavesArtista(artistas);
-        if (a.Count == 0) return Array.Empty<string>();
-        var salida = new List<string>(a.Count);
-        foreach (var x in a) salida.Add(x + "|" + t);
-        return salida;
-    }
+    private static IReadOnlyList<string> ConArtistas(string? artistas, string claveTitulo)
+        => claveTitulo.Length == 0
+            ? Array.Empty<string>()
+            : ClavesArtista(artistas).Select(a => a + "|" + claveTitulo).ToList();
 
     /// <summary>
     /// El título sin adornos ni versiones («Extended», «feat.»…), normalizado.
@@ -978,8 +1204,25 @@ public sealed class IndiceBiblioteca
     /// «Vol.», «Part» o «#», casi todos sesiones de Bizarrap escritas de varias formas («Vol. 57»,
     /// «#54», «Vol.066»). Por eso «Vol», «Volume», «Part» y «#» quedan igual y sin ceros delante.
     /// </summary>
-    internal static string ClaveTitulo(string? titulo)
-        => string.IsNullOrWhiteSpace(titulo) ? "" : TextUtils.NkClave(Descriptors.CleanKeywords(PegarNumeroDeSerie(titulo)));
+    internal static string ClaveTitulo(string? titulo) => ClaveLimpia(VersionEntreParentesis(titulo));
+
+    private static string ClaveLimpia(string titulo) => TextUtils.NkClave(Descriptors.CleanKeywords(titulo));
+
+    /// <summary>
+    /// El título con la versión entre paréntesis aunque venga tras un guion, que es como la escriben
+    /// Spotify y Deezer («De Lejitos - Remix», «Bohemian Rhapsody - Remastered 2011»), y con el número de
+    /// serie protegido. Sin esto, esas canciones salían como que faltan teniendo el archivo.
+    ///
+    /// Una segunda pasada si la primera ha cambiado algo: el catálogo encadena coletillas («- Remix - Radio
+    /// Edit») y cada pasada resuelve la última.
+    /// </summary>
+    private static string VersionEntreParentesis(string? titulo)
+    {
+        if (string.IsNullOrWhiteSpace(titulo)) return "";
+        var t = TextUtils.Rx(@"\bremixed\b", RegexOptions.IgnoreCase).Replace(PegarNumeroDeSerie(titulo), "Remix");   // «Remixed by X»
+        var una = Descriptors.CleanDbTitle(t, t);
+        return una == t ? una : Descriptors.CleanDbTitle(una, t);
+    }
 
     private static readonly Regex NumeroDeSerie = new(
         @"(?:\b(?:vol|volume|volumen|pt|part|parte)\.?\s*#?|#)\s*(\d{1,4})\b",
@@ -1055,9 +1298,9 @@ public sealed class IndiceBiblioteca
 }
 
 /// <summary>
-/// El índice de la biblioteca, compartido por Tendencias y Playlists y reutilizado mientras la
-/// biblioteca no cambie. Consultar tres países seguidos, o pegar varios enlaces, solo paga el índice
-/// la primera vez después de cada cambio, y siempre fuera del hilo de la interfaz.
+/// El índice de la biblioteca, compartido por Tendencias, Playlists, Novedades y Pendientes, y
+/// reutilizado mientras la biblioteca no cambie. Consultar tres países seguidos, o pegar varios enlaces,
+/// solo paga el índice la primera vez después de cada cambio, y siempre fuera del hilo de la interfaz.
 /// </summary>
 internal sealed class IndiceBibliotecaCompartido
 {
@@ -1084,17 +1327,16 @@ internal sealed class IndiceBibliotecaCompartido
         {
             var reloj = Stopwatch.StartNew();
             var firma = IndiceBiblioteca.FirmaDe(canciones);
+            // También mientras se construye: un cambio de la biblioteca lo piden a la vez todas las listas
+            // abiertas y Pendientes, y cada una hacía el suyo.
             lock (_cerrojo)
             {
                 if (_actual is { } a && a.Firma == firma) return new Resultado(a.Indice, true, reloj.ElapsedMilliseconds);
-            }
-            ct.ThrowIfCancellationRequested();
-            var indice = IndiceBiblioteca.Construir(canciones);
-            lock (_cerrojo)
-            {
+                ct.ThrowIfCancellationRequested();
+                var indice = IndiceBiblioteca.Construir(canciones);
                 _actual = (firma, indice);
                 Construcciones++;
+                return new Resultado(indice, false, reloj.ElapsedMilliseconds);
             }
-            return new Resultado(indice, false, reloj.ElapsedMilliseconds);
         }, ct);
 }

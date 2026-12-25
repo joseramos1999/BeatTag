@@ -412,7 +412,7 @@ public sealed class NovedadesDeezer
     /// «Acústico» → «acustico»). MEDIDO en la misma búsqueda: «Pinterest (Spanish)» se daba por
     /// publicada en «Pinterest (Portuguese)».
     /// </summary>
-    private static readonly Regex NombraVersion = new(
+    internal static readonly Regex NombraVersion = new(
         @"\b(?:remix(?:es)?|rmx|mix|edit|re ?edit|refix|rework|flip|bootleg|vip|dub|extended|live|en vivo|en directo|directo|unplugged|acoustic|acustic[oa]|version|versiones|sessions?|cover|mashup|blend|slowed|sped up|instrumental|acapella|a ?cappella|spanish|english|portuguese|french|italian|german|espanol|ingles|portugues|frances|italiano)\b",
         RegexOptions.CultureInvariant);
 
@@ -445,7 +445,8 @@ public sealed class NovedadesDeezer
         if (TrasGuion.Match(titulo) is { Success: true } cola) trozos.Add(cola.Groups[1].Value);
         foreach (var t in trozos)
         {
-            var k = Regex.Replace(TextUtils.ToAscii(t).ToLowerInvariant(), "[^a-z0-9]+", " ").Trim();
+            // Con las letras de otros alfabetos: «(Кравц Remix)» no es «(Remix)».
+            var k = Regex.Replace(TextUtils.RemoveDiacritics(TextUtils.AsciiSinPerderLetras(t)).ToLowerInvariant(), @"[^\p{L}\p{N}]+", " ").Trim();
             k = Regex.Replace(VersionNeutra.Replace(k, " "), @"\s+", " ").Trim();
             if (k.Length > 0 && NombraVersion.IsMatch(k)) salida.Add(k);
         }

@@ -19,7 +19,7 @@ public sealed record AiParse(string Artist, string Title, string Version, bool I
 public sealed record EstadoModelo(string Modelo, bool Disponible, string Motivo, IReadOnlyList<string> Instalados);
 
 /// <summary>
-/// IA local a través de Ollama (http://localhost:11434). No requiere clave ni conexión a internet.
+/// IA local a través de Ollama (http://127.0.0.1:11434). No requiere clave ni conexión a internet.
 ///
 /// Su cometido NO es identificar audio —de eso se encarga la huella acústica— sino LIMPIAR nombres de
 /// archivo contaminados (etiquetas de pool, BPM, tonalidad, nombres de editor) y convertirlos en una
@@ -30,7 +30,11 @@ public sealed record EstadoModelo(string Modelo, bool Disponible, string Motivo,
 /// </summary>
 public sealed class OllamaClient
 {
-    public const string DefaultHost = "http://localhost:11434";
+    /// <summary>
+    /// Con la dirección y no con «localhost»: Windows prueba antes IPv6, donde Ollama no escucha, y cada
+    /// conexión nueva perdía unos 2 s de los 3 que espera el sondeo.
+    /// </summary>
+    public const string DefaultHost = "http://127.0.0.1:11434";
     public const string DefaultModel = "llama3.2";
 
     private readonly ApiClient _api;
@@ -49,6 +53,12 @@ public sealed class OllamaClient
     /// </summary>
     public string MotivoBloqueo { get; private set; } = "";
 
+    /// <summary>
+    /// A la última llamada a <see cref="ParseAsync"/> no contestó nadie (desactivada, tiempo agotado o
+    /// error de Ollama): su null no significa que la IA no sepa qué canción es.
+    /// </summary>
+    public bool SinRespuesta { get; private set; }
+
     public int AiCalls { get; private set; }
     private string? _autoModel;
     private bool _probed;
@@ -65,6 +75,7 @@ public sealed class OllamaClient
     /// Cuántos fallos seguidos de <see cref="PedirJsonAsync"/> que no dependen de la canción (no hay
     /// conexión, tiempo agotado, el modelo no está, un error 5xx del servidor) bastan para dejar de
     /// preguntar un rato. Una respuesta 4xx distinta de 404 depende de la petición y no cuenta.
+    /// En <see cref="ParseAsync"/>, cuántos errores seguidos de Ollama bastan para desactivar la IA.
     /// </summary>
     public const int FallosSeguidosParaPausar = 3;
 
@@ -208,6 +219,7 @@ public sealed class OllamaClient
 
     public async Task<AiParse?> ParseAsync(string name, string tagA, string tagT, string model, CancellationToken ct = default)
     {
+        SinRespuesta = true;
         if (string.IsNullOrEmpty(name) || AiBlocked) return null;
 
         // Antes de la primera petición se confirma que Ollama está ahí, con un sondeo de 3 s. Sin esto, un
@@ -217,6 +229,8 @@ public sealed class OllamaClient
         {
             _probed = true;
             var ms = await ListModelsAsync(ct).ConfigureAwait(false);
+            // El sondeo devuelve null también si se cancela, y eso no es que Ollama no responda.
+            if (ct.IsCancellationRequested) { _probed = false; ct.ThrowIfCancellationRequested(); }
             if (ms is not { Count: > 0 })
             {
                 Bloquear(ms == null ? MotivoSinOllama() : MotivoSinModelos());
@@ -241,9 +255,13 @@ public sealed class OllamaClient
         var cached = _api.ReadCache(cacheKey);
         if (cached != null)
         {
+            SinRespuesta = false;
             if (cached.Length == 0) return null;
-            try { return FromNode(JsonNode.Parse(cached)); } catch { /* sigue a la IA */ }
+            try { return FromNode(JsonNode.Parse(cached)); } catch { SinRespuesta = true; /* sigue a la IA */ }
         }
+        // Al repetir una canción (AppEngine.ReanalizarAsync) se le acaba de preguntar por ella: si propuso
+        // algo, ya ha salido de la caché, y si no, volvería a tardar para decir lo mismo.
+        if (VigilanciaCache.Repitiendo) return null;
 
         var body = JsonSerializer.Serialize(new
         {
@@ -265,12 +283,19 @@ public sealed class OllamaClient
             {
                 var det = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 // 404 = el modelo no está descargado: es un fallo de configuración, no algo transitorio.
-                if ((int)resp.StatusCode == 404) Bloquear(MotivoNoDescargado(model, Array.Empty<string>()));
-                else _log?.Log($"        · IA local: error HTTP {(int)resp.StatusCode} · {Trim(det)}", LogKind.Err, fileOnly: true);
+                if ((int)resp.StatusCode == 404) { Bloquear(MotivoNoDescargado(model, Array.Empty<string>())); return null; }
+                _log?.Log($"        · IA local: error HTTP {(int)resp.StatusCode} · {Trim(det)}", LogKind.Err, fileOnly: true);
+                // Uno suelto puede ser de esta canción o de un mal momento. Si se repite es del modelo, y
+                // fallaría en todas: sin desactivarla, cada «Analizar» volvería a mirarlas una a una.
+                if (++_fallosSeguidos >= FallosSeguidosParaPausar)
+                    Bloquear($"La IA local da error una y otra vez con el modelo «{model}». Puede que no quepa en la memoria "
+                           + "del equipo: prueba con otro más pequeño en Ajustes.");
                 return null;
             }
             raw = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             _tiemposAgotadosSeguidos = 0;
+            _fallosSeguidos = 0;
+            SinRespuesta = false;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (OperationCanceledException)

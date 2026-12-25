@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Etiquetador.Core;
@@ -66,9 +65,10 @@ public sealed class IdentificationScanner
     /// tampoco es un final normal: sin distinguirlo, pulsar Cancelar terminaba anunciando
     /// «Comprobadas N…» como si hubiera acabado sola.
     /// </param>
+    /// <param name="SinAcoustId">Cuántas de las fallidas lo son porque AcoustID no respondió.</param>
     public readonly record struct Resumen(
         int Consultadas, int PorGratis, int PorPago, int ConsultasDePago, int Fallidas, string Error,
-        bool Cancelada = false);
+        bool Cancelada = false, int SinAcoustId = 0);
 
     /// <summary>
     /// Segundos que se envían a AudD. Doce bastan de sobra para reconocer un tema -Shazam se
@@ -136,6 +136,18 @@ public sealed class IdentificationScanner
     private readonly Logger? _log;
     private readonly ConcurrentDictionary<string, Entry> _cache = new(StringComparer.OrdinalIgnoreCase);
     private int _sucio;
+
+    // El reloj de guardado y el cierre pueden guardar a la vez, cada uno desde su hilo.
+    private readonly object _cerrojoGuardar = new();
+
+    // El archivo existe pero no se pudo leer ni apartar: guardar encima perdería lo que hay dentro.
+    private volatile bool _noSobrescribir;
+
+    // Lo olvidado o renombrado mientras tanto: al juntar con lo guardado no puede volver.
+    private readonly ConcurrentDictionary<string, byte> _quitadas = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>"" si se cargó con normalidad; si no, qué pasó con el archivo (apartado por ilegible, o bloqueado).</summary>
+    public string AvisoCarga { get; private set; } = "";
 
     // Puerta del motor gratuito: garantiza el hueco mínimo entre consultas pase lo que pase.
     private readonly SemaphoreSlim _turno = new(1, 1);
@@ -220,6 +232,8 @@ public sealed class IdentificationScanner
     {
         if (otraParte) force = true;   // pedir otro fragmento implica no hacer caso de lo guardado
 
+        if (await Task.Run(FaltaLoRespondido).ConfigureAwait(false) is { Length: > 0 } falta) return new Resumen(0, 0, 0, 0, 0, falta);
+
         var gratisOn = o.AcoustIdKey.Trim().Length > 0;
         var pagoOn = o.UsarPago && o.AuddToken.Trim().Length > 0 && o.MaxPago > 0;
 
@@ -267,7 +281,7 @@ public sealed class IdentificationScanner
                  + $" · gratuito={(gratisOn ? "AcoustID" : "no")}"
                  + $" · pago={(pagoOn ? $"AudD (máx. {o.MaxPago})" : "no")}");
 
-        int hechas = 0, porGratis = 0, porPago = 0, consultasPago = 0, fallidas = 0;
+        int hechas = 0, porGratis = 0, porPago = 0, consultasPago = 0, fallidas = 0, sinAcoustId = 0;
         var errorParada = "";
 
         using var parada = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -285,7 +299,7 @@ public sealed class IdentificationScanner
                     // --- 1) Motor gratuito ---
                     if (gratisOn)
                     {
-                        var g = await PorAcoustIdAsync(ruta, o.AcoustIdKey.Trim(), inicio, tk).ConfigureAwait(false);
+                        var (g, sinServicio) = await PorAcoustIdAsync(ruta, o.AcoustIdKey.Trim(), inicio, tk).ConfigureAwait(false);
                         if (g.Match != null)
                         {
                             Guardar(ruta, g.Match, pagoIntentado: false, inicio);
@@ -294,11 +308,15 @@ public sealed class IdentificationScanner
                             Avanzar(ruta);
                             return;
                         }
+                        if (g.Detener) { Detener(g.Error); return; }
                         if (g.Error.Length > 0)
                         {
-                            // Un fallo del gratuito no cancela nada: se sigue con el de pago si lo hay.
+                            // Si no se pudo leer el audio o calcular la huella, se sigue con el de pago si
+                            // lo hay. Si el que falla es AcoustID, no: se pagaría lo que reconocerá gratis
+                            // en cuanto vuelva. La canción queda como estaba, para la próxima pasada.
                             _log?.Detail($"    {nombre} · gratis: {g.Error}");
-                            if (!pagoOn)
+                            if (sinServicio) Interlocked.Increment(ref sinAcoustId);
+                            if (!pagoOn || sinServicio)
                             {
                                 Interlocked.Increment(ref fallidas);
                                 Avanzar(ruta);
@@ -349,13 +367,7 @@ public sealed class IdentificationScanner
                     }
                     finally { BorrarRecorte(fragmento.Ruta); }
 
-                    if (p.Detener)
-                    {
-                        if (Interlocked.CompareExchange(ref errorParada, p.Error, "") == "")
-                            _log?.Err("Identificación: " + p.Error + ". Se detiene la pasada.");
-                        parada.Cancel();
-                        return;
-                    }
+                    if (p.Detener) { Detener(p.Error); return; }
 
                     if (p.Error.Length > 0)
                     {
@@ -387,12 +399,21 @@ public sealed class IdentificationScanner
         var cancelada = ct.IsCancellationRequested;
 
         var res = new Resumen(hechas, porGratis, porPago, Math.Min(consultasPago, o.MaxPago), fallidas,
-                              errorParada, cancelada);
+                              errorParada, cancelada, sinAcoustId);
         _log?.Sum($"Identificación: {porGratis} por el gratuito · {porPago} por el de pago"
                 + $" · {res.ConsultasDePago} consultas de pago gastadas · {fallidas} con fallo"
+                + (sinAcoustId > 0 ? $" ({sinAcoustId} porque AcoustID no respondió)" : "")
                 + (cancelada ? " · CANCELADA por el usuario" : "")
                 + (errorParada.Length > 0 ? $" · detenida: {errorParada}" : ""));
         return res;
+
+        // Un fallo de la cuenta o de la clave se repetiría en todas las canciones.
+        void Detener(string error)
+        {
+            if (Interlocked.CompareExchange(ref errorParada, error, "") == "")
+                _log?.Err("Identificación: " + error + ". Se detiene la pasada.");
+            parada.Cancel();
+        }
 
         void Avanzar(string ruta)
         {
@@ -408,8 +429,10 @@ public sealed class IdentificationScanner
     /// La duración que se envía es la del tema ENTERO, no la del recorte. Comprobado ejecutando
     /// fpcalc: el «duration» que emite es siempre el del archivo, aunque solo analice los primeros
     /// segundos. Mandar la del recorte describiría mal lo que se envía.
+    ///
+    /// SinServicio: el error es que AcoustID no contesta, no de esta canción.
     /// </summary>
-    private async Task<RespuestaId> PorAcoustIdAsync(string ruta, string clave, double inicio, CancellationToken ct)
+    private async Task<(RespuestaId Respuesta, bool SinServicio)> PorAcoustIdAsync(string ruta, string clave, double inicio, CancellationToken ct)
     {
         AudioSamples.Recorte? recorte = null;
         try
@@ -420,20 +443,21 @@ public sealed class IdentificationScanner
 
             var fp = await _huellas.GetAsync(recorte.Value.Ruta, _http, ct).ConfigureAwait(false);
             if (fp is not FingerprintResult f || f.Fingerprint.Length == 0)
-                return new RespuestaId(null, "no se pudo calcular la huella");
+                return (new RespuestaId(null, "no se pudo calcular la huella"), false);
 
             await EsperarTurnoAsync(ct).ConfigureAwait(false);
 
-            var hit = await _acoustId.LookupAsync(recorte.Value.SegundosOriginal, f.Fingerprint, clave, ct)
-                                     .ConfigureAwait(false);
-            if (hit == null || hit.Title.Length == 0) return new RespuestaId(null);
+            var (hit, error, detener) = await _acoustId.LookupAsync(recorte.Value.SegundosOriginal, f.Fingerprint, clave, ct)
+                                                       .ConfigureAwait(false);
+            if (error.Length > 0) return (new RespuestaId(null, error, detener), error == AcoustIdProvider.NoResponde);
+            if (hit == null) return (new RespuestaId(null), false);
 
-            return new RespuestaId(new Identificado(hit.Artist, hit.Title, hit.Album, "AcoustID"));
+            return (new RespuestaId(new Identificado(hit.Artist, hit.Title, hit.Album, "AcoustID")), false);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception e)
         {
-            return new RespuestaId(null, "no se pudo leer el audio: " + e.Message);
+            return (new RespuestaId(null, "no se pudo leer el audio: " + e.Message), false);
         }
         finally
         {
@@ -494,6 +518,15 @@ public sealed class IdentificationScanner
         {
             var fi = new FileInfo(ruta);
             if (!fi.Exists) return;
+            // Lo que ya respondió el de pago no lo borra un «no» del gratuito: a AudD solo le llega lo que
+            // AcoustID no conoce, y volver a saberlo costaría otra consulta. Solo se anota el punto, para
+            // que «otro fragmento» siga avanzando.
+            if (id == null && !pagoIntentado && Vigente(ruta) is { P: true } pagada)
+            {
+                pagada.O = inicio;
+                Interlocked.Exchange(ref _sucio, 1);
+                return;
+            }
             _cache[ruta] = new Entry
             {
                 M = fi.LastWriteTimeUtc.Ticks,
@@ -511,30 +544,62 @@ public sealed class IdentificationScanner
         catch { /* si el archivo desapareció a mitad, no hay nada que guardar */ }
     }
 
+    /// <summary>Lee lo guardado y lo junta con lo que ya haya en memoria, que manda.</summary>
     private void Cargar()
     {
-        try
-        {
-            if (!File.Exists(_cacheFile)) return;
-            var d = JsonSerializer.Deserialize<Dictionary<string, Entry>>(File.ReadAllText(_cacheFile));
-            if (d == null) return;
-            foreach (var kv in d) _cache[kv.Key] = kv.Value;
-        }
-        catch { /* caché ilegible: se vuelve a preguntar */ }
+        var leido = ArchivoDatos.LeerJson<Dictionary<string, Entry>>(_cacheFile);
+        AvisoCarga = leido.Aviso;
+        if (leido.Datos != null)
+            foreach (var (ruta, e) in leido.Datos)
+                if (e != null && !_quitadas.ContainsKey(ruta)) _cache.TryAdd(ruta, e);
+        _noSobrescribir = leido.NoSobrescribir;
     }
 
-    public void Save()
+    /// <summary>
+    /// Por qué no se puede comprobar nada ahora, o "" si se puede: si lo ya respondido no se pudo leer al
+    /// arrancar ni se puede todavía, se volvería a preguntar, y a pagar, por todo, y lo nuevo tampoco se
+    /// podría guardar.
+    /// </summary>
+    public string FaltaLoRespondido()
     {
-        if (Interlocked.Exchange(ref _sucio, 0) == 0) return;
-        try
+        if (_noSobrescribir) Save();   // vuelve a intentar leerlo
+        return _noSobrescribir
+            ? "no se pueden leer las respuestas ya guardadas, y sin ellas se volvería a consultar, y quizá a pagar, lo ya comprobado; "
+              + $"cierra el programa que tenga abierto el archivo «{Path.GetFileName(_cacheFile)}» e inténtalo de nuevo"
+            : "";
+    }
+
+    /// <summary>
+    /// Guarda si hubo cambios. Devuelve "" si fue bien o no había nada que guardar, o el motivo del
+    /// fallo; entonces los cambios siguen pendientes y el siguiente Save lo vuelve a intentar.
+    ///
+    /// Si al arrancar el archivo estaba bloqueado (OneDrive, el antivirus), aquí se vuelve a leer,
+    /// también sin nada que guardar: son respuestas ya pagadas, y cuanto antes vuelvan, menos se
+    /// repiten.
+    /// </summary>
+    public string Save()
+    {
+        lock (_cerrojoGuardar)
         {
-            var dir = Path.GetDirectoryName(_cacheFile);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            var tmp = _cacheFile + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(_cache));
-            File.Move(tmp, _cacheFile, true);
+            if (_noSobrescribir)
+            {
+                Cargar();
+                if (_noSobrescribir) return Volatile.Read(ref _sucio) == 0 ? "" : Fallo(AvisoCarga);
+                _quitadas.Clear();
+                if (AvisoCarga.Length > 0) _log?.Err(AvisoCarga);   // se ha podido abrir, pero estaba dañado
+            }
+            if (Interlocked.Exchange(ref _sucio, 0) == 0) return "";
+            var error = ArchivoDatos.EscribirJson(_cacheFile, _cache);
+            if (error.Length == 0) return "";
+            Interlocked.Exchange(ref _sucio, 1);
+            return Fallo(error);
         }
-        catch (Exception e) { _log?.Detail("No se pudo guardar la caché de identificación: " + e.Message); }
+
+        string Fallo(string motivo)
+        {
+            _log?.Detail("No se pudo guardar la caché de identificación: " + motivo);
+            return motivo;
+        }
     }
 
     /// <summary>
@@ -545,21 +610,14 @@ public sealed class IdentificationScanner
     {
         var n = 0;
         foreach (var p in paths)
-            if (!string.IsNullOrWhiteSpace(p) && _cache.TryRemove(p, out _)) n++;
+        {
+            if (string.IsNullOrWhiteSpace(p)) continue;
+            if (_noSobrescribir && _quitadas.TryAdd(p, 0)) n++;
+            if (_cache.TryRemove(p, out _)) n++;
+        }
         if (n == 0) return;
         Interlocked.Exchange(ref _sucio, 1);
         Save();
-    }
-
-    /// <summary>
-    /// Olvida TODAS las respuestas. Volver a pedirlas puede costar dinero, así que quien llame debe
-    /// preguntar antes.
-    /// </summary>
-    public void Clear()
-    {
-        _cache.Clear();
-        Interlocked.Exchange(ref _sucio, 0);
-        try { if (File.Exists(_cacheFile)) File.Delete(_cacheFile); } catch { }
     }
 
     // --- Seguir al archivo cuando lo cambia la propia aplicación (hallazgos X4 y A2) ---
@@ -580,6 +638,7 @@ public sealed class IdentificationScanner
         if (string.IsNullOrWhiteSpace(origen) || string.IsNullOrWhiteSpace(destino)) return false;
         if (string.Equals(origen, destino, StringComparison.Ordinal)) return false;
         if (!_cache.TryRemove(origen, out var e)) return false;
+        if (_noSobrescribir) _quitadas.TryAdd(origen, 0);
         _cache[destino] = e;
         Interlocked.Exchange(ref _sucio, 1);
         return true;

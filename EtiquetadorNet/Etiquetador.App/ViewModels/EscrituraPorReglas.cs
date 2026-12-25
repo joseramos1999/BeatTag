@@ -74,6 +74,7 @@ internal static class EscrituraPorReglas
                     if (calculo.Respetados > 0) respetados.Add(ruta);
                     if (calculo.Cambios.Count > 0)
                     {
+                        ErroresDeArchivo.ExigirEscribible(ruta);
                         // Se anota lo que el archivo va a leer después (una lista con «/» en ID3v2.3 vuelve
                         // partida): así queda UNA línea por archivo en el historial.
                         var aAnotar = EtiquetasPorReglas.ComoSeLeera(f, calculo.Cambios);

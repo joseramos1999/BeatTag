@@ -11,19 +11,10 @@ public partial class NovedadesView : UserControl
     public NovedadesView()
     {
         InitializeComponent();
-        // Dos tablas con columnas distintas, cada una en su pestaña: cada una recuerda sus anchos por
-        // separado. Se nombran porque la de la pestaña que no se ve no aparece al buscar en el árbol.
-        AttachedToVisualTree += (_, _) =>
-        {
-            var engine = Services.AppEngine.Current;
-            if (engine == null || _anchosPreparados) return;
-            _anchosPreparados = true;
-            GridBehaviors.RememberColumnWidths(RowsGrid, "Novedades", engine.Config, engine.SaveConfig);
-            GridBehaviors.RememberColumnWidths(ArtistasGrid, "NovedadesArtistas", engine.Config, engine.SaveConfig);
-        };
+        // Dos tablas con columnas distintas: cada una recuerda sus anchos por separado.
+        GridBehaviors.EnableWidthMemory(RowsGrid, "Novedades");
+        GridBehaviors.EnableWidthMemory(ArtistasGrid, "NovedadesArtistas");
     }
-
-    private bool _anchosPreparados;
 
     private void Grid_DoubleTapped(object? sender, TappedEventArgs e) => GridBehaviors.AutoFitOnHeaderDoubleTap(sender, e);
 
@@ -45,14 +36,14 @@ public partial class NovedadesView : UserControl
         if (DataContext is NovedadesViewModel vm) await AccionesLista.ExportarM3uAsync(this, vm);
     }
 
-    private void AnadirSeleccionadas_Click(object? sender, RoutedEventArgs e)
+    private async void AnadirSeleccionadas_Click(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is NovedadesViewModel vm) AccionesLista.AnadirAPendientes(RowsGrid, vm, todasLasQueFaltan: false);
+        if (DataContext is NovedadesViewModel vm) await AccionesLista.AnadirAPendientesAsync(RowsGrid, vm, todasLasQueFaltan: false);
     }
 
-    private void AnadirTodas_Click(object? sender, RoutedEventArgs e)
+    private async void AnadirTodas_Click(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is NovedadesViewModel vm) AccionesLista.AnadirAPendientes(RowsGrid, vm, todasLasQueFaltan: true);
+        if (DataContext is NovedadesViewModel vm) await AccionesLista.AnadirAPendientesAsync(RowsGrid, vm, todasLasQueFaltan: true);
     }
 
     // Intro en el cuadro del enlace corrige, como el botón: pegar y pulsar Intro es lo natural.

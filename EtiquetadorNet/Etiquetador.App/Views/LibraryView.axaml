@@ -6,7 +6,9 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="980" d:DesignHeight="560"
              x:Class="Etiquetador.App.Views.LibraryView"
-             x:DataType="vm:LibraryViewModel">
+             x:DataType="vm:LibraryViewModel"
+             Background="Transparent">
+    <!-- El fondo es para poder soltar carpetas en cualquier punto: sin él, los huecos y la tabla vacía no reciben el ratón. -->
 
     <DockPanel Margin="8">
 
@@ -16,10 +18,10 @@
                        Text="Carpetas de música que analiza la aplicación. Puedes desmarcar las que quieras dejar fuera sin necesidad de quitarlas de la lista. Las columnas Clave y Camelot muestran la tonalidad leída de los tags: encajan para mezclar los temas del mismo número Camelot y los de un paso a cada lado. Con clic derecho sobre una o varias canciones puedes escucharlas, buscar las compatibles, ver todas sus versiones u ordenarlas para mezclar." />
         </StackPanel>
 
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+        <WrapPanel DockPanel.Dock="Top" ItemSpacing="8" LineSpacing="6" Margin="0,0,0,6">
             <Button Content="Añadir carpeta…" Click="AddFolder_Click" IsEnabled="{Binding !IsBusy}"
                     Background="#0D9488" Foreground="White" FontWeight="SemiBold" />
-            <Button Content="Vaciar carpetas" Command="{Binding ClearFoldersCommand}"
+            <Button Content="Vaciar carpetas" Click="ClearFolders_Click" IsEnabled="{Binding !IsBusy}"
                     Background="#6B7280" Foreground="White" FontWeight="SemiBold"
                     ToolTip.Tip="Quita todas las carpetas de la lista." />
             <Button Content="Escanear" Command="{Binding ScanCommand}" IsEnabled="{Binding !IsBusy}"
@@ -29,7 +31,7 @@
             <Button Content="Importar rekordbox…" Click="ImportRekordbox_Click" IsEnabled="{Binding !IsBusy}"
                     Background="#7C3AED" Foreground="White" FontWeight="SemiBold"
                     ToolTip.Tip="Importa BPM y clave musical desde un XML exportado de rekordbox (casa por ruta de archivo)." />
-        </StackPanel>
+        </WrapPanel>
 
         <views:FolderListView DockPanel.Dock="Top" Margin="0,0,0,6" />
 
@@ -38,6 +40,8 @@
             <!-- Solo para el envío a la papelera: con miles de canciones seleccionadas puede durar minutos. -->
             <Button Grid.Column="1" Content="Cancelar el envío" Command="{Binding CancelarCommand}" IsVisible="{Binding EnviandoPapelera}"
                     Margin="8,0,0,0" ToolTip.Tip="Para entre un archivo y el siguiente. Lo ya enviado se queda en la papelera y sale de la biblioteca." />
+            <Button Grid.Column="1" Content="Cancelar la importación" Command="{Binding CancelarCommand}" IsVisible="{Binding Importando}"
+                    Margin="8,0,0,0" ToolTip.Tip="Para entre una canción y la siguiente. Lo ya importado se queda y se puede deshacer desde Enriquecer." />
         </Grid>
 
         <!-- El menú contextual se monta en el código: sus opciones dependen de cuántas filas hay seleccionadas. -->
@@ -54,14 +58,14 @@
                 <DataGridTextColumn Header="Archivo" Binding="{Binding FileName}" Width="2*" MinWidth="120" />
                 <DataGridTextColumn Header="Título"  Binding="{Binding Title}"    Width="2*" MinWidth="100" />
                 <DataGridTextColumn Header="Artista" Binding="{Binding Artist}"   Width="1.5*" MinWidth="90" />
-                <DataGridTextColumn Header="Álbum"   Binding="{Binding Album}"    Width="1.5*" MinWidth="90" />
+                <DataGridTextColumn Header="Álbum"   Binding="{Binding Album}"    Width="1.5*" MinWidth="75" />
                 <DataGridTextColumn Header="Género"  Binding="{Binding Genre}"    Width="1*" MinWidth="70" />
-                <DataGridTextColumn Header="Año"     Binding="{Binding Year}"     Width="60" MinWidth="50" />
+                <DataGridTextColumn Header="Año"     Binding="{Binding Year}"     Width="60" MinWidth="55" />
                 <DataGridTextColumn Header="BPM"     Binding="{Binding Bpm}"      Width="60" MinWidth="50" />
                 <DataGridTextColumn Header="Clave"   Binding="{Binding KeyName}"    Width="60" MinWidth="50" />
-                <DataGridTextColumn Header="Camelot" Binding="{Binding KeyCamelot}" Width="70" MinWidth="55" />
+                <DataGridTextColumn Header="Camelot" Binding="{Binding KeyCamelot}" Width="70" MinWidth="60" />
                 <DataGridTextColumn Header="Dur."    Binding="{Binding Duration}" Width="70" MinWidth="55" />
-                <DataGridTextColumn Header="Calidad" Binding="{Binding Quality}"  Width="90" MinWidth="70" />
+                <DataGridTextColumn Header="Calidad" Binding="{Binding Quality}"  Width="90" MinWidth="80" />
                 <DataGridTextColumn Header="Explícito" Binding="{Binding Explicit}" Width="80" MinWidth="60" />
             </DataGrid.Columns>
         </DataGrid>

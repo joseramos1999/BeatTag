@@ -452,6 +452,18 @@ public class AyudaTests
         Assert.Contains("«" + boton.Groups[1].Value + "»", TodaLaAyuda());
     }
 
+    [Fact]
+    public void Reanalizar_todo_dice_cuanto_duran_las_respuestas_guardadas_y_cuanto_se_vuelve_a_preguntar()
+    {
+        using var m = new MontajeApi();
+        var ayuda = TextosAyuda().Single(t => t.Texto.StartsWith("• Reanalizar todo", StringComparison.Ordinal)).Texto;
+        foreach (var texto in new[] { ayuda, Fuente("Etiquetador.App", "Views", "EnrichView.axaml"), Fuente("Etiquetador.App", "Views", "NotFoundView.axaml") })
+        {
+            Assert.Contains($"de los últimos {m.Api.CacheTtlDays} días", texto);
+            Assert.Contains($"durante {Etiquetador.App.Services.TiempoParaPreguntar.Minutos} minutos como máximo", texto);
+        }
+    }
+
     // Lo que estos textos llegaron a decir y el código ya no hace (pulido de la tanda 3). Si alguien
     // copia de una versión anterior de la Ayuda, esta prueba lo frena.
     [Theory]
@@ -474,6 +486,7 @@ public class AyudaTests
     [InlineData("deduce la tonalidad", "la detección de la tonalidad por el audio no se ofrece en la interfaz")]
     // Género por artista: «Género por carpeta y artista» sustituye géneros genéricos y propone revisar otros estilos.
     [InlineData("sin cambiar nunca un género existente", "«Género por carpeta y artista» sustituye los géneros genéricos y propone revisar los demás")]
+    [InlineData("todo desde cero", "«Reanalizar todo» reutiliza las respuestas de los catálogos de los últimos 30 días")]
     [InlineData("nunca cambia un género existente", "«Género por carpeta y artista» sustituye los géneros genéricos y propone revisar los demás")]
     public void La_Ayuda_y_el_README_no_dicen_lo_que_el_codigo_ya_no_hace(string expresion, string motivo)
     {

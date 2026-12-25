@@ -72,16 +72,18 @@ public static class Descriptors
     }
 
     /// <summary>Limpia un título para query: quita corchetes/paréntesis, descriptores, BPM y clean/dirty.</summary>
-    public static string CleanTitle(string? s)
+    /// <param name="conLive">Deja el «Live» que sigue con otra palabra («Live And Let Die»); al final («Creep Live») es la versión.</param>
+    public static string CleanTitle(string? s, bool conLive = false)
     {
         if (string.IsNullOrEmpty(s)) return "";
         s = Rep(s, @"\[[^\]]*\]", " ");
         s = Rep(s, @"\([^)]*\)", " ");
         s = Rep(s, @"[\[\]\(\)]", " ");
-        s = Rep(s, DescRe, " ");
+        s = TextUtils.Rx(DescRe, IC).Replace(s, m => conLive && m.Value.Equals("live", StringComparison.OrdinalIgnoreCase) ? m.Value : " ");
         s = Rep(s, @"\b\d{1,3}\s*bpm\b", " ");
         s = Rep(s, @"\b\d{1,2}[AB]\b", " ");
         s = Rep(s, @"\b(clean|dirty)\b", " ");
+        if (conLive) s = Rep(s, @"\blive(?=[\s\d]*$)", " ");
         return TextUtils.Rx(@"\s+").Replace(s, " ").Trim().Trim('-').Trim();
     }
 
@@ -217,6 +219,8 @@ public static class Descriptors
     public static string[] ExtractOtros(string? origBase, string? title, IEnumerable<string?>? artistas = null,
         string? artistaDelNombre = null)
     {
+        // «Live And Let Die - Live» con el título «Live And Let Die»: el nombre lo dice una vez más.
+        var faltaElDirecto = TextUtils.Rx(@"(?<!\p{L})live", IC).Matches(origBase ?? "").Count > TextUtils.Rx(@"(?<!\p{L})live", IC).Matches(title ?? "").Count;
         origBase = SinArtistas(origBase, artistas);
         if (!string.IsNullOrEmpty(artistaDelNombre)) origBase = SinArtistas(origBase, new[] { artistaDelNombre }, soloDebiles: true);
         var found = new List<string>();
@@ -229,7 +233,7 @@ public static class Descriptors
         {
             var x = NormalizeDescriptor(raw);
             var k = TextUtils.Nk(x);
-            if (k.Length > 0 && !seen.Contains(k) && !nt.Contains(k))
+            if (k.Length > 0 && !seen.Contains(k) && (!nt.Contains(k) || (k == "live" && faltaElDirecto)))
             {
                 seen.Add(k);
                 outList.Add(x);

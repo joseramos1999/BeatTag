@@ -205,6 +205,7 @@ public class NovedadesTests
         Assert.Equal(2, NovedadesDeezer.Coincidencias(new[] { "DtMF", "DTMF (Remix)", "Monaco", "Yo", "Otra" }, biblioteca));
         Assert.Equal("", ArtistasDeLaBiblioteca.ClaveTitulo("Yo"));   // títulos tan cortos no reconocen a nadie
         Assert.Equal(ArtistasDeLaBiblioteca.ClaveTitulo("DtMF"), ArtistasDeLaBiblioteca.ClaveTitulo("DtMF (Extended Mix)"));
+        Assert.Equal(ArtistasDeLaBiblioteca.ClaveTitulo("DtMF"), ArtistasDeLaBiblioteca.ClaveTitulo("DtMF - Remix"));   // la versión tras un guion, igual
     }
 
     // =============================================================================================

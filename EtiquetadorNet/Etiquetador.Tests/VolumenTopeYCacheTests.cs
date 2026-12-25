@@ -820,6 +820,7 @@ public class VolumenTopeYCacheTests
     {
         Assert.True(LoudnessScanner.MonoSinDoble(null, 1));
         Assert.False(LoudnessScanner.MonoSinDoble(LoudnessScanner.VersionActual, 1));
+        Assert.False(LoudnessScanner.MonoSinDoble(2, 1));
         Assert.False(LoudnessScanner.MonoSinDoble(null, 2));
 
         var dir = Mp3Fixture.NewTempDir();
@@ -836,6 +837,38 @@ public class VolumenTopeYCacheTests
             var rehacer = s.MonoPorVolverAMedir(new[] { (mono, 1), (estereo, 2), (Path.Combine(dir, "nueva.mp3"), 1) });
 
             Assert.Equal(new[] { mono }, rehacer);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // Fuera de Windows, los MP3 medidos con los picos falsos del decodificador se miden otra vez, una
+    // sola, y conservan la ganancia aplicada aunque su nivel cambie algo más de la tolerancia: el archivo
+    // no se ha tocado, lo que ha cambiado es cómo se decodifica.
+    [Fact]
+    public void Fuera_de_Windows_los_mp3_medidos_antes_se_vuelven_a_medir_una_vez()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var mp3 = Path.Combine(dir, "golpes.mp3");
+            var wav = Path.Combine(dir, "tono.wav");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "golpes_vbr.mp3"), mp3);
+            EscribirTono(wav, 0.3);
+            var s = new LoudnessScanner(Path.Combine(dir, "sonoridad.json")) { FueraDeWindows = true };
+            var real = s.Measure(mp3)!.Value.Lufs;
+            var otra = new LoudnessScanner(Path.Combine(dir, "otra.json")) { FueraDeWindows = true };
+            otra.Ajustado(mp3, real + 1.5 + 0.28, 0, null, -1.5);   // como una medida anterior: sin versión
+            otra.Update(wav, -12, -3);
+
+            Assert.Empty(s.Mp3PorVolverAMedir(new[] { mp3 }));      // recién medido
+            Assert.Equal(new[] { mp3 }, otra.Mp3PorVolverAMedir(new[] { mp3, wav, Path.Combine(dir, "nueva.mp3") }));
+            Assert.Equal(-1.5, otra.Measure(mp3, force: true)!.Value.GananciaAplicada);
+            Assert.Empty(otra.Mp3PorVolverAMedir(new[] { mp3 }));
+
+            // En Windows no se miden con NLayer: no hay nada que repetir.
+            var win = new LoudnessScanner(Path.Combine(dir, "win.json")) { FueraDeWindows = false };
+            win.Update(mp3, -12, -3);
+            Assert.Empty(win.Mp3PorVolverAMedir(new[] { mp3 }));
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }

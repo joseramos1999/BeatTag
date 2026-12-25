@@ -189,6 +189,25 @@ public class RevisionTanda4Tests : IDisposable
         Assert.DoesNotContain("..", estado);
     }
 
+    // Repetir la importación con una canción de solo lectura que ya tiene sus datos no es un fallo; si hay
+    // que escribirlos, se dice por qué no se puede y no queda anotado un cambio que no se hizo.
+    [Fact]
+    public void Importar_en_una_cancion_de_solo_lectura_solo_falla_si_hay_algo_que_escribir()
+    {
+        var (xml, canciones) = ColeccionDe(1);
+        TagEditor.WriteBpmKey(canciones[0].Ruta, 100, "8A", overwrite: true);   // otro BPM que el de la colección
+        var historial = new HistorialQueFalla(fallaEn: 9);
+        File.SetAttributes(canciones[0].Ruta, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.Empty(LibraryViewModel.ImportarBpmYTonalidad(xml, canciones, overwrite: false, historial, "", (_, _) => { }).Fallos);
+            Assert.Equal("Tema 1.mp3: " + ErroresDeArchivo.SoloLectura,
+                         Assert.Single(LibraryViewModel.ImportarBpmYTonalidad(xml, canciones, overwrite: true, historial, "", (_, _) => { }).Fallos));
+            Assert.Empty(historial.Anotados);
+        }
+        finally { File.SetAttributes(canciones[0].Ruta, FileAttributes.Normal); }
+    }
+
     // Lo que sí se escribió antes de la parada queda anotado en el manifiesto de verdad y se deshace.
     [Fact]
     public void Lo_importado_antes_de_la_parada_se_puede_deshacer()
@@ -747,6 +766,32 @@ public class RevisionTanda4Tests : IDisposable
         while (vm.FiltroInfo != "0 de 1" && reloj.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(20);
         Assert.Equal("0 de 1", vm.FiltroInfo);   // medida y coherente: ningún sospechoso, sin pedir que se analice
         Assert.NotEqual("", vm.Rows.Single().CorteMedido);
+    }
+
+    // Una fila por canción: añadidas una a una, 20.000 bloqueaban la ventana cerca de un segundo.
+    [Fact]
+    public async Task Calidad_rehace_la_tabla_con_un_solo_aviso()
+    {
+        var musica = Directory.CreateDirectory(Path.Combine(_dir, "Musica")).FullName;
+        foreach (var nombre in new[] { "a.mp3", "b.mp3", "c.mp3" }) Mp3Fixture.WriteMinMp3(Path.Combine(musica, nombre));
+        var store = new LibraryStore(new AppConfig { Folders = new() { musica } }, () => { }, new ScanCache(Ruta("scan.json")));
+        await store.ScanAsync();
+        var vm = new QualityViewModel(Motor(new Logger(), store));
+        var avisos = new List<System.Collections.Specialized.NotifyCollectionChangedAction>();
+        vm.Rows.CollectionChanged += (_, e) => avisos.Add(e.Action);
+
+        vm.Visible = true;   // la primera vez que se muestra, se rellena
+
+        Assert.Equal(new[] { System.Collections.Specialized.NotifyCollectionChangedAction.Reset }, avisos);
+        Assert.Equal(3, vm.Rows.Count);
+        Assert.Equal(3, vm.RowsView.Cast<QualRow>().Count());
+        Assert.StartsWith("3 archivos", vm.Status);
+
+        // Al rehacerla, la tabla no elige ninguna fila por su cuenta.
+        vm.RowsView.MoveCurrentTo(vm.Rows[2]);
+        store.RemoveTracks(new[] { vm.Rows[1].FilePath });
+        Assert.Equal(2, vm.Rows.Count);
+        Assert.Null(vm.RowsView.CurrentItem);
     }
 
     // interfaz-7: «Cancelar» de Novedades también detiene la copia a una carpeta. Iba con Buscando, que

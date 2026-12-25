@@ -45,7 +45,8 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
     private readonly AppEngine _engine;
     private CancellationTokenSource? _cts;
 
-    public ObservableCollection<NotFoundRow> Rows { get; } = new();
+    private readonly ListaEnBloque<NotFoundRow> _rows = new();
+    public ObservableCollection<NotFoundRow> Rows => _rows;
     public DataGridCollectionView RowsView { get; }
 
     [ObservableProperty] private NotFoundRow? _selectedRow;
@@ -70,6 +71,29 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
         RowsView = new DataGridCollectionView(Rows);
         RowsView.GroupDescriptions.Add(new DataGridPathGroupDescription(nameof(NotFoundRow.Folder)));
         _filtroDiferido = new BusquedaDiferida(AplicarFiltro);
+        engine.ArchivosSustituidos += AlCambiarOtraPagina;
+        engine.Library.Quitadas += AlCambiarOtraPagina;
+    }
+
+    /// <summary>
+    /// Otra página ha corregido, renombrado, movido o enviado a la papelera esas canciones («Editar esta
+    /// canción», por ejemplo), o se ha deshecho un cambio suyo: su fila apuntaría al archivo de antes.
+    /// </summary>
+    private void AlCambiarOtraPagina(IReadOnlyCollection<string> rutas)
+    {
+        // Las que escribe esta página las quita ella, que deja en la lista las que no se han podido
+        // renombrar. Mientras trabaja, las demás están bloqueadas: el aviso es suyo.
+        if (IsBusy) return;
+        var cambiadas = new HashSet<string>(rutas, StringComparer.OrdinalIgnoreCase);
+        var quitar = Rows.Where(r => cambiadas.Contains(r.FilePath)).ToList();
+        if (quitar.Count == 0) return;
+        // Sin la fila elegida, la tabla elegiría sola la primera, y «Reanalizar…» escribe en la elegida.
+        if (RowsView.CurrentItem is NotFoundRow actual && quitar.Contains(actual)) RowsView.MoveCurrentToPosition(-1);
+        // De una vez: MEDIDO, fila a fila en la tabla agrupada, de 1 a 4 s con unos miles; así, unos ms.
+        _rows.Reemplazar(Rows.Except(quitar).ToList());
+        Status = quitar.Count == 1
+            ? "Se retira 1 canción de la lista porque su archivo ha cambiado o ya no está."
+            : $"Se retiran {quitar.Count} canciones de la lista porque su archivo ha cambiado o ya no está.";
     }
 
     private readonly BusquedaDiferida _filtroDiferido;
@@ -118,14 +142,13 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
     public void LoadFromCache()
     {
         if (IsBusy) return;
-        var tracks = _engine.Library.Tracks.ToList();
-        if (tracks.Count == 0) return;
+        if (_engine.Library.Tracks.Count == 0) return;
         var sig = _engine.BuildOptions().Signature();
         Rows.Clear();
-        foreach (var t in tracks)
+        foreach (var t in _engine.Library.PistasDisponibles())
         {
             if (_engine.Ignored.Contains(t.FilePath)) continue;
-            var r = _engine.Analysis.Get(t.FilePath, sig);
+            var r = _engine.Analysis.Get(t.FilePath, sig, _engine.Library.Sello(t.FilePath));
             if (r == null || r.Skip) continue;
             if (!r.Found && !r.CleanOnly)
                 Rows.Add(MakeRow(r, t));
@@ -151,6 +174,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
             var opts = _engine.BuildOptions();
             var sig = opts.Signature();
             var tracks = _engine.Library.Tracks.ToList();
+            var tiempo = new TiempoParaPreguntar { Queda = _engine.TopeParaPreguntar };
             int i = 0;
             foreach (var t in tracks)
             {
@@ -160,7 +184,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
                 Progress = tracks.Count == 0 ? 0 : (double)i / tracks.Count * 100;
                 Status = $"{(force ? "Reanalizando" : "Analizando")} {i}/{tracks.Count}…  {t.FileName}";
                 ProcessResult r;
-                try { r = await Task.Run(() => _engine.AnalyzeCachedAsync(t.FilePath, opts, sig, force, ct), ct); }
+                try { r = await Task.Run(() => _engine.AnalyzeCachedAsync(t.FilePath, opts, sig, force, ct, tiempo), ct); }
                 catch (OperationCanceledException) { throw; }
                 catch { continue; }
                 // Restos de la tanda 2: como en Enriquecer, lo analizado se guarda cada ~200
@@ -175,9 +199,16 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
             var avisoIa = TiradaAnalisis.AvisoIa(_engine.Ai, _engine.Config.UseAi);
             if (avisoIa.Length > 0) _engine.Logger.Err(avisoIa);
             Status = $"{Rows.Count} no encontradas de {tracks.Count} analizadas."
+                   + tiempo.Aviso
                    + (avisoIa.Length > 0 ? "  ⚠ " + avisoIa : "");
         }
         catch (OperationCanceledException) { _engine.Analysis.Save(); RowsView.Refresh(); Status = $"Cancelado ({Rows.Count} no encontradas hasta ahora)."; }
+        catch (Exception e)
+        {
+            _engine.Analysis.Save(); RowsView.Refresh();
+            Status = "Error durante el análisis: " + e.Message;
+            _engine.Logger.Error("No encontradas: fallo al analizar", e);
+        }
         finally { IsBusy = false; _cts.Dispose(); _cts = null; }
     }
 
@@ -216,6 +247,8 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
         if (IsBusy) { Status = "Hay un proceso en curso; espera a que termine."; return; }
 
         _engine.ReleaseAudio();   // el reproductor mantiene el archivo abierto y el renombrado fallaría
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
         IsBusy = true;
         Status = filas.Count == 1 ? $"Aplicando «{filas[0].Suggestion}»…" : $"Aplicando {filas.Count} sugerencias…";
         _engine.Logger.Head($"Sugerencias de la IA aceptadas por el usuario: {filas.Count}");
@@ -224,14 +257,22 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
         // aceptaron juntas, en vez de obligar a deshacer una por una.
         var undo = _engine.Paths.NuevoManifiesto();
         var campos = new FieldFlags { Title = true, Artist = true, Album = false, Genre = false, Year = false, Bpm = false };
-        int hechas = 0, sinRenombrar = 0, fallidas = 0, sinHistorial = 0;
+        int total = filas.Count, hechas = 0, sinRenombrar = 0, fallidas = 0;
+        var primera = filas[0];   // la primera que se trata: las descartadas a mitad no cuentan
+        var detenido = "";   // por qué se paró al no poder anotar en el historial para deshacer
         ApplyOneResult? ultimo = null;
         var tocadas = new List<string>();   // origen y destino de cada una: lo que se relee en la biblioteca
+        var escritas = new List<string>();
 
         try
         {
             foreach (var row in filas)
             {
+                // Solo entre una canción y la siguiente: lo empezado se termina y se anota.
+                if (ct.IsCancellationRequested) break;
+                // Descartada mientras se aplicaban las anteriores: ya no se toca.
+                if (!Rows.Contains(row)) { total--; continue; }
+                if (ultimo == null) primera = row;
                 tocadas.Add(row.FilePath);
                 var titulo = row.AiVersion.Trim().Length > 0 ? $"{row.AiTitle} ({row.AiVersion.Trim()})" : row.AiTitle;
                 var info = new ProcessResult
@@ -250,7 +291,8 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
                 var res = await Task.Run(() => _engine.AplicarUnoAsync(info, over: true, campos, "keep", null, undo, _engine.Paths.DoneLog, aplicada: true));
                 ultimo = res;
                 tocadas.Add(res.FinalPath);
-                if (res.UndoErr.Length > 0) sinHistorial++;
+                _engine.SeguirDecisiones(row.FilePath, res.FinalPath);   // antes de darla por aplicada en su ruta nueva
+                if (res.TagOk) escritas.AddRange(new[] { row.FilePath, res.FinalPath });
 
                 // Aceptar la sugerencia es sobre todo RENOMBRAR: si el renombrado falla (el Explorador,
                 // rekordbox o el antivirus tienen el archivo abierto), la canción NO está aplicada.
@@ -275,20 +317,30 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
                         _engine.Logger.Err($"No se pudo aplicar la sugerencia en '{row.FileName}': {res.TagErr}{res.RenErr}");
                         break;
                 }
+                // Con la fila ya asentada: no se siguen cambiando canciones que no se podrían deshacer.
+                if (res.UndoErr.Length > 0)
+                {
+                    detenido = AppEngine.ParadaAlAplicar(row.FilePath, res, ReferenceEquals(row, primera), _engine.Logger);
+                    break;
+                }
                 await _engine.PuntoDeControlAsync();   // lo dado por aplicado se guarda también a mitad de un lote largo
             }
 
-            _engine.Applied.Save();
+            await Task.Run(_engine.GuardarLoQueSigueAlArchivo);
+            _engine.AvisarArchivosSustituidos(escritas);
             RowsView.Refresh();
             SetSelection(Array.Empty<NotFoundRow>());
             // M12: se releen solo los archivos tocados (nombre de antes y de después), no todas las carpetas.
             await _engine.Library.RefrescarAsync(tocadas);
 
-            Status = ResumenSugerencias(filas.Count, hechas, sinRenombrar, fallidas, filas[0], ultimo)
-                   + (sinHistorial > 0 ? $"  ⚠ {sinHistorial} no quedaron anotadas: esos cambios no se pueden deshacer." : "");
+            var sinEmpezar = total - hechas - sinRenombrar - fallidas;
+            var resumen = ResumenSugerencias(total, hechas, sinRenombrar, fallidas, primera, ultimo);
+            Status = detenido.Length > 0 ? (hechas + sinRenombrar > 0 ? resumen + "  ⚠ " : "⚠ ") + detenido
+                   : sinEmpezar > 0 ? resumen + $" · Cancelado: {(sinEmpezar == 1 ? "1 sigue" : $"{sinEmpezar} siguen")} en la lista sin cambios"
+                   : resumen;
         }
         catch (Exception e) { Status = "Error al aplicar la sugerencia: " + e.Message; }
-        finally { IsBusy = false; }
+        finally { IsBusy = false; _cts.Dispose(); _cts = null; }
     }
 
     /// <summary>
@@ -383,7 +435,7 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
             opts.SearchArtist = searchArtist;
             opts.SearchTitle = searchTitle;
             opts.SearchSource = searchSource;
-            var r = await Task.Run(() => _engine.Processor.ProcessAsync(row.FilePath, isAcapella: false, opts));
+            var r = await Task.Run(() => _engine.ReanalizarAsync(row.FilePath, opts));
             if (r.Skip || !r.Found) { row.RowStatus = "sigue sin encontrarse"; Status = "Sigue sin encontrarse."; return; }
             if (r.Revisar.Length > 0)
             {
@@ -402,6 +454,9 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
             var fields = _engine.BuildFields();
             var undo = _engine.Paths.NuevoManifiesto();
             var res = await Task.Run(() => _engine.AplicarUnoAsync(r, _engine.Config.Overwrite, fields, "keep", null, undo, _engine.Paths.DoneLog, aplicada: true));
+            _engine.SeguirDecisiones(row.FilePath, res.FinalPath);
+            await Task.Run(_engine.GuardarLoQueSigueAlArchivo);
+            if (res.TagOk) _engine.AvisarArchivosSustituidos(new[] { row.FilePath, res.FinalPath });
             await _engine.Library.RefrescarAsync(new[] { row.FilePath, res.FinalPath });   // M12: solo este archivo
             var sinAnotar = res.UndoErr.Length > 0
                 ? $"  ⚠ el cambio NO quedó anotado, no se podrá deshacer ({res.UndoErr})"

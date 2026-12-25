@@ -128,14 +128,14 @@
                             </ContextMenu>
                         </DataGrid.ContextMenu>
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Título en rekordbox" Binding="{Binding Nombre}" Width="200" MinWidth="110" />
+                            <DataGridTextColumn Header="Título en rekordbox" Binding="{Binding Nombre}" Width="200" MinWidth="125" />
                             <DataGridTextColumn Header="Artista" Binding="{Binding Artista}" Width="150" MinWidth="90" />
                             <DataGridTextColumn Header="Resultado" Binding="{Binding Como}" Width="220" MinWidth="120" />
-                            <DataGridTextColumn Header="Mismo nombre" Binding="{Binding MismoNombre}" Width="80" MinWidth="70" />
+                            <DataGridTextColumn Header="Mismo nombre" Binding="{Binding MismoNombre}" Width="100" MinWidth="100" />
                             <DataGridTextColumn Header="Ruta en rekordbox" Binding="{Binding RutaRekordbox}" Width="280" MinWidth="140" />
                             <DataGridTextColumn Header="Archivo encontrado" Binding="{Binding NuevaRuta}" Width="*" MinWidth="140" />
                             <DataGridTextColumn Header="Hot cues" Binding="{Binding HotCues}" SortMemberPath="HotCuesOrden" Width="110" MinWidth="80" />
-                            <DataGridTextColumn Header="Veces pinchada" Binding="{Binding Reproducciones}" Width="80" MinWidth="70" />
+                            <DataGridTextColumn Header="Veces pinchada" Binding="{Binding Reproducciones}" Width="105" MinWidth="105" />
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -181,8 +181,8 @@
                             <DataGridTextColumn Header="Título" Binding="{Binding Titulo}" Width="210" MinWidth="120" />
                             <DataGridTextColumn Header="Hot cues" Binding="{Binding HotCues}" SortMemberPath="HotCuesOrden" Width="110" MinWidth="80" />
                             <DataGridTextColumn Header="Beatgrid" Binding="{Binding Beatgrid}" Width="80" MinWidth="70" />
-                            <DataGridTextColumn Header="Veces pinchada" Binding="{Binding Reproducciones}" Width="80" MinWidth="70" />
-                            <DataGridTextColumn Header="En rekordbox desde" Binding="{Binding Alta}" SortMemberPath="AltaFecha" Width="110" MinWidth="90" />
+                            <DataGridTextColumn Header="Veces pinchada" Binding="{Binding Reproducciones}" Width="105" MinWidth="105" />
+                            <DataGridTextColumn Header="En rekordbox desde" Binding="{Binding Alta}" SortMemberPath="AltaFecha" Width="128" MinWidth="128" />
                             <DataGridTextColumn Header="Valoración" Binding="{Binding Valoracion}" Width="90" MinWidth="70" />
                             <DataGridTextColumn Header="Archivo" Binding="{Binding Archivo}" Width="*" MinWidth="140" />
                         </DataGrid.Columns>
@@ -233,7 +233,7 @@
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Artista" Binding="{Binding Artista}" Width="170" MinWidth="100" />
                             <DataGridTextColumn Header="Título" Binding="{Binding Titulo}" Width="210" MinWidth="120" />
-                            <DataGridTextColumn Header="En rekordbox desde" Binding="{Binding Alta}" SortMemberPath="AltaFecha" Width="110" MinWidth="90" />
+                            <DataGridTextColumn Header="En rekordbox desde" Binding="{Binding Alta}" SortMemberPath="AltaFecha" Width="128" MinWidth="128" />
                             <DataGridTextColumn Header="Hot cues" Binding="{Binding HotCues}" SortMemberPath="HotCuesOrden" Width="110" MinWidth="80" />
                             <DataGridTextColumn Header="Beatgrid" Binding="{Binding Beatgrid}" Width="80" MinWidth="70" />
                             <DataGridTextColumn Header="Valoración" Binding="{Binding Valoracion}" Width="90" MinWidth="70" />

@@ -198,10 +198,10 @@ public class DuplicadosPapeleraTests
         Assert.Equal(0, DuplicatesViewModel.SinNingunaCopia(filas));
     }
 
-    // Dos grabaciones distintas con el mismo nombre dan la misma etiqueta de grupo: se cuentan por
-    // grupo, no por etiqueta.
+    // Dos grabaciones distintas con el mismo nombre: se cuentan por grupo, y cada uno tiene su cabecera (la tabla
+    // agrupa por ese texto).
     [Fact]
-    public void El_dialogo_cuenta_los_grupos_aunque_tengan_la_misma_etiqueta()
+    public void El_dialogo_cuenta_los_grupos_aunque_tengan_el_mismo_nombre()
     {
         var a1 = Pista(@"E:\Musica\Quevedo - Columbia.mp3");
         var a2 = Pista(@"E:\Pack\Quevedo - Columbia.mp3", kbps: 128);
@@ -210,7 +210,7 @@ public class DuplicadosPapeleraTests
         var grupos = new[] { Grupo("Columbia", a1, a2), Grupo("Columbia", c1, c2) };
         var (filas, _) = Filas(grupos, Rutas(a1, a2, c1, c2), recomendadasMarcadas: Rutas(a1, c1));
 
-        Assert.Equal(filas[0].Group, filas[2].Group);
+        Assert.Equal(["Quevedo - Columbia   (2 copias)", "Quevedo - Columbia   (2 copias) · grupo 2"], filas.Select(f => f.Group).Distinct());
         Assert.Equal(2, DuplicatesViewModel.SinNingunaCopia(filas));
         Assert.StartsWith("Afecta a 2 grupos de duplicados.", DuplicatesViewModel.CuerpoConfirmarPapelera(filas));
         Assert.Contains("Hay 2 canciones con TODAS sus copias marcadas", DuplicatesViewModel.CuerpoConfirmarPapelera(filas));

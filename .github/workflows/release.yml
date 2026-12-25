@@ -67,10 +67,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup .NET 9
+      - name: Setup .NET 10
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       # Restaurar y compilar en pasos propios, como la CI, y probar sin recompilar.
       - name: Restore
@@ -111,7 +111,8 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 30   # un runner que no responde se cancela, no se espera 46 minutos (ver ci.yml)
     outputs:
-      sha256: ${{ steps.suma.outputs.sha256 }}
+      arm64: ${{ steps.suma.outputs.arm64 }}
+      intel: ${{ steps.suma.outputs.intel }}
     defaults:
       run:
         working-directory: EtiquetadorNet
@@ -120,10 +121,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup .NET 9
+      - name: Setup .NET 10
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       # Restaurar y compilar en pasos propios, como la CI, y probar sin recompilar.
       - name: Restore
@@ -138,8 +139,8 @@ jobs:
         # Las mismas pruebas vigiladas que la CI: el script dice por qué y qué hace.
         run: ../scripts/pruebas-vigiladas.sh
 
-      # Mismo script que la CI: universal (arm64 + Intel), con icono y en .tar.gz para no perder
-      # el permiso de ejecución por el camino.
+      # Mismo script que la CI: un paquete por procesador, con icono y en .tar.gz para no perder el
+      # permiso de ejecución por el camino.
       - name: Montar BeatTag.app
         shell: bash
         run: ../scripts/empaquetar-macos.sh
@@ -148,18 +149,43 @@ jobs:
         id: suma
         shell: bash
         run: |
-          h=$(shasum -a 256 ../BeatTag-macos-universal.tar.gz | cut -d' ' -f1)
-          echo "sha256=$h" >> "$GITHUB_OUTPUT"
-          echo "BeatTag-macos-universal.tar.gz  $h"
+          for p in arm64 intel; do
+            h=$(shasum -a 256 "../BeatTag-macos-$p.tar.gz" | cut -d' ' -f1)
+            echo "$p=$h" >> "$GITHUB_OUTPUT"
+            echo "BeatTag-macos-$p.tar.gz  $h"
+          done
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos
-          path: BeatTag-macos-universal.tar.gz
+          path: |
+            BeatTag-macos-arm64.tar.gz
+            BeatTag-macos-intel.tar.gz
           if-no-files-found: error
 
+      - name: Arrancar el paquete de Apple Silicon
+        shell: bash
+        run: ../scripts/arrancar-macos.sh ../BeatTag-macos-arm64.tar.gz
+
+  # Como en la CI: el paquete de Intel se arranca en un equipo Intel. Si no arranca, no se publica.
+  arranque-intel:
+    needs: macos
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macos
+
+      - name: Arrancar el paquete de Intel
+        run: scripts/arrancar-macos.sh BeatTag-macos-intel.tar.gz
+
   publicar:
-    needs: [ windows, macos ]
+    needs: [ windows, macos, arranque-intel ]
     runs-on: ubuntu-latest
     # El único trabajo que escribe: crea la Release y sube los adjuntos.
     permissions:
@@ -175,18 +201,17 @@ jobs:
       # Lo que se publica tiene que ser exactamente lo que compiló cada trabajo.
       - name: Sumas SHA-256
         env:
-          SHA_WINDOWS: ${{ needs.windows.outputs.sha256 }}
-          SHA_MACOS: ${{ needs.macos.outputs.sha256 }}
+          AL_COMPILAR: |-
+            ${{ needs.windows.outputs.sha256 }}  BeatTag.exe
+            ${{ needs.macos.outputs.arm64 }}  BeatTag-macos-arm64.tar.gz
+            ${{ needs.macos.outputs.intel }}  BeatTag-macos-intel.tar.gz
         run: |
           ( cd entregas/windows && sha256sum BeatTag.exe ) > entregas/SHA256SUMS.txt
-          ( cd entregas/macos && sha256sum BeatTag-macos-universal.tar.gz ) >> entregas/SHA256SUMS.txt
+          ( cd entregas/macos && sha256sum BeatTag-macos-arm64.tar.gz BeatTag-macos-intel.tar.gz ) >> entregas/SHA256SUMS.txt
           cat entregas/SHA256SUMS.txt
-          if ! grep -qxF "$SHA_WINDOWS  BeatTag.exe" entregas/SHA256SUMS.txt; then
-            echo "::error title=Suma distinta::BeatTag.exe no coincide con la suma calculada al compilarlo"
-            exit 1
-          fi
-          if ! grep -qxF "$SHA_MACOS  BeatTag-macos-universal.tar.gz" entregas/SHA256SUMS.txt; then
-            echo "::error title=Suma distinta::BeatTag-macos-universal.tar.gz no coincide con la suma calculada al compilarlo"
+          if [ "$(cat entregas/SHA256SUMS.txt)" != "$AL_COMPILAR" ]; then
+            echo "Al compilar eran:"; echo "$AL_COMPILAR"
+            echo "::error title=Suma distinta::Algún archivo no coincide con la suma calculada al compilarlo"
             exit 1
           fi
           {
@@ -201,32 +226,39 @@ jobs:
         with:
           files: |
             entregas/windows/BeatTag.exe
-            entregas/macos/BeatTag-macos-universal.tar.gz
+            entregas/macos/BeatTag-macos-arm64.tar.gz
+            entregas/macos/BeatTag-macos-intel.tar.gz
             entregas/SHA256SUMS.txt
           generate_release_notes: true
           body: |
             ## Descargas
 
             - **Windows**: `BeatTag.exe` — un solo archivo, no necesita instalación.
-            - **macOS**: `BeatTag-macos-universal.tar.gz` — universal (Apple Silicon e Intel).
+            - **macOS 12 o más reciente, con Apple Silicon** (M1 o posterior): `BeatTag-macos-arm64.tar.gz`.
+            - **macOS 12 o más reciente, con procesador Intel**: `BeatTag-macos-intel.tar.gz`.
             - `SHA256SUMS.txt` — sumas para comprobar que la descarga es la que compiló GitHub.
+
+            Para saber qué Mac tienes: menú Apple → **Acerca de este Mac**. Si pone «Chip: Apple M…», es
+            Apple Silicon; si pone «Procesador: … Intel…», es Intel.
 
             ### Comprobar la descarga
 
             Windows (PowerShell): `Get-FileHash BeatTag.exe -Algorithm SHA256`
-            macOS (Terminal): `shasum -a 256 BeatTag-macos-universal.tar.gz`
+            macOS (Terminal): `shasum -a 256 BeatTag-macos-arm64.tar.gz` (o `BeatTag-macos-intel.tar.gz`)
 
             El resultado tiene que coincidir con la línea correspondiente de `SHA256SUMS.txt`.
 
             ### Primera vez en macOS
 
             La aplicación no está firmada ni notarizada, así que macOS la bloqueará al abrirla.
-            Para permitirla:
+            Para permitirla (con procesador Intel, el archivo es `BeatTag-macos-intel.tar.gz`):
 
             ```bash
-            tar -xzf BeatTag-macos-universal.tar.gz
+            tar -xzf BeatTag-macos-arm64.tar.gz
             xattr -dr com.apple.quarantine BeatTag.app
             open BeatTag.app
             ```
 
-            O bien: clic derecho sobre `BeatTag.app` → **Abrir** → *Abrir* en el aviso.
+            O, sin el Terminal: intenta abrirla una vez y después ve a **Ajustes del Sistema → Privacidad y
+            seguridad → Abrir igualmente**. En macOS 14 o anterior también sirve clic derecho sobre
+            `BeatTag.app` → **Abrir**.

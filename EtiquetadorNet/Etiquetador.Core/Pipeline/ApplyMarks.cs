@@ -17,17 +17,20 @@ public sealed class ApplyMarks
     private Dictionary<string, bool> _map = new(System.StringComparer.OrdinalIgnoreCase);
     private bool _dirty;
 
+    // Se toca desde la interfaz, el hilo de un lote y el de deshacer.
+    private readonly System.Threading.Lock _cerrojo = new();
+
     public ApplyMarks(string file) { _file = file; Load(); }
 
-    public int Count => _map.Count;
+    public int Count { get { lock (_cerrojo) return _map.Count; } }
 
     /// <summary>Lo que el usuario decidió para este archivo, o null si nunca tocó su casilla.</summary>
-    public bool? Get(string path)
-        => _map.TryGetValue(path, out var v) ? v : null;
+    public bool? Get(string path) { lock (_cerrojo) return _map.TryGetValue(path, out var v) ? v : null; }
 
     public void Set(string path, bool apply)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
+        using var _ = _cerrojo.EnterScope();
         if (_map.TryGetValue(path, out var v) && v == apply) return;
         _map[path] = apply;
         _dirty = true;
@@ -36,6 +39,7 @@ public sealed class ApplyMarks
     /// <summary>Olvida la decisión de un archivo (al aplicarlo o descartarlo ya no hace falta).</summary>
     public void Forget(string path)
     {
+        using var _ = _cerrojo.EnterScope();
         if (_map.Remove(path)) _dirty = true;
         if (_noSobrescribir) _olvidadas.Add(path);
     }
@@ -46,6 +50,7 @@ public sealed class ApplyMarks
     /// </summary>
     public int OlvidarSi(System.Func<string, bool> condicion)
     {
+        using var _ = _cerrojo.EnterScope();
         var fuera = new List<string>();
         foreach (var clave in _map.Keys) if (condicion(clave)) fuera.Add(clave);
         foreach (var clave in fuera) _map.Remove(clave);
@@ -59,26 +64,47 @@ public sealed class ApplyMarks
     /// </summary>
     public const char SeparadorHuella = '\u001F';
 
+    private static bool EsDe(string clave, string ruta)
+        => clave.StartsWith(ruta, System.StringComparison.OrdinalIgnoreCase)
+           && (clave.Length == ruta.Length || clave[ruta.Length] == SeparadorHuella);
+
+    /// <summary>Olvida todas las casillas de un archivo: la que lleva solo la ruta y las de cada propuesta. Devuelve cuántas.</summary>
+    public int OlvidarArchivo(string ruta) => OlvidarSi(clave => EsDe(clave, ruta));
+
     /// <summary>
-    /// El archivo se ha movido (Organizar por género, o deshacerlo): sus casillas pasan a la ruta nueva,
+    /// El archivo se ha movido o renombrado (o se ha deshecho): sus casillas pasan a la ruta nueva,
     /// la que lleva solo la ruta y las de cada propuesta («ruta␟huella»). Devuelve cuántas. Sin esto,
     /// MEDIDO en una biblioteca real, organizarla perdía 142 decisiones tomadas a mano en Enriquecer.
     /// </summary>
-    public int Mover(string origen, string destino)
+    public int Mover(string origen, string destino) => Mover(new[] { (origen, destino) });
+
+    /// <summary>
+    /// Lo mismo con muchos archivos, recorriendo las casillas una sola vez. MEDIDO con 20.000 canciones
+    /// movidas y 2.000 casillas: buscarlas archivo por archivo era lo que más tardaba de 14 s.
+    /// </summary>
+    public int Mover(IEnumerable<(string Origen, string Destino)> movidas)
     {
-        if (string.IsNullOrWhiteSpace(destino) || string.Equals(origen, destino, System.StringComparison.Ordinal)) return 0;
-        var prefijo = origen + SeparadorHuella;
-        var suyas = new List<string>();
-        foreach (var clave in _map.Keys)
-            if (string.Equals(clave, origen, System.StringComparison.OrdinalIgnoreCase)
-                || clave.StartsWith(prefijo, System.StringComparison.OrdinalIgnoreCase))
-                suyas.Add(clave);
-        foreach (var clave in suyas)
+        var destinos = new Dictionary<string, string>(System.StringComparer.OrdinalIgnoreCase);
+        foreach (var (origen, destino) in movidas)
+            if (!string.IsNullOrWhiteSpace(destino) && !string.Equals(origen, destino, System.StringComparison.Ordinal))
+                destinos[origen] = destino;
+        if (destinos.Count == 0) return 0;
+
+        using var _ = _cerrojo.EnterScope();
+        var suyas = new List<(string Clave, string Nueva, bool Valor)>();
+        foreach (var (clave, valor) in _map)
         {
-            var valor = _map[clave];
+            var corte = clave.IndexOf(SeparadorHuella);
+            if (destinos.TryGetValue(corte < 0 ? clave : clave[..corte], out var destino))
+                suyas.Add((clave, corte < 0 ? destino : destino + clave[corte..], valor));
+        }
+        foreach (var (clave, _, _) in suyas)
+        {
             _map.Remove(clave);
             if (_noSobrescribir) _olvidadas.Add(clave);
-            var nueva = destino + clave[origen.Length..];
+        }
+        foreach (var (_, nueva, valor) in suyas)
+        {
             _map[nueva] = valor;
             _olvidadas.Remove(nueva);
         }
@@ -88,6 +114,7 @@ public sealed class ApplyMarks
 
     public void Clear()
     {
+        using var _ = _cerrojo.EnterScope();
         if (_noSobrescribir) { _vaciadas = true; _dirty = true; }
         if (_map.Count == 0) return;
         _map.Clear();
@@ -120,8 +147,9 @@ public sealed class ApplyMarks
     /// </summary>
     public string Save()
     {
+        using var _ = _cerrojo.EnterScope();
         if (!_dirty) return "";
-        if (_noSobrescribir && !Releer()) return AvisoCarga;
+        if (!Releer()) return AvisoCarga;
         var error = ArchivoDatos.EscribirJson(_file, _map);
         if (error.Length == 0) _dirty = false;
         return error;
@@ -138,8 +166,10 @@ public sealed class ApplyMarks
     /// Visto en revisión (T10): sin esto, un marcas-aplicar.json bloqueado un momento al arrancar
     /// hacía perder todas las casillas de la sesión al cerrar.
     /// </summary>
-    private bool Releer()
+    public bool Releer()
     {
+        using var _ = _cerrojo.EnterScope();
+        if (!_noSobrescribir) return true;
         var leido = ArchivoDatos.LeerJson<Dictionary<string, bool>>(_file);
         AvisoCarga = leido.Aviso;
         if (leido.NoSobrescribir) return false;

@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Etiquetador.App.Services;
 
 namespace Etiquetador.Tests;
@@ -31,6 +33,24 @@ public class InstanciaUnicaTests
 
         using var otra = InstanciaUnica.Adquirir(nombre);
         Assert.True(otra.EsLaPrimera);
+    }
+
+    // BeatTag abierto como administrador: la segunda, normal, no tiene permiso sobre su cerrojo. Antes se
+    // tomaba por «no se puede saber» y se abría entera, con las dos escribiendo los mismos archivos. Aquí
+    // se simula con un cerrojo que no concede acceso a nadie.
+    [WindowsFact]
+    public void Un_cerrojo_sin_acceso_cuenta_como_que_ya_hay_una_abierta()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var nombre = NombreDePrueba();
+        var permisos = new MutexSecurity();
+        permisos.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null), MutexRights.FullControl, AccessControlType.Deny));
+        using var deOtra = MutexAcl.Create(initiallyOwned: false, nombre, out _, permisos);
+
+        using var segunda = InstanciaUnica.Adquirir(nombre);
+
+        Assert.False(segunda.EsLaPrimera);
+        Assert.False(segunda.AvisarALaPrimera());   // y Program lo dice con un mensaje antes de cerrarse
     }
 
     // La que sobra le pide a la abierta que se ponga delante: quien hace doble clic otra vez ve la

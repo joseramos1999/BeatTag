@@ -151,6 +151,28 @@ public class TextLayerTests
         => Assert.Equal("Lose control feat. Ciara, Fat Man Scoop",
             Feat.RemoveRedundantFeat("Lose control feat. Ciara, Fat Man Scoop", "Missy Elliott").Trim());
 
+    // El nombre del invitado era un trozo del de otro artista y se daba por repetido: se perdía.
+    [Theory]
+    [InlineData("One (feat. Rema)", "Remady, Manu-L")]
+    [InlineData("Tema (feat. Kes)", "Kesha")]
+    [InlineData("Loco (feat. Omi)", "Naomi")]
+    [InlineData("Calma (feat. Ty)", "Party Favor")]
+    [InlineData("Tema (feat. Тимати)", "Kartashow")]         // otro alfabeto: se quedaba en blanco
+    [InlineData("Tema (feat. DJ Тимати)", "DJ Smash")]
+    public void Rrf_conserva_al_invitado_que_es_un_trozo_de_otro_nombre(string titulo, string artista)
+        => Assert.Equal(titulo, Feat.RemoveRedundantFeat(titulo, artista));
+
+    // La misma persona escrita de otra forma sí está repetida.
+    [Theory]
+    [InlineData("Tema (feat. Jay Z)", "JAY-Z")]
+    [InlineData("Tema (feat. JayZ)", "Rihanna, Jay Z")]
+    [InlineData("Tema (feat. Beyonce)", "Beyoncé")]
+    [InlineData("Tema (feat. Natasja)", "Enur feat. Natasja")]
+    [InlineData("Tema (feat. Тимати)", "Kartashow, Тимати")]
+    [InlineData("Tema (feat. 嵐)", "宇多田, 嵐")]
+    public void Rrf_quita_al_invitado_aunque_se_escriba_de_otra_forma(string titulo, string artista)
+        => Assert.Equal("Tema", Feat.RemoveRedundantFeat(titulo, artista));
+
     // --- Sanitize y Format-ETA ---
     [Fact] public void San_quita_ilegales() => Assert.Equal("A B C", TextUtils.Sanitize("A/B: C?"));
     [Fact] public void Eta_minutos() => Assert.Equal("2m 5s", TextUtils.FormatEta(125));

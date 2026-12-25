@@ -14,7 +14,8 @@ public enum DuplicateMode
 }
 
 /// <summary>Un grupo de posibles duplicados (misma canción según el criterio elegido).</summary>
-public sealed record DuplicateGroup(string Key, string Artist, string Title, IReadOnlyList<Track> Tracks);
+/// <param name="Version">La versión de sus copias («clean»), o "" si no la nombran o el criterio no la mira.</param>
+public sealed record DuplicateGroup(string Key, string Artist, string Title, IReadOnlyList<Track> Tracks, string Version = "");
 
 /// <summary>Detecta canciones duplicadas por clave normalizada, con distintos criterios.</summary>
 public static class DuplicateFinder
@@ -24,34 +25,38 @@ public static class DuplicateFinder
     /// <summary>Clave de comparación (para TitleOnly / ArtistTitle). Los descriptores cuentan como título.</summary>
     public static string KeyOf(Track t, DuplicateMode mode = DuplicateMode.ArtistTitle)
         => mode == DuplicateMode.TitleOnly
-            ? TextUtils.Nk(t.Title)
-            : TextUtils.Nk(t.Artist) + "|" + TextUtils.Nk(t.Title);
+            ? TextUtils.NkSinPerderLetras(t.Title)
+            : TextUtils.NkArtista(t.Artist) + "|" + TextUtils.NkSinPerderLetras(t.Title);
 
     /// <summary>Agrupa los tracks con la misma clave (2+ copias) según <paramref name="mode"/>.</summary>
     public static IReadOnlyList<DuplicateGroup> Find(IEnumerable<Track> tracks, DuplicateMode mode = DuplicateMode.ArtistTitle)
     {
-        var withTitle = tracks.Where(t => !string.IsNullOrWhiteSpace(t.Title)).ToList();
+        var withTitle = tracks.Where(t => TextUtils.NkSinPerderLetras(t.Title).Length > 0).ToList();
 
         if (mode == DuplicateMode.ArtistTitleDuration)
             return FindByDuration(withTitle);
 
-        return withTitle
-            .GroupBy(t => KeyOf(t, mode))
-            .Where(g => g.Count() > 1 && TextUtils.Nk(g.First().Title).Length > 0)
-            .Select(g => { var f = g.First(); return new DuplicateGroup(g.Key, f.Artist ?? "", f.Title ?? "", g.ToList()); })
+        return (mode == DuplicateMode.TitleOnly ? withTitle.GroupBy(t => KeyOf(t, mode)) : PorVersion(withTitle))
+            .Where(g => g.Count() > 1)
+            .Select(g => { var f = g.First(); return new DuplicateGroup(KeyOf(f, mode), f.Artist ?? "", f.Title ?? "", g.ToList(), mode == DuplicateMode.TitleOnly ? "" : g.Key); })
             .OrderByDescending(g => g.Tracks.Count)
             .ThenBy(g => g.Artist)
             .ToList();
     }
+
+    // Los pools publican la clean, la dirty y la extended con el mismo artista y título en las etiquetas, y no
+    // son copias: «Marcar sobrantes» mandaba dos de las tres a la papelera. La versión solo se mira dentro de
+    // las que ya comparten clave, porque sale del nombre del archivo y con toda la biblioteca tarda.
+    private static IEnumerable<IGrouping<string, Track>> PorVersion(List<Track> withTitle)
+        => withTitle.GroupBy(t => KeyOf(t)).Where(g => g.Count() > 1).SelectMany(g => g.GroupBy(t => Dj.RevisionBandeja.GrabacionDe(t).Version));
 
     // Dentro de cada grupo artista|título, agrupa por CERCANÍA de duración (enlace por diferencia ≤ tolerancia),
     // no por bloques fijos: así "diferencia < 5 s" se respeta sin artefactos de frontera.
     private static IReadOnlyList<DuplicateGroup> FindByDuration(List<Track> withTitle)
     {
         var result = new List<DuplicateGroup>();
-        foreach (var g in withTitle.GroupBy(t => TextUtils.Nk(t.Artist) + "|" + TextUtils.Nk(t.Title)))
+        foreach (var g in PorVersion(withTitle))
         {
-            if (TextUtils.Nk(g.First().Title).Length == 0) continue;
             var sorted = g.OrderBy(t => t.DurationSeconds).ToList();
             int i = 0;
             while (i < sorted.Count)
@@ -61,7 +66,7 @@ public static class DuplicateFinder
                 if (j - i > 1)
                 {
                     var run = sorted.GetRange(i, j - i);
-                    result.Add(new DuplicateGroup(g.Key, run[0].Artist ?? "", run[0].Title ?? "", run));
+                    result.Add(new DuplicateGroup(KeyOf(run[0]), run[0].Artist ?? "", run[0].Title ?? "", run, g.Key));
                 }
                 i = j;
             }

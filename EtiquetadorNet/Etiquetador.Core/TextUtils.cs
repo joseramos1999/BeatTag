@@ -76,13 +76,14 @@ public static class TextUtils
     ///
     /// Los ordinales «ª» y «º» tampoco cuentan: Unicode los tiene por letras, pero son abreviaturas
     /// («5ª», «30ºC») y sin ellos el campo se entiende igual. Contándolos, «La 5ª Estación» se quedaba
-    /// entera en Unicode, acentos incluidos, cuando siempre se había propuesto «La 5 Estacion».
+    /// entera en Unicode, acentos incluidos, cuando siempre se había propuesto «La 5 Estacion». Ni las
+    /// letras modificadoras (U+02B0 a U+02FF): en «Donʼt» o «Hawaiʻi» hacen de apóstrofo.
     /// </summary>
     public static bool PierdeLetrasEnAscii(string? s)
     {
         if (string.IsNullOrEmpty(s)) return false;
         foreach (var c in SinMarcas(s))
-            if (c > '\x7E' && char.IsLetter(c) && c is not ('ª' or 'º')) return true;
+            if (c > '\x7E' && char.IsLetter(c) && c is not ('ª' or 'º' or (>= '\u02B0' and <= '\u02FF'))) return true;
         return false;
     }
 
@@ -131,6 +132,37 @@ public static class TextUtils
         foreach (var c in d)
             if (char.IsLetterOrDigit(c)) sb.Append(c);
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Clave para decidir si dos textos son EL MISMO: <see cref="Nk"/>, salvo que el texto pierda letras
+    /// al quedarse en ASCII (ver <see cref="PierdeLetrasEnAscii"/>); entonces conserva todas las letras y
+    /// cifras, de cualquier alfabeto.
+    ///
+    /// <see cref="NkClave"/> no basta aquí: solo recurre a los otros alfabetos si no queda ninguna letra
+    /// latina, y de «봄날 (Remix)» y «불타오르네 (Remix)» quedaba «remix» en las dos.
+    ///
+    /// Los acentos se quitan (cirílico y griego incluidos), pero no las marcas que en otras escrituras son
+    /// parte de la letra: sin ellas «ガラス» (cristal) sería «カラス» (cuervo), y el tailandés o el hindi se
+    /// quedarían sin vocales. La sigma griega del final de palabra es la misma letra que las demás: en
+    /// mayúsculas no se distinguen.
+    /// </summary>
+    public static string NkSinPerderLetras(string? s)
+        => PierdeLetrasEnAscii(s)
+            ? Rx(@"[^\p{L}\p{N}\p{Mn}\p{Mc}]|[\u02B0-\u036F\uFE00-\uFE0F]")
+                .Replace(s!.Normalize(NormalizationForm.FormKD).ToLowerInvariant(), "").Replace('ς', 'σ')
+            : Nk(s);
+
+    /// <summary>
+    /// <see cref="NkSinPerderLetras"/> de un artista. Las tiendas coreanas y japonesas lo escriben en los
+    /// dos alfabetos, «BTS (방탄소년단)», y es el mismo «BTS»: lo de los paréntesis no cuenta. En un título
+    /// sí cuenta, porque ahí va la versión.
+    /// </summary>
+    public static string NkArtista(string? s)
+    {
+        if (!PierdeLetrasEnAscii(s)) return Nk(s);
+        var fuera = NkSinPerderLetras(Rx(@"[(（\[][^)）\]]*[)）\]]").Replace(s!, " "));
+        return fuera.Length > 0 ? fuera : NkSinPerderLetras(s);
     }
 
     /// <summary>Limpia un texto para usarlo como nombre de archivo (quita ilegales, colapsa espacios).</summary>

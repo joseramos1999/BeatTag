@@ -26,6 +26,9 @@
                 <Button DockPanel.Dock="Right" Content="Entendido" VerticalAlignment="Top" Margin="10,0,0,0"
                         Command="{Binding DescartarAvisosCommand}"
                         ToolTip.Tip="Ocultar estos avisos. Si el problema sigue, volverán a aparecer." />
+                <Button DockPanel.Dock="Right" Content="Ir a la descarga" VerticalAlignment="Top" Margin="10,0,0,0"
+                        IsVisible="{Binding HayVersionNueva}" Command="{Binding AbrirDescargaCommand}"
+                        ToolTip.Tip="Abre en el navegador la página de la última versión. BeatTag no descarga ni instala nada." />
                 <TextBlock DockPanel.Dock="Left" Text="⚠" VerticalAlignment="Top" Margin="0,1,8,0" />
                 <SelectableTextBlock Text="{Binding Avisos}" Foreground="{DynamicResource AvisoTexto}"
                                      TextWrapping="Wrap" VerticalAlignment="Center" />
@@ -40,15 +43,15 @@
         <Border DockPanel.Dock="Bottom" IsVisible="{Binding Busy}"
                 Background="{DynamicResource AvisoFondo}" BorderBrush="{DynamicResource AvisoBorde}"
                 BorderThickness="0,1,0,0" Padding="10,6">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="⏳" VerticalAlignment="Center" />
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Text="⏳" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource AvisoTexto}" TextWrapping="Wrap"
                            IsVisible="{Binding !Cerrando}"
                            Text="{Binding BusyWhat, StringFormat='Proceso en curso en «{0}». El resto de la aplicación permanece bloqueado hasta que termine, para no alterar archivos que se están usando.'}" />
                 <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource AvisoTexto}" TextWrapping="Wrap"
                            IsVisible="{Binding Cerrando}"
                            Text="{Binding BusyWhat, StringFormat='Cerrando: se está deteniendo «{0}» y guardando lo que lleva hecho…'}" />
-            </StackPanel>
+            </DockPanel>
         </Border>
 
         <!--
@@ -59,11 +62,11 @@
         <Border DockPanel.Dock="Bottom" IsVisible="{Binding ComprobandoBiblioteca}"
                 Background="{DynamicResource InfoFondo}" BorderBrush="{DynamicResource InfoBorde}"
                 BorderThickness="0,1,0,0" Padding="10,4">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="🔄" VerticalAlignment="Center" />
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Text="🔄" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource InfoTexto}" TextWrapping="Wrap"
                            Text="Comprobando si hay cambios en tus carpetas. Puedes seguir trabajando mientras tanto." />
-            </StackPanel>
+            </DockPanel>
         </Border>
 
         <!--
@@ -74,11 +77,11 @@
         <Border DockPanel.Dock="Bottom" IsVisible="{Binding ShowSetupHint}"
                 Background="{DynamicResource InfoFondo}" BorderBrush="{DynamicResource InfoBorde}"
                 BorderThickness="0,1,0,0" Padding="10,6">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="👋" VerticalAlignment="Center" />
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Text="👋" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBlock Text="{Binding SetupHint}" VerticalAlignment="Center"
                            Foreground="{DynamicResource InfoTexto}" TextWrapping="Wrap" />
-            </StackPanel>
+            </DockPanel>
         </Border>
 
         <!--
@@ -144,7 +147,12 @@
             y a partir de ahí vive a la vez que las demás, mostrándose solo la activa: cada una guarda
             estado que no está en su ViewModel -posición de la tabla, selección, grupos desplegados-
             y volver a crearla en cada salto lo perdería.
+
+            600 es el alto con el que toda página enseña sus botones y su tabla. En una ventana más baja
+            la página se desplaza (GridBehaviors.DesplazarSiNoCabe).
         -->
-        <Grid Name="Contenido" />
+        <ScrollViewer Name="Hueco" VerticalScrollBarVisibility="Auto">
+            <Grid Name="Contenido" Height="600" />
+        </ScrollViewer>
     </DockPanel>
 </Window>

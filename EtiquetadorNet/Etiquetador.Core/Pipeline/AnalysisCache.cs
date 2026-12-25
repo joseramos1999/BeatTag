@@ -23,20 +23,29 @@ public sealed class AnalysisCache
     private Dictionary<string, Entry> _map = new(System.StringComparer.OrdinalIgnoreCase);
     private bool _dirty;
 
+    // Se puede descartar una canción (Remove y Save, desde la interfaz) mientras el análisis añade
+    // resultados en otro hilo: todo lo que toca el mapa pasa por aquí. El disco se mira fuera.
+    private readonly object _cerrojo = new();
+
     public AnalysisCache(string file) { _file = file; Load(); }
 
     /// <summary>Resultado cacheado si el archivo no ha cambiado y la firma de opciones coincide; si no, null.</summary>
-    public ProcessResult? Get(string path, string sig)
+    /// <param name="visto">
+    /// La fecha y el tamaño con que la biblioteca leyó el archivo (<see cref="ScanCache.Sello"/>). Si son
+    /// los del análisis, no se mira el disco: es para rellenar una lista con toda la biblioteca desde el
+    /// hilo de la interfaz. MEDIDO con 20.000 archivos en un SSD: mirarlos uno a uno, 1.141-1.555 ms.
+    /// </param>
+    public ProcessResult? Get(string path, string sig, (long M, long S)? visto = null)
     {
-        if (!Stat(path, out var m, out var s)) return null;
-        if (_map.TryGetValue(path, out var e) && e.M == m && e.S == s && e.Sig == sig)
-        {
-            // Lo que guardó una versión anterior de las reglas sale ya puesto al día (sin red): sin
-            // esto se aplicaría tal cual, sin las comprobaciones de ahora. Ver ResultadoAnterior.
+        Entry? e;
+        lock (_cerrojo) _map.TryGetValue(path, out e);
+        if (e == null || e.Sig != sig) return null;
+        if (visto != (e.M, e.S) && (!Stat(path, out var m, out var s) || e.M != m || e.S != s)) return null;
+        // Lo que guardó una versión anterior de las reglas sale ya puesto al día (sin red): sin
+        // esto se aplicaría tal cual, sin las comprobaciones de ahora. Ver ResultadoAnterior.
+        lock (_cerrojo)
             if (ResultadoAnterior.Actualizar(e.R)) _dirty = true;
-            return e.R;
-        }
-        return null;
+        return e.R;
     }
 
     public void Set(string path, string sig, ProcessResult r)
@@ -48,14 +57,18 @@ public sealed class AnalysisCache
         // análisis vuelve a preguntar; lo que había antes (si había) se queda como estaba.
         if (r.IncompletoPorLaRed) return;
         if (!Stat(path, out var m, out var s)) return;
-        _map[path] = new Entry { M = m, S = s, Sig = sig, R = r };
-        _dirty = true;
+        lock (_cerrojo)
+        {
+            _map[path] = new Entry { M = m, S = s, Sig = sig, R = r };
+            _dirty = true;
+        }
     }
 
     /// <summary>Olvida el resultado de un archivo concreto (al descartarlo a mano).</summary>
     public void Remove(string path)
     {
-        if (_map.Remove(path)) _dirty = true;
+        lock (_cerrojo)
+            if (_map.Remove(path)) _dirty = true;
     }
 
     /// <summary>
@@ -70,8 +83,11 @@ public sealed class AnalysisCache
     {
         if (vieja == nueva) return 0;
         var n = 0;
-        foreach (var e in _map.Values.Where(e => e.Sig == vieja)) { e.Sig = nueva; n++; }
-        if (n > 0) _dirty = true;
+        lock (_cerrojo)
+        {
+            foreach (var e in _map.Values.Where(e => e.Sig == vieja)) { e.Sig = nueva; n++; }
+            if (n > 0) _dirty = true;
+        }
         return n;
     }
 
@@ -92,8 +108,11 @@ public sealed class AnalysisCache
     public void Prune(ISet<string> livePaths, IReadOnlyCollection<string> raices)
     {
         if (raices.Count == 0) return;
-        var stale = _map.Keys.Where(k => !livePaths.Contains(k) && raices.Any(r => Rutas.EstaDentroDe(k, r))).ToList();
-        foreach (var k in stale) { _map.Remove(k); _dirty = true; }
+        lock (_cerrojo)
+        {
+            var stale = _map.Keys.Where(k => !livePaths.Contains(k) && raices.Any(r => Rutas.EstaDentroDe(k, r))).ToList();
+            foreach (var k in stale) { _map.Remove(k); _dirty = true; }
+        }
     }
 
     /// <summary>Entradas guardadas (para pruebas y diagnóstico).</summary>
@@ -107,9 +126,12 @@ public sealed class AnalysisCache
 
     public void Clear()
     {
-        _map.Clear();
-        _dirty = false;
-        try { if (File.Exists(_file)) File.Delete(_file); } catch { }
+        lock (_cerrojo)
+        {
+            _map.Clear();
+            _dirty = false;
+            try { if (File.Exists(_file)) File.Delete(_file); } catch { }
+        }
     }
 
     /// <summary>
@@ -119,11 +141,14 @@ public sealed class AnalysisCache
     /// </summary>
     public string Save()
     {
-        if (!_dirty) return "";
-        if (_noSobrescribir && !Releer()) return AvisoCarga;
-        var error = ArchivoDatos.EscribirJson(_file, _map);
-        if (error.Length == 0) _dirty = false;
-        return error;
+        lock (_cerrojo)
+        {
+            if (!_dirty) return "";
+            if (_noSobrescribir && !Releer()) return AvisoCarga;
+            var error = ArchivoDatos.EscribirJson(_file, _map);
+            if (error.Length == 0) _dirty = false;
+            return error;
+        }
     }
 
     /// <summary>
@@ -167,14 +192,14 @@ public sealed class AnalysisCache
     ///
     /// Cada dato vale también para la ruta que tendrá el archivo al aplicar el nombre propuesto (ver
     /// <see cref="RutasDeLaLetra"/>), sin pisar el dato propio de esa ruta si lo tiene.
-    ///
-    /// Recorre la caché entera: hay que llamarlo cuando nadie la esté modificando (al cargarla).
     /// </summary>
     public List<KeyValuePair<string, Analysis.Explicitness>> LetraDelCatalogo()
     {
         var porRuta = new Dictionary<string, Analysis.Explicitness>(System.StringComparer.OrdinalIgnoreCase);
         var renombradas = new List<KeyValuePair<string, Analysis.Explicitness>>();
-        foreach (var (ruta, e) in _map)
+        KeyValuePair<string, Entry>[] guardado;
+        lock (_cerrojo) guardado = _map.ToArray();
+        foreach (var (ruta, e) in guardado)
         {
             // Una entrada con «"R": null» en el JSON (escrita a mano o dañada) no tiene dato.
             if (e?.R is not { } r || r.Explicit == Analysis.Explicitness.Unknown) continue;

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -523,7 +524,11 @@ public sealed partial class FiltroFila : ObservableObject
 
     public bool SePuedeUsar => Filtro.Valido;
     public string Campo => Filtro.NombreCampo;
-    public string Valor => Filtro.Valor;
+    /// <summary>En los rangos, un extremo a cero es «sin límite»: «135-0» se lee «135 o más».</summary>
+    public string Valor => Filtro.Campo is not ("bpm" or "anio") ? Filtro.Valor
+        : Filtro.Valor.StartsWith("0-", StringComparison.Ordinal) ? "hasta " + Filtro.Valor[2..]
+        : !Filtro.Valor.EndsWith("-0", StringComparison.Ordinal) ? Filtro.Valor
+        : Filtro.Campo == "anio" ? "desde " + Filtro.Valor[..^2] : Filtro.Valor[..^2] + " o más";
     public string Cita => Filtro.Cita.Length > 0 ? $"«{Filtro.Cita}»" : "";
     public string Origen => !Filtro.Valido ? "Descartado" : Filtro.Origen == OrigenFiltro.Frase ? "Leído en tu frase" : "Propuesto por la IA: revísalo";
     public string Motivo => Filtro.Descartado.Length > 0
@@ -565,8 +570,11 @@ public sealed partial class BusquedaFraseViewModel : ObservableObject
         if (frase.Length == 0) { _p.Status = "Escribe qué buscas."; return; }
         if (!_p.BibliotecaLista(out var motivo)) { _p.Status = motivo; return; }
 
-        var voc = await Task.Run(() => new VocabularioBiblioteca(_p.Engine.Library.Tracks.ToList()), ct);
-        var reglas = BusquedaIa.DesdeFrase(frase, voc);
+        var (voc, reglas) = await Task.Run(() =>
+        {
+            var v = new VocabularioBiblioteca(_p.Engine.Library.Tracks.ToList());
+            return (v, BusquedaIa.DesdeFrase(frase, v));
+        }, ct);
         var ia = new List<FiltroPropuesto>();
         var nota = "";
 
@@ -849,8 +857,7 @@ public sealed partial class FichasIaViewModel : ObservableObject
         HayAceptacionQueDeshacer = _aceptaciones.Count > 0;
 
         var devueltas = cambios.Deshacer(_p.Engine.Fichas);
-        var err = _p.Engine.Fichas.Guardar();
-        if (err.Length > 0) _p.Engine.Logger.Err("No se pudieron guardar las fichas de DJ: " + err);
+        var err = _p.Engine.GuardarFichas();
         foreach (var f in filas)
         {
             f.Aceptar = false;
@@ -919,19 +926,19 @@ public sealed class AceptacionFichas
 public sealed partial class GeneroFila : ObservableObject, IFilaMarcable
 {
     public string Original { get; }
-    public int Canciones { get; }
     public OrigenGenero OrigenValor { get; private set; }
 
     public GeneroFila(PropuestaGenero p)
     {
         Original = p.Original;
-        Canciones = p.Canciones;
+        _canciones = p.Canciones;
         OrigenValor = p.Origen;
         _propuesto = p.Propuesto;
         // Lo que dicen las reglas sale marcado; lo que propone la IA, no: hay que elegirlo a propósito.
         _aplicar = p.Origen is OrigenGenero.Regla or OrigenGenero.NoEsGenero;
     }
 
+    [ObservableProperty] private int _canciones;
     [ObservableProperty] private string _propuesto;
     [ObservableProperty] private bool _aplicar;
     bool IFilaMarcable.Marcada { get => Aplicar; set => Aplicar = value; }
@@ -990,13 +997,24 @@ public sealed partial class GenerosIaViewModel : ObservableObject
         var grupos = preguntar.GroupBy(VocabularioBiblioteca.Clave, StringComparer.Ordinal)
                               .Where(g => g.Key.Length > 0).ToList();
         var corte = new CorteIa();
+        var sinConsultar = 0;
         for (var i = 0; i < grupos.Count; i++)
         {
-            ct.ThrowIfCancellationRequested();
             var representante = grupos[i].OrderByDescending(r => filas[r].Canciones).First();
-            var (json, error) = await _p.Engine.Ai.PedirJsonAsync(
-                GenerosIa.Sistema, GenerosIa.Peticion(representante, destinos), _p.Modelo, 48,
-                $"genero:{huella}:{grupos[i].Key}", ct);
+            JsonNode? json;
+            string error;
+            try
+            {
+                (json, error) = await _p.Engine.Ai.PedirJsonAsync(
+                    GenerosIa.Sistema, GenerosIa.Peticion(representante, destinos), _p.Modelo, 48,
+                    $"genero:{huella}:{grupos[i].Key}", ct);
+            }
+            // Cancelar es dejar de preguntar: lo de las reglas y lo ya contestado se enseña igual.
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                sinConsultar = grupos.Count - i;
+                break;
+            }
             if (error.Length > 0)
             {
                 // Si la IA ha dejado de responder, lo que queda se propone solo con reglas.
@@ -1015,14 +1033,26 @@ public sealed partial class GenerosIaViewModel : ObservableObject
         }
         if (corte.Cortado) _p.IaPerdida(corte.Motivo);
 
+        // Con la pasada a medias, lo que ya estaba en la tabla se queda como se dejó, con sus casillas.
+        if (sinConsultar > 0)
+            foreach (var deAntes in Filas)
+                if (filas.TryGetValue(deAntes.Original, out var nueva))
+                {
+                    deAntes.Canciones = nueva.Canciones;
+                    filas[deAntes.Original] = deAntes;
+                }
+
         Filas.Clear();
         foreach (var f in filas.Values.Where(f => f.Cambia).OrderByDescending(f => f.Canciones)) Filas.Add(f);
 
         var cambian = Filas.Sum(f => f.Canciones);
         Resumen = $"{propuestas.Count} géneros distintos · {Filas.Count} con propuesta ({cambian} canciones)";
         _p.Status = (corte.Cortado ? $"Se ha dejado de preguntar a la IA tras {CorteIa.FallosSeguidos} fallos seguidos: {corte.Motivo} " : "")
+                  + (sinConsultar == 0 ? ""
+                     : sinConsultar == 1 ? "Cancelado: queda 1 género sin consultar a la IA. "
+                     : $"Cancelado: quedan {sinConsultar} géneros sin consultar a la IA. ")
                   + (Filas.Count == 0
-                      ? "No hay nada que unificar."
+                      ? sinConsultar > 0 ? "De momento no hay ninguna propuesta." : "No hay nada que unificar."
                       : $"{Resumen}. Las de la IA salen desmarcadas: revísalas antes de marcarlas.");
     });
 
@@ -1061,7 +1091,16 @@ public sealed partial class GenerosIaViewModel : ObservableObject
         var res = await Task.Run(() => _p.Engine.AplicarGeneros(cambios, progreso, ct));
 
         await _p.Engine.Library.RefrescarAsync(cambios.Select(c => c.FilePath));   // solo lo escrito, sin recorrer las carpetas
-        foreach (var f in Filas.Where(f => f.Aplicar).ToList()) Filas.Remove(f);
+
+        // Si no se ha completado (cancelado, sin poder anotar para deshacer, algún archivo que falla), lo
+        // pendiente sigue en la tabla, con las canciones que le quedan. Completado, se quitan todas las
+        // marcadas: si alguna canción conserva el valor de antes es porque ya se leía como el nuevo.
+        var quedan = res.Cancelado || res.Fallos.Count > 0
+            ? _p.Engine.Library.Tracks.CountBy(t => t.Genre ?? "", StringComparer.Ordinal).ToDictionary(StringComparer.Ordinal)
+            : new Dictionary<string, int>();
+        foreach (var f in Filas.Where(f => f.Aplicar).ToList())
+            if (quedan.TryGetValue(f.Original, out var n)) f.Canciones = n;
+            else Filas.Remove(f);
 
         var texto = $"Género actualizado en {res.Escritas} canciones";
         if (res.Fallos.Count > 0) texto += $" · {res.Fallos.Count} no se pudieron escribir (detalle en el registro)";
@@ -1382,19 +1421,28 @@ public sealed partial class CompletarNombresViewModel : ObservableObject
         var conIa = 0;
         var consultarIa = UsarIa && _p.IaDisponible;
         var motivoCorte = "";
+        var sinConsultar = 0;
         if (consultarIa && paraIa.Count > 0) _p.Engine.Ai.Reset();
         for (var i = 0; i < paraIa.Count; i++)
         {
-            ct.ThrowIfCancellationRequested();
             var t = paraIa[i];
             string porQueNo;
+            if (consultarIa && ct.IsCancellationRequested)
+            {
+                // Cancelar es dejar de preguntar: lo ya resuelto se enseña igual y el resto sale sin propuesta.
+                consultarIa = false;
+                sinConsultar = paraIa.Count - i;
+            }
             if (!consultarIa)
-                porQueNo = motivoCorte.Length > 0 ? "Sus etiquetas no lo completan y la IA local se ha desactivado a mitad"
+                porQueNo = sinConsultar > 0 ? "Sus etiquetas no lo completan y cancelaste antes de preguntar a la IA"
+                         : motivoCorte.Length > 0 ? "Sus etiquetas no lo completan y la IA local se ha desactivado a mitad"
                          : UsarIa ? "Sus etiquetas no lo completan y la IA local no está disponible"
                                   : "Sus etiquetas no lo completan y la IA está desactivada";
             else
             {
-                var ia = await _p.Engine.Ai.ParseAsync(Nombre(t), t.Artist ?? "", t.Title ?? "", _p.Modelo, ct);
+                AiParse? ia;
+                try { ia = await _p.Engine.Ai.ParseAsync(Nombre(t), t.Artist ?? "", t.Title ?? "", _p.Modelo, ct); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { i--; continue; }   // esta también queda sin consultar
                 _p.Progress = 100.0 * (i + 1) / paraIa.Count;
                 _p.Status = $"Consultando a la IA… {i + 1} de {paraIa.Count}";
 
@@ -1432,6 +1480,9 @@ public sealed partial class CompletarNombresViewModel : ObservableObject
                 + (sinPropuesta > 0 ? $" · {sinPropuesta} sin propuesta" : "");
         if (motivoCorte.Length > 0) _p.IaPerdida(motivoCorte);
         _p.Status = (motivoCorte.Length > 0 ? $"La IA local se ha desactivado: {motivoCorte} " : "")
+                  + (sinConsultar == 0 ? ""
+                     : sinConsultar == 1 ? "Cancelado: queda 1 nombre sin consultar a la IA. "
+                     : $"Cancelado: quedan {sinConsultar} nombres sin consultar a la IA. ")
                   + Resumen + ". Lo que sale de las etiquetas va marcado; lo de la IA, no."
                   + (sinPropuesta > 0 ? " Los que no tienen propuesta van al final: escribe el nombre completo y se marcan solos." : "");
     });
@@ -1451,7 +1502,7 @@ public sealed partial class CompletarNombresViewModel : ObservableObject
                 ? (OrigenCompletado.IaConfirmada, $"Deezer: {hit.Artist} - {hit.Title}")
                 : (OrigenCompletado.IaSinConfirmar, "La IA lo completó; Deezer no encuentra esa canción");
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        // También al cancelar: la IA ya ha contestado, solo se queda sin contrastar.
         catch { return (OrigenCompletado.IaSinConfirmar, "La IA lo completó; no se pudo consultar el catálogo"); }
     }
 

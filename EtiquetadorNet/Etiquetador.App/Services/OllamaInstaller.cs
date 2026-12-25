@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Etiquetador.Core;
@@ -109,31 +110,23 @@ public static class OllamaInstaller
     }
 
     /// <summary>true si este equipo tiene el gestor de paquetes que hace falta (winget o brew).</summary>
-    public static bool HayGestorDePaquetes()
-    {
-        // brew no siempre está en el PATH del proceso (los instaladores lo añaden al perfil del
-        // intérprete de órdenes, que una aplicación de escritorio no llega a leer), así que se
-        // buscan también sus dos rutas de siempre.
-        foreach (var orden in EsWindows
-                     ? new[] { "winget" }
-                     : new[] { "brew", "/opt/homebrew/bin/brew", "/usr/local/bin/brew" })
-        {
-            if (Responde(orden, "--version")) return true;
-        }
-        return false;
-    }
+    public static bool HayGestorDePaquetes() => RutaGestor() != null;
 
     /// <summary>Ruta del gestor de paquetes utilizable, o null si no hay ninguno.</summary>
-    private static string? RutaGestor()
-    {
-        foreach (var orden in EsWindows
-                     ? new[] { "winget" }
-                     : new[] { "brew", "/opt/homebrew/bin/brew", "/usr/local/bin/brew" })
-        {
-            if (Responde(orden, "--version")) return orden;
-        }
-        return null;
-    }
+    private static string? RutaGestor() => OrdenesGestor().FirstOrDefault(orden => Responde(orden, "--version"));
+
+    /// <summary>
+    /// Dónde puede estar el gestor de paquetes. En Windows, solo con su ruta completa: con el nombre
+    /// suelto se ejecutaba antes cualquier «winget.exe» que hubiera en la carpeta de BeatTag, que a
+    /// menudo es la de Descargas.
+    ///
+    /// brew no siempre está en el PATH del proceso (los instaladores lo añaden al perfil del intérprete
+    /// de órdenes, que una aplicación de escritorio no llega a leer), así que se buscan también sus dos
+    /// rutas de siempre.
+    /// </summary>
+    internal static string[] OrdenesGestor() => EsWindows
+        ? new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps", "winget.exe") }
+        : new[] { "brew", "/opt/homebrew/bin/brew", "/usr/local/bin/brew" };
 
     private static bool Responde(string orden, string argumento)
     {

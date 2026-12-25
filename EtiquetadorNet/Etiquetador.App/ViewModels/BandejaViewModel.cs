@@ -513,10 +513,14 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
 
     private void GuardarFicha() => AplicarFicha(Editor.Cambios());
 
-    public void PonerEnergiaRapida(int energia)
+    public async void PonerEnergiaRapida(int energia)
     {
         if (Seleccion.Count == 0) return;
-        AplicarFicha(new CambiosFicha { Energia = Math.Clamp(energia, 0, Fichas.EnergiaMaxima) });
+        // Con lo escrito en el panel, que al releer la ficha se perdería.
+        var guardado = _engine.GuardarFichasEnSegundoPlano(Seleccion.Select(r => r.FilePath).ToList(),
+            Editor.Cambios() with { Energia = Math.Clamp(energia, 0, Fichas.EnergiaMaxima) });
+        MostrarCambiadas();
+        Status = TextoGuardada(await guardado);
     }
 
     private void AplicarFicha(CambiosFicha cambios)
@@ -525,16 +529,24 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
         if (!cambios.HayAlguno) { Status = "No hay cambios que guardar."; return; }
         var err = _engine.GuardarFichas(Seleccion.Select(r => r.FilePath).ToList(), cambios);
         _errorAlGuardar = err;
+        MostrarCambiadas();
+        Status = TextoGuardada(err);
+    }
+
+    private void MostrarCambiadas()
+    {
         foreach (var r in Seleccion) r.Actualizar(_engine.Fichas.Obtener(r.FilePath));
         _sel.Recargar();
         _guardando = true;
         try { _engine.AvisarFichasCambiadas(); }
         finally { _guardando = false; }
-        Status = err.Length > 0 ? $"⚠ No se pudo guardar en disco: {err}" : "Ficha guardada.";
     }
+
+    private static string TextoGuardada(string err) => err.Length > 0 ? $"⚠ No se pudo guardar en disco: {err}" : "Ficha guardada.";
 
     private void RefrescarFichas()
     {
+        GuardarLoEscrito("antes de actualizar las fichas");
         foreach (var r in Rows) r.Actualizar(_engine.Fichas.Obtener(r.FilePath));
         _sel.Recargar();
     }
@@ -543,23 +555,30 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
     {
         if (IsBusy || Seleccion.Count == 0) return;
         var rutas = Seleccion.Select(r => r.FilePath).ToList();
+        GuardarLoEscrito("antes de escribir el comentario");
+        using var cts = new CancellationTokenSource();
+        _pasoCts = cts;
         IsBusy = true;
+        Pasando = true;
         Status = $"Escribiendo la ficha en el comentario de {Canciones(rutas.Count)}…";
         try
         {
             _engine.ReleaseAudio();
-            var res = await Task.Run(() => _engine.VolcarFichasAlComentario(rutas));
+            var res = await Task.Run(() => _engine.VolcarFichasAlComentario(rutas, cts.Token));
             Status = FichasViewModel.TextoVolcado(res);
         }
         catch (Exception e) { Status = "Error al escribir el comentario: " + e.Message; }
-        finally { IsBusy = false; }
+        finally { _pasoCts = null; Pasando = false; IsBusy = false; }
     }
 
     // --- Pasar a la biblioteca ---
 
     public IReadOnlyList<BandejaRow> Preparadas => Rows.Where(r => r.EstadoValor == EstadoBandeja.Preparada).ToList();
 
-    /// <summary>Se están pasando canciones a la biblioteca: se muestra «Cancelar el proceso».</summary>
+    /// <summary>
+    /// Se están pasando canciones a la biblioteca o escribiendo su ficha en el comentario: se muestra
+    /// «Cancelar el proceso».
+    /// </summary>
     [ObservableProperty] private bool _pasando;
 
     private CancellationTokenSource? _pasoCts;
@@ -643,7 +662,10 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
         return texto;
     }
 
-    /// <summary>Para el paso a la biblioteca entre un archivo y el siguiente: lo ya pasado se queda y se puede deshacer.</summary>
+    /// <summary>
+    /// Para el paso a la biblioteca o la escritura en los comentarios entre un archivo y el siguiente:
+    /// lo ya hecho se queda y se puede deshacer.
+    /// </summary>
     [RelayCommand]
     private void CancelarPaso()
     {
@@ -696,7 +718,7 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
             });
             // Con token: al cerrar la ventana se para entre un archivo y el siguiente, y lo ya enviado
             // se olvida y se guarda como siempre (hallazgo rendimiento-3).
-            var res = await EnvioPapelera.EnviarAsync(rutas, progreso: avance, ct: cts.Token);
+            var res = await EnvioPapelera.EnviarAsync(rutas, EnviarUno, avance, cts.Token);
 
             foreach (var ruta in res.Enviadas)
             {
@@ -728,8 +750,8 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
     private CancellationTokenSource? _descarteCts;
 
     /// <summary>
-    /// Para el descarte a la papelera o el paso a la biblioteca entre un archivo y el siguiente. Lo usa
-    /// el cierre de la ventana.
+    /// Para lo que esté en marcha entre un archivo y el siguiente: el descarte a la papelera, el paso a
+    /// la biblioteca o la escritura en los comentarios. Lo usa el cierre de la ventana.
     /// </summary>
     public void Cancelar()
     {
@@ -749,6 +771,9 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
         AplicarFiltro();
         ActualizarRecuento();
     }
+
+    /// <summary>Cómo se envía cada archivo: la papelera del sistema. Las pruebas ponen una de mentira.</summary>
+    internal Func<string, (bool Ok, string Error)> EnviarUno { get; init; } = Papelera.Enviar;
 
     // --- Sustituir la copia de la biblioteca (I14) ---
 
@@ -796,7 +821,7 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
                 if (manifiesto == null)
                     return new ResultadoSustitucion(vieja,
                         $"No se puede anotar el cambio para deshacer ({error}), así que no se ha tocado ningún archivo.", false);
-                var r = SustitucionBandeja.Ejecutar(nueva, vieja, Papelera.Enviar, manifiesto.Anotar,
+                var r = SustitucionBandeja.Ejecutar(nueva, vieja, EnviarUno, manifiesto.Anotar,
                                                     SustitucionBandeja.CarpetaDiario(paths.DataDir));
                 // Las etiquetas de DJ, en el MISMO historial: deshacer la sustitución las quita antes
                 // de devolver la descarga a la bandeja (se deshace del final al principio).
@@ -821,7 +846,7 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
             }
 
             SustitucionBandeja.LlevarFicha(_engine.Fichas, vieja, nueva, res.Destino);
-            var errFichas = _engine.Fichas.Guardar();
+            var errFichas = _engine.GuardarFichas();
             registro.Destino = res.Destino;
             registro.FichaPuesta = _engine.Fichas.Obtener(res.Destino);
             // ANTES de que las cachés sigan a la descarga: lo decidido sobre la copia antigua no vale
@@ -976,12 +1001,8 @@ public partial class BandejaViewModel : ViewModelBase, IEstadoPagina, IProgresoP
 
     private void GuardarBandeja()
     {
-        var err = _engine.Bandeja.Guardar();
-        if (err.Length > 0)
-        {
-            _engine.Logger.Err("No se pudo guardar el estado de la bandeja: " + err);
-            Status = "⚠ No se pudo guardar el estado de la bandeja: " + err;
-        }
+        var err = _engine.Registrar("el estado de la bandeja", _engine.Bandeja.Guardar());
+        if (err.Length > 0) Status = "⚠ No se pudo guardar el estado de la bandeja: " + err;
     }
 
     // --- Menú contextual ---

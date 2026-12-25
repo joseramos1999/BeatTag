@@ -83,7 +83,9 @@ public partial class QualityViewModel : ScanViewModelBase, IPaginaVisible, IProg
 {
     private readonly AppEngine _engine;
 
-    public ObservableCollection<QualRow> Rows { get; } = new();
+    // Se rellena en bloque: añadidas una a una, 20.000 filas agrupadas bloqueaban la ventana cerca de un segundo.
+    private readonly ListaEnBloque<QualRow> _filas = new();
+    public ObservableCollection<QualRow> Rows => _filas;
     public DataGridCollectionView RowsView { get; }
 
     [ObservableProperty] private QualRow? _selectedRow;
@@ -180,9 +182,9 @@ public partial class QualityViewModel : ScanViewModelBase, IPaginaVisible, IProg
 
     protected override void Recompute()
     {
-        Rows.Clear();
         // Sin biblioteca escaneada no hay nada que contar: se deja la indicación de pulsar «Analizar».
-        if (!Store.IsScanned) { ContarFiltradas(); return; }
+        if (!Store.IsScanned) { Rows.Clear(); ContarFiltradas(); return; }
+        var filas = new List<QualRow>(Store.Tracks.Count);
         foreach (var t in Store.Tracks)
         {
             var tier = AudioQuality.Rate(t);
@@ -201,9 +203,10 @@ public partial class QualityViewModel : ScanViewModelBase, IPaginaVisible, IProg
             };
             // Lo último leído de la caché, para no dejar las columnas vacías mientras se relee.
             if (_medidas.TryGetValue(t.FilePath, out var m)) fila.PonerMedida(m);
-            Rows.Add(fila);
+            filas.Add(fila);
         }
-        RowsView.Refresh();
+        RowsView.MoveCurrentToPosition(-1);   // si no, al rehacerla la tabla elige sola la primera fila
+        _filas.Reemplazar(filas);
         ContarFiltradas();
         ActualizarEstado();
         // Las medidas guardadas se validan contra el disco (fecha y tamaño de cada archivo) fuera del
@@ -407,7 +410,7 @@ public partial class QualityViewModel : ScanViewModelBase, IPaginaVisible, IProg
     /// <summary>
     /// Resumen del análisis del espectro, con el número bien puesto. Los que no se pudieron leer y los
     /// que este sistema no sabe decodificar se dicen aparte: no es lo mismo un archivo dañado que un
-    /// FLAC en macOS.
+    /// WMA en macOS.
     /// </summary>
     internal static string TextoResumenEspectro(int analizados, int sospechosos, int dudosos, int sinLeer, int noAnalizables)
     {
@@ -421,8 +424,8 @@ public partial class QualityViewModel : ScanViewModelBase, IPaginaVisible, IProg
         var texto = string.Join(" · ", partes) + ".";
         if (noAnalizables > 0)
             texto += noAnalizables == 1
-                ? " En este sistema solo se analizan archivos MP3, WAV y AIFF: 1 archivo de otro formato queda sin analizar."
-                : $" En este sistema solo se analizan archivos MP3, WAV y AIFF: {noAnalizables} archivos de otros formatos quedan sin analizar.";
+                ? $" En este sistema solo se analizan archivos {AudioSamples.FormatosFueraDeWindows}: 1 archivo de otro formato queda sin analizar."
+                : $" En este sistema solo se analizan archivos {AudioSamples.FormatosFueraDeWindows}: {noAnalizables} archivos de otros formatos quedan sin analizar.";
         return texto;
     }
 }

@@ -45,6 +45,21 @@
         <Style Selector="DataGrid">
             <Setter Property="RowHeight" Value="{DynamicResource FilaAltura}" />
         </Style>
+        <!-- Menos margen lateral en celdas y cabeceras: en las columnas estrechas (Año, BPM, Dur.) los
+             12 píxeles por lado del tema no dejaban leer ni un año entero. -->
+        <Style Selector="DataGridCell TextBlock#CellTextBlock">
+            <Setter Property="Margin" Value="8,0" />
+        </Style>
+        <Style Selector="DataGridColumnHeader">
+            <Setter Property="Padding" Value="8,0,0,0" />
+        </Style>
+
+        <!-- Las pestañas del tema van a 24 puntos y 48 de alto: las ocho del Asistente ocupaban cinco
+             filas en una ventana pequeña y no dejaban sitio a la tabla. -->
+        <Style Selector="TabItem">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="MinHeight" Value="34" />
+        </Style>
 
         <!--
             Un botón de la barra lateral. Se le da forma aquí para no repetirla trece veces.

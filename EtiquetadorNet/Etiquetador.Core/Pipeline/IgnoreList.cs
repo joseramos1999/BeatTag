@@ -14,13 +14,16 @@ public sealed class IgnoreList
     private HashSet<string> _set = new(System.StringComparer.OrdinalIgnoreCase);
     private bool _dirty;
 
+    // Se toca desde la interfaz, el hilo de un lote y el de deshacer.
+    private readonly System.Threading.Lock _cerrojo = new();
+
     // El archivo existe pero no se pudo leer ni apartar: guardar encima lo sustituiría por lo poco
     // que haya en memoria. Mientras dure, Save no escribe.
     private bool _noSobrescribir;
 
     public IgnoreList(string file) { _file = file; Load(); }
 
-    public int Count => _set.Count;
+    public int Count { get { lock (_cerrojo) return _set.Count; } }
 
     /// <summary>
     /// "" si se cargó con normalidad; si no, qué pasó con el archivo (apartado por ilegible, o
@@ -29,18 +32,20 @@ public sealed class IgnoreList
     public string AvisoCarga { get; private set; } = "";
 
     /// <summary>Las rutas descartadas, ordenadas por nombre de archivo. Para poder elegir cual recuperar.</summary>
-    public IReadOnlyList<string> Items => _set.OrderBy(System.IO.Path.GetFileName, System.StringComparer.OrdinalIgnoreCase).ToList();
+    public IReadOnlyList<string> Items { get { lock (_cerrojo) return _set.OrderBy(System.IO.Path.GetFileName, System.StringComparer.OrdinalIgnoreCase).ToList(); } }
 
-    public bool Contains(string path) => _set.Contains(path);
+    public bool Contains(string path) { lock (_cerrojo) return _set.Contains(path); }
 
     public void Add(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
+        using var _ = _cerrojo.EnterScope();
         if (_set.Add(path)) _dirty = true;
     }
 
     public void Remove(string path)
     {
+        using var _ = _cerrojo.EnterScope();
         if (_set.Remove(path)) _dirty = true;
         if (_noSobrescribir) _quitadas.Add(path);
     }
@@ -50,13 +55,14 @@ public sealed class IgnoreList
     private readonly HashSet<string> _quitadas = new(System.StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// El archivo se ha movido (Organizar por género, o deshacerlo): si estaba en la lista, pasa a su
+    /// El archivo se ha movido o renombrado (o se ha deshecho): si estaba en la lista, pasa a su
     /// ruta nueva. Devuelve si estaba. Sin esto, MEDIDO en una biblioteca real, se perdían 296
     /// aplicadas (Enriquecer las volvía a proponer) y 80 descartadas al organizarla.
     /// </summary>
     public bool Mover(string origen, string destino)
     {
         if (string.IsNullOrWhiteSpace(destino) || string.Equals(origen, destino, System.StringComparison.Ordinal)) return false;
+        using var _ = _cerrojo.EnterScope();
         if (!_set.Remove(origen)) return false;
         if (_noSobrescribir) _quitadas.Add(origen);
         _set.Add(destino);
@@ -68,11 +74,13 @@ public sealed class IgnoreList
     /// <summary>Olvida las descartadas cuyos archivos ya no existen en la biblioteca.</summary>
     public void Prune(ISet<string> livePaths)
     {
+        using var _ = _cerrojo.EnterScope();
         foreach (var k in _set.Where(k => !livePaths.Contains(k)).ToList()) { _set.Remove(k); _dirty = true; }
     }
 
     public void Clear()
     {
+        using var _ = _cerrojo.EnterScope();
         _set.Clear();
         _dirty = false;
         try { if (File.Exists(_file)) File.Delete(_file); } catch { }
@@ -85,8 +93,9 @@ public sealed class IgnoreList
     /// </summary>
     public string Save()
     {
+        using var _ = _cerrojo.EnterScope();
         if (!_dirty) return "";
-        if (_noSobrescribir && !Releer()) return AvisoCarga;
+        if (!Releer()) return AvisoCarga;
         var error = ArchivoDatos.EscribirJson(_file, _set);
         if (error.Length == 0) _dirty = false;
         return error;
@@ -100,8 +109,10 @@ public sealed class IgnoreList
     /// el antivirus), no se volvía a intentar nunca y todas las decisiones de la sesión se perdían
     /// al cerrar, sin aviso en la interfaz.
     /// </summary>
-    private bool Releer()
+    public bool Releer()
     {
+        using var _ = _cerrojo.EnterScope();
+        if (!_noSobrescribir) return true;
         var leido = ArchivoDatos.LeerJson<HashSet<string>>(_file);
         AvisoCarga = leido.Aviso;
         if (leido.NoSobrescribir) return false;

@@ -183,6 +183,7 @@ public class VolumenExclusionesTests
         Assert.Equal("Se va a ajustar el volumen de 2 grabaciones", t2);
         Assert.Contains("Se aumentará el nivel de 1 y se reducirá el de 1.", c2);
         Assert.Contains("marcadas en la columna «Ajustar»", c2);
+        Assert.Contains($"más de 1 dB del nivel de referencia ({una.Target:0.0} LUFS).", c2);   // a qué nivel
         Assert.Contains("En 1 el aumento será parcial, porque no admite más sin distorsionar.", c2);
         Assert.EndsWith("Quedan fuera 4 desmarcadas y 1 excluida del ajuste.", c2);
 
@@ -224,9 +225,10 @@ public class VolumenExclusionesTests
         Assert.Equal("", AjusteVolumenSeleccion.TextoSinLeer(0));
         Assert.Equal(" · 1 sin cambios: no se pudo leer para medirla antes del ajuste (ver el registro)", AjusteVolumenSeleccion.TextoSinLeer(1));
         Assert.StartsWith(" · 3 sin cambios: no se pudieron leer para medirlas", AjusteVolumenSeleccion.TextoSinLeer(3));
-        Assert.Equal("", AjusteVolumenSeleccion.TextoFallidas(0));
-        Assert.Equal(" · 1 no se pudo ajustar (ver el registro)", AjusteVolumenSeleccion.TextoFallidas(1));
-        Assert.Equal(" · 4 no se pudieron ajustar (ver el registro)", AjusteVolumenSeleccion.TextoFallidas(4));
+        Assert.Equal("", AjusteVolumenSeleccion.TextoFallidas(0, ""));
+        Assert.Equal(" · 1 no se pudo ajustar (está abierto en otro programa)", AjusteVolumenSeleccion.TextoFallidas(1, "Está abierto en otro programa"));
+        Assert.Equal(" · 1 no se pudo ajustar (ver el registro)", AjusteVolumenSeleccion.TextoFallidas(1, ""));
+        Assert.Equal(" · 4 no se pudieron ajustar (ver el registro)", AjusteVolumenSeleccion.TextoFallidas(4, "Está abierto en otro programa"));
     }
 
     [Fact]

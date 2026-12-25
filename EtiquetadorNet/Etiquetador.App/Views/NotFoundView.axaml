@@ -21,7 +21,7 @@
                     ToolTip.Tip="Rápido: usa la caché de análisis." />
             <Button Content="Reanalizar todo" Command="{Binding ReanalyzeAllCommand}" IsEnabled="{Binding !IsBusy}"
                     Background="#7C3AED" Foreground="White" FontWeight="SemiBold" Margin="0,0,6,4"
-                    ToolTip.Tip="Ignora la caché y vuelve a analizar todo." />
+                    ToolTip.Tip="Analiza también lo ya analizado, con las opciones actuales. Reutiliza las respuestas de los catálogos de los últimos 30 días y vuelve a preguntar por las canciones que siguen sin encontrarse, durante 5 minutos como máximo." />
             <Button Content="Cancelar" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}"
                     Background="#DC2626" Foreground="White" FontWeight="SemiBold" Margin="0,0,12,4" />
             <Button Content="✓ Aceptar sugerencia" Command="{Binding AcceptSuggestionCommand}"

@@ -72,11 +72,11 @@ public partial class PlaylistViewModel : ListaFrenteBibliotecaViewModel
                 return;
             }
 
-            NombreLista = lista.Nombre;
             _engine.Config.UltimaPlaylist = enlace;
             _engine.SaveConfig();
 
             var tengo = await CruzarAsync(lista.Pistas, _cts.Token);
+            NombreLista = lista.Nombre;   // con la tabla: si se cancela el cruce, sigue la lista anterior
             _cargada = DescribirPlaylist(enlace, lista.Nombre, lista.Lista);
             // Una lista que se empezó a seguir pegando su enlace corto se identificaba por ese texto:
             // pasa a la clave del enlace largo, para que se reconozca se pegue como se pegue.

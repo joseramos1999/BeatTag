@@ -19,13 +19,8 @@ public partial class PendientesView : UserControl
         // elegida hasta el próximo clic derecho.
         TablaPendientes.SelectionChanged += (_, _) => _pulsada = null;
         // Dos tablas con columnas distintas: cada una recuerda sus anchos por separado.
-        AttachedToVisualTree += (_, _) =>
-        {
-            var engine = Services.AppEngine.Current;
-            if (engine == null) return;
-            GridBehaviors.RememberColumnWidths(TablaPendientes, "Pendientes", engine.Config, engine.SaveConfig);
-            GridBehaviors.RememberColumnWidths(TablaListas, "ListasSeguidas", engine.Config, engine.SaveConfig);
-        };
+        GridBehaviors.EnableWidthMemory(TablaPendientes, "Pendientes");
+        GridBehaviors.EnableWidthMemory(TablaListas, "ListasSeguidas");
     }
 
     private PendientesViewModel? Vm => DataContext as PendientesViewModel;

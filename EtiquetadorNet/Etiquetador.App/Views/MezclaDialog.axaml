@@ -49,12 +49,12 @@
                 </DataGrid.ContextMenu>
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="#" Binding="{Binding Posicion}" Width="50" />
-                    <DataGridTextColumn Header="Artista" Binding="{Binding Artist}" Width="*" />
-                    <DataGridTextColumn Header="Título" Binding="{Binding Title}" Width="*" />
+                    <DataGridTextColumn Header="Artista" Binding="{Binding Artist}" Width="*" MinWidth="100" />
+                    <DataGridTextColumn Header="Título" Binding="{Binding Title}" Width="*" MinWidth="110" />
                     <DataGridTextColumn Header="BPM" Binding="{Binding Bpm}" Width="70" />
-                    <DataGridTextColumn Header="Tono" Binding="{Binding Camelot}" Width="70" />
-                    <DataGridTextColumn Header="Energía" Binding="{Binding Energia}" Width="90" />
-                    <DataGridTextColumn Header="Entrada desde la anterior" Binding="{Binding Transicion}" Width="260" />
+                    <DataGridTextColumn Header="Tono" Binding="{Binding Camelot}" Width="70" MinWidth="50" />
+                    <DataGridTextColumn Header="Energía" Binding="{Binding Energia}" Width="90" MinWidth="60" />
+                    <DataGridTextColumn Header="Entrada desde la anterior" Binding="{Binding Transicion}" Width="260" MinWidth="170" />
                 </DataGrid.Columns>
             </DataGrid>
             <ProgressBar IsIndeterminate="True" IsVisible="{Binding Ocupado}" Height="4" VerticalAlignment="Top" />

@@ -8,6 +8,20 @@ public class AnalysisTests
     private static Track T(string path, string artist, string title, int bitrate = 320, int dur = 200)
         => new() { FilePath = path, Artist = artist, Title = title, Bitrate = bitrate, DurationSeconds = dur };
 
+    // Con «m\:ss» los minutos eran los de dentro de la hora: una sesión de 75 minutos salía como «15:00».
+    [Theory]
+    [InlineData(0, "")]
+    [InlineData(200, "3:20")]
+    [InlineData(3599, "59:59")]
+    [InlineData(3600, "60:00")]
+    [InlineData(4500, "75:00")]
+    [InlineData(7384, "123:04")]
+    public void La_duracion_no_pierde_las_horas(int segundos, string texto)
+    {
+        Assert.Equal(texto, T(@"C:\a\1.mp3", "Artista", "Sesión", dur: segundos).Duration);
+        Assert.Equal(texto, new Etiquetador.App.ViewModels.FilaRekordbox("1.mp3", "Artista", "Sesión", segundos, null, false).Duracion);
+    }
+
     [Fact]
     public void Duplicados_modo_solo_titulo_ignora_artista()
     {
@@ -65,6 +79,52 @@ public class AnalysisTests
         };
         Assert.Empty(DuplicateFinder.Find(list));
     }
+
+    // Los pools publican todas las versiones con las mismas etiquetas: «Marcar sobrantes» se llevaba la Clean
+    // y la Extended a la papelera por ser «copias» de la Dirty.
+    [Theory]
+    [InlineData(DuplicateMode.ArtistTitle)]
+    [InlineData(DuplicateMode.ArtistTitleDuration)]
+    public void Duplicados_las_versiones_que_nombra_el_archivo_no_son_copias(DuplicateMode modo)
+    {
+        Track V(string nombre) => T($@"C:\a\{nombre}.mp3", "Fisher", "Losing It");
+        Assert.Empty(DuplicateFinder.Find(new[] { V("Fisher - Losing It (Clean)"), V("Fisher - Losing It (Dirty)"), V("Fisher - Losing It (Extended)"), V("Fisher - Losing It") }, modo));
+
+        var grupos = DuplicateFinder.Find(new[]
+        {
+            V("Fisher - Losing It"), V("Fisher - Losing It (1)"), V("Fisher - Losing It - copia"), V("Fisher - Losing It (Original Mix)"),
+            V("Fisher - Losing It (Clean)"), V("Losing It [clean] - Fisher"),
+        }, modo);
+        Assert.Equal(new[] { 4, 2 }, grupos.Select(g => g.Tracks.Count));
+    }
+
+    // La calidad del archivo no es otra versión, ni «Remastered» otra que «Remaster».
+    [Theory]
+    [InlineData("Fisher - Losing It (Extended Mix)", "Fisher - Losing It Extended Mix 320kbps")]
+    [InlineData("Fisher - Losing It (Extended Mix)", "Fisher - Losing It (Extended Mix) 320 kbps")]
+    [InlineData("Fisher - Losing It (Remastered 2011)", "Fisher - Losing It (2011 Remaster)")]
+    [InlineData("Fisher - Losing It (Remastered 2011)", "Fisher - Losing It - Remastered 2011")]
+    [InlineData("Fisher - Losing It (Extended Mix)", "Fisher - Losing It Extended Mix 96kbps")]
+    [InlineData("Fisher - Losing It (Extended Mix)", "Fisher - Losing It Extended Mix 320kb")]
+    [InlineData("Fisher - Losing It (Extended Mix)", "2024-12-24 Fisher - Losing It Extended Mix")]
+    public void Duplicados_la_misma_version_escrita_de_otra_forma(string a, string b)
+        => Assert.Single(DuplicateFinder.Find(new[] { a, b }.Select(n => T($@"C:\a\{n}.mp3", "Fisher", "Losing It"))));
+
+    // El año distingue también fuera de paréntesis, y la «K» de un remezclador no es la de «128k».
+    [Theory]
+    [InlineData("Fisher - Losing It - Live 1985", "Fisher - Losing It - Live 1986")]
+    [InlineData("Fisher - Losing It 128 K-391 Remix", "Fisher - Losing It (Remix)")]
+    public void Duplicados_dos_versiones_que_se_escriben_parecido(string a, string b)
+        => Assert.Empty(DuplicateFinder.Find(new[] { a, b }.Select(n => T($@"C:\a\{n}.mp3", "Fisher", "Losing It"))));
+
+    // Dos versiones de la misma canción, cada una con su copia: son dos grupos y salían bajo una sola cabecera.
+    [Theory]
+    [InlineData(DuplicateMode.ArtistTitle, new[] { "clean", "dirty" })]
+    [InlineData(DuplicateMode.ArtistTitleDuration, new[] { "clean", "dirty" })]
+    [InlineData(DuplicateMode.TitleOnly, new[] { "" })]
+    public void Duplicados_cada_grupo_dice_su_version(DuplicateMode modo, string[] versiones)
+        => Assert.Equal(versiones, DuplicateFinder.Find(new[] { "(Clean)", "(Clean) (1)", "(Dirty)", "(Dirty) (1)" }.Select(v =>
+            new Track { FilePath = $@"C:\a\Fisher - Losing It {v}.mp3", Artist = "Fisher", Title = "Losing It", DurationSeconds = 200 }), modo).Select(g => g.Version).Order());
 
     [Fact]
     public void Duplicados_ignora_sin_titulo()

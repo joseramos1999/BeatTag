@@ -1,5 +1,3 @@
-using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Etiquetador.Core;
@@ -47,29 +45,14 @@ public sealed class ArtistExceptions
 
     /// <summary>
     /// Carga las excepciones del usuario desde un JSON (array de nombres). Si el archivo no existe,
-    /// crea uno de arranque con la lista por defecto (editable). Nunca lanza.
+    /// crea uno de arranque con la lista por defecto (editable). Nunca lanza: si no se puede leer, va la
+    /// lista por defecto y el motivo queda en <see cref="AvisoCarga"/>.
     /// </summary>
     public static ArtistExceptions Load(string jsonPath)
-    {
-        var extra = new List<string>();
-        try
-        {
-            if (File.Exists(jsonPath))
-            {
-                var arr = JsonSerializer.Deserialize<string[]>(File.ReadAllText(jsonPath, Encoding.UTF8));
-                if (arr != null)
-                    foreach (var x in arr) if (!string.IsNullOrWhiteSpace(x)) extra.Add(x);
-            }
-            else
-            {
-                var dir = Path.GetDirectoryName(jsonPath);
-                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                File.WriteAllText(jsonPath, JsonSerializer.Serialize(Default, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
-            }
-        }
-        catch { /* archivo corrupto/inaccesible -> solo la lista por defecto */ }
-        return new ArtistExceptions(extra);
-    }
+        => new(ArchivoDatos.LeerEditable(jsonPath, Default, out var aviso)) { AvisoCarga = aviso };
+
+    /// <summary>"" si la lista del usuario se leyó con normalidad; si no, qué le pasa, para avisar en la interfaz.</summary>
+    public string AvisoCarga { get; private init; } = "";
 
     /// <summary>
     /// Normaliza una lista de intérpretes separada por comas: grafía canónica si es excepción,

@@ -46,7 +46,7 @@ public sealed class FilaRekordbox : IFilaConArchivo
 
     public string Archivo => Path.GetFileName(RutaArchivo);
     public string Carpeta => Path.GetDirectoryName(RutaArchivo) ?? "";
-    public string Duracion => DuracionSegundos > 0 ? TimeSpan.FromSeconds(DuracionSegundos).ToString(@"m\:ss", CultureInfo.InvariantCulture) : "";
+    public string Duracion => DuracionSegundos > 0 ? $"{DuracionSegundos / 60}:{DuracionSegundos % 60:00}" : "";
 
     /// <summary>«3», «0» o «1 (automático)» para el único hot cue que deja el análisis en el primer tiempo.</summary>
     public string HotCues => Pista == null ? "" : Pista.SoloCueInicial ? "1 (automático)" : Pista.HotCues.ToString(CultureInfo.InvariantCulture);
@@ -118,6 +118,7 @@ public partial class RekordboxViewModel : ViewModelBase, IEstadoPagina, IPaginaV
 
     private readonly AppEngine _engine;
     private readonly Func<IReadOnlyList<ListaParaRekordbox>> _listasAbiertas;
+    private readonly Func<CancellationToken, Task> _ponerlasAlDia;
     private readonly RecalculoDiferido _recalculo;
 
     private ColeccionRekordbox? _coleccion;
@@ -216,10 +217,12 @@ public partial class RekordboxViewModel : ViewModelBase, IEstadoPagina, IPaginaV
     /// Las listas que hay abiertas en otras páginas (Tendencias, Playlists, Novedades) y sus órdenes para mezclar,
     /// ya con las rutas de la biblioteca. Las da el shell, que es quien conoce esas páginas.
     /// </param>
-    public RekordboxViewModel(AppEngine engine, Func<IReadOnlyList<ListaParaRekordbox>> listasAbiertas)
+    /// <param name="ponerlasAlDia">Vuelve a buscar en la biblioteca los archivos de esas listas, antes de exportarlas.</param>
+    public RekordboxViewModel(AppEngine engine, Func<IReadOnlyList<ListaParaRekordbox>> listasAbiertas, Func<CancellationToken, Task> ponerlasAlDia)
     {
         _engine = engine;
         _listasAbiertas = listasAbiertas;
+        _ponerlasAlDia = ponerlasAlDia;
         _meses = OpcionesMeses[2];
         _recalculo = new RecalculoDiferido(AlMostrarse);
         // Un escaneo, la papelera o un renombrado cambian lo que está y lo que no: el cruce se rehace
@@ -803,13 +806,18 @@ public partial class RekordboxViewModel : ViewModelBase, IEstadoPagina, IPaginaV
             if (ExportarSeguidas)
                 listas.AddRange(await LeerSeguidasAsync(canciones, errores, ct));
             if (ExportarListasAbiertas)
+            {
+                Status = "Preparando las listas abiertas…";
+                await _ponerlasAlDia(ct);
                 listas.AddRange(_listasAbiertas());
+            }
             if (ExportarPendientes)
                 listas.AddRange(PendientesConseguidas(SeguimientoListas.De(_engine).Pendientes.Todas(), canciones));
 
             ct.ThrowIfCancellationRequested();
             var porRuta = new Dictionary<string, Track>(ComparadorRutas.Instancia);
-            foreach (var t in canciones) porRuta.TryAdd(t.FilePath, t);
+            foreach (var t in _engine.Library.Tracks) porRuta.TryAdd(t.FilePath, t);   // la de ahora: leer las seguidas puede tardar
+            var fuera = listas.SelectMany(l => l.Rutas).Where(ruta => !porRuta.ContainsKey(ruta)).Distinct(ComparadorRutas.Instancia).Count();
             listas = SinRepetidas(SoloDeLaBiblioteca(listas, porRuta));
             // Con la colección abierta, cada archivo que rekordbox ya tiene se nombra como lo tiene él,
             // también los que tiene con una ruta antigua (ver EntradasParaExportar).
@@ -830,7 +838,7 @@ public partial class RekordboxViewModel : ViewModelBase, IEstadoPagina, IPaginaV
             _engine.Config.RekordboxExportacion = destino;
             _engine.SaveConfig();
             UltimaExportacion = destino;
-            Status = TextoExportado(r, Path.GetFileName(destino), conRutaAntigua) + Errores(errores);
+            Status = TextoExportado(r, Path.GetFileName(destino), conRutaAntigua) + TextoFuera(fuera) + Errores(errores);
             _engine.Logger.Sum($"rekordbox: exportadas {r.Listas} listas ({r.Pistas} canciones, {conRutaAntigua} con la ruta antigua de rekordbox) a «{destino}»"
                              + (errores.Count > 0 ? $"; {errores.Count} listas seguidas sin leer" : "") + ".");
             foreach (var e in errores) _engine.Logger.Detail("rekordbox: " + e);
@@ -850,9 +858,9 @@ public partial class RekordboxViewModel : ViewModelBase, IEstadoPagina, IPaginaV
     }
 
     /// <summary>
-    /// Cada lista, solo con los archivos que siguen en la biblioteca. La lista abierta en Tendencias o
-    /// el orden del Asistente se cruzaron cuando se abrieron: si desde entonces se envió un archivo a
-    /// la papelera o se renombró, en rekordbox entraría como una pista perdida.
+    /// Cada lista, solo con los archivos que siguen en la biblioteca. Un orden para mezclar se queda como se
+    /// calculó: si desde entonces se envió un archivo a la papelera o se movió, en rekordbox entraría como
+    /// una pista perdida. Cuántos se apartan lo dice <see cref="TextoFuera"/>.
     /// </summary>
     internal static List<ListaParaRekordbox> SoloDeLaBiblioteca(IEnumerable<ListaParaRekordbox> listas, IReadOnlyDictionary<string, Track> porRuta)
         => listas.Select(l => l with { Rutas = l.Rutas.Where(porRuta.ContainsKey).ToList() }).ToList();
@@ -887,6 +895,13 @@ public partial class RekordboxViewModel : ViewModelBase, IEstadoPagina, IPaginaV
     /// <summary>«Tendencias Spain 2026-10-20» → «Tendencias Spain».</summary>
     internal static string SinFecha(string nombre)
         => System.Text.RegularExpressions.Regex.Replace(nombre ?? "", @"\s+\d{4}-\d{2}-\d{2}\s*$", "").Trim();
+
+    internal static string TextoFuera(int archivos) => archivos switch
+    {
+        0 => "",
+        1 => " 1 canción se ha quedado fuera porque su archivo se ha movido, renombrado o retirado de la biblioteca.",
+        _ => $" {archivos:N0} canciones se han quedado fuera porque sus archivos se han movido, renombrado o retirado de la biblioteca.",
+    };
 
     private static string Errores(IReadOnlyList<string> errores)
         => errores.Count == 0 ? ""

@@ -365,7 +365,7 @@ public sealed class FingerprintScanner
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 1 << 16))
                 JsonSerializer.Serialize(fs, _cache);
-            File.Move(tmp, _cacheFile, true);
+            ArchivoDatos.Intercambiar(tmp, _cacheFile);
         }
         catch (Exception e)
         {
@@ -410,6 +410,21 @@ public sealed class FingerprintScanner
         _cache[destino] = e;
         Interlocked.Exchange(ref _sucio, 1);
         return true;
+    }
+
+    /// <summary>
+    /// Quita las huellas de los archivos que un escaneo no ha encontrado y ya no existen, solo dentro de las
+    /// carpetas que se han podido recorrer (ver <see cref="Rutas.YaNoExisten"/>). Antes se quedaban para
+    /// siempre: MEDIDO, 17.385 guardadas con unas 10.300 canciones. Si la caché no se ha leído en esta
+    /// sesión no se lee para esto. Devuelve cuántas ha quitado.
+    /// </summary>
+    public int Podar(IReadOnlySet<string> vistas, IReadOnlyCollection<string> recorridas)
+    {
+        if (!EstaCargada) return 0;
+        var sobran = Rutas.YaNoExisten(_cache.Keys.Where(k => !vistas.Contains(k)), recorridas);
+        foreach (var ruta in sobran) _cache.TryRemove(ruta, out _);
+        if (sobran.Count > 0) Interlocked.Exchange(ref _sucio, 1);
+        return sobran.Count;
     }
 
     /// <summary>

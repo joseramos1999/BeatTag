@@ -83,12 +83,12 @@ public static class FiltroColeccion
 
         if (c.Genero.Trim().Length > 0)
         {
+            // Un género sin letras ni cifras («-») no lo cumple ninguna: saltarse la condición metería
+            // la biblioteca entera. Lo mismo con el idioma, más abajo.
             var buscados = ClavesPedidas(c.Genero);
-            if (buscados.Length > 0)
-            {
-                var delTema = ClavesDelTema(t.Genre);
-                if (!buscados.Any(b => delTema.Any(g => ContieneGenero(g, b)))) return false;
-            }
+            if (buscados.Length == 0) return false;
+            var delTema = ClavesDelTema(t.Genre);
+            if (!buscados.Any(b => delTema.Any(g => ContieneGenero(g, b)))) return false;
         }
 
         // Sin año conocido no se puede afirmar que sea de esa época.
@@ -111,7 +111,11 @@ public static class FiltroColeccion
         if (c.Voz != TipoVoz.SinIndicar && f?.Voz != c.Voz) return false;
         if (c.Letra != TipoLetra.SinIndicar && Fichas.LetraEfectiva(f, t) != c.Letra) return false;
 
-        if (c.Idioma.Trim().Length > 0 && (f == null || Fichas.Clave(f.Idioma) != Fichas.Clave(c.Idioma))) return false;
+        if (c.Idioma.Trim().Length > 0)
+        {
+            var idioma = Fichas.Clave(c.Idioma);
+            if (idioma.Length == 0 || f == null || Fichas.Clave(f.Idioma) != idioma) return false;
+        }
 
         if (!ContieneTodas(f?.Ambiente, c.Ambiente)) return false;
         if (!ContieneTodas(f?.Etiquetas, c.Etiquetas)) return false;
@@ -139,7 +143,7 @@ public static class FiltroColeccion
     /// </summary>
     private static string[] ClavesPedidas(string genero)
         => Recordar(_clavesPedidas, genero, g => Fichas.PartirLista(g)
-            .SelectMany(x => new[] { VocabularioBiblioteca.Clave(x), VocabularioBiblioteca.Clave(GenreNormalizer.Canonical(x)) })
+            .SelectMany(x => new[] { ClaveGenero(x), ClaveGenero(GenreNormalizer.Canonical(x)) })
             .Where(k => k.Length > 0).Distinct(StringComparer.Ordinal).ToArray());
 
     /// <summary>
@@ -149,11 +153,20 @@ public static class FiltroColeccion
     private static string[] ClavesDelTema(string? genero)
     {
         if (string.IsNullOrWhiteSpace(genero)) return Array.Empty<string>();
-        return Recordar(_clavesDelTema, genero, g => new[] { VocabularioBiblioteca.Clave(g) }
-            .Concat(Regex.Split(g, @"\s*[/;,|]\s*").Select(s => VocabularioBiblioteca.Clave(GenreNormalizer.Canonical(s))))
+        return Recordar(_clavesDelTema, genero, g => new[] { ClaveGenero(g) }
+            .Concat(Regex.Split(g, @"\s*[/;,|]\s*").Select(s => ClaveGenero(GenreNormalizer.Canonical(s))))
             .SelectMany(k => EstiloQueContiene.TryGetValue(k, out var padre) ? new[] { k, padre } : new[] { k })
             .Where(k => k.Length > 0).Distinct(StringComparer.Ordinal).ToArray());
     }
+
+    /// <summary>
+    /// Las palabras del género. <see cref="VocabularioBiblioteca.Clave"/> solo conserva a-z y 0-9: de
+    /// «Русский рэп» no quedaba nada que comparar.
+    /// </summary>
+    private static string ClaveGenero(string genero)
+        => TextUtils.PierdeLetrasEnAscii(genero)
+            ? string.Join(' ', Regex.Split(genero, @"[^\p{L}\p{N}\p{M}]+").Select(TextUtils.NkSinPerderLetras))
+            : VocabularioBiblioteca.Clave(genero);
 
     /// <summary>
     /// Géneros de UNA palabra que son un estilo dentro de otro, como «Deep House» lo es de «House».

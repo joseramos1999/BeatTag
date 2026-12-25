@@ -29,6 +29,14 @@ public class DuplicadosEdicionesTests : IDisposable
             esPrioritaria: _ => false,
             alineacion: alineacion);
 
+    [Fact]
+    public void La_cabecera_dice_de_que_version_es_el_grupo()
+    {
+        Track[] copias = [Pista(@"E:\Musica\a.mp3", 320, 193), Pista(@"E:\Musica\b.mp3", 192, 193)];
+        var (filas, _) = Filas([new("k", "Fisher", "Losing It", copias, "clean"), new("k", "Fisher", "Losing It", copias)], null, porAudio: false);
+        Assert.Equal(["Fisher - Losing It · clean   (2 copias)", "Fisher - Losing It   (2 copias)"], filas.Select(f => f.Group).Distinct());
+    }
+
     // Original en dos copias, una Extended y otra edición sin descriptor en el nombre: la copia peor
     // del Original es la única sobrante. Las otras dos son las únicas de su edición y se conservan,
     // diciendo por qué.
@@ -173,6 +181,19 @@ public class DuplicadosEdicionesTests : IDisposable
             Assert.False(ext.Marcada);
             Assert.Equal("1 copia marcada. Se conserva una de cada canción y de cada edición.", vm.Status);
         });
+    }
+
+    [Fact]
+    public async Task El_motivo_de_la_que_se_conserva_no_pierde_las_horas()
+    {
+        var (store, config, huellas) = await BibliotecaAsync();
+        config.DupKeepCriterion = nameof(DupKeep.Duracion);
+        foreach (var (nombre, segundos) in new[] { ("a.mp3", 4500), ("b.mp3", 3600) })
+            store.Tracks.Add(new Track { FilePath = Path.Combine(_dir, nombre), Artist = "Fisher", Title = "Sesión", DurationSeconds = segundos });
+
+        var vm = new DuplicatesViewModel(store, config, () => { }, huellas, new AudioPreview());
+
+        Assert.Equal("Mayor duración (75:00)", vm.Rows.Single(r => r.EsMejor).Motivo);
     }
 
     // «Excluir ediciones de DJ» deja fuera las ediciones para pinchar también como «Otra edición»:

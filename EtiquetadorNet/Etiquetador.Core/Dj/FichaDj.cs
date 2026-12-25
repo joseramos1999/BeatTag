@@ -143,7 +143,7 @@ public static class Fichas
     public static string UnirLista(IEnumerable<string>? lista) => lista == null ? "" : string.Join(", ", lista);
 
     /// <summary>Clave de comparación de una etiqueta: sin mayúsculas, acentos ni signos.</summary>
-    public static string Clave(string? s) => TextUtils.Nk(s);
+    public static string Clave(string? s) => TextUtils.NkSinPerderLetras(s);
 
     // --- Comentario del archivo ---
     //

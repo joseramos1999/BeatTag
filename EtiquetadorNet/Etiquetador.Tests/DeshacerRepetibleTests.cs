@@ -43,6 +43,32 @@ public class DeshacerRepetibleTests
         return (original, Linea(rec));
     }
 
+    // Con la canción abierta en exclusiva fallaba ya al leerla, y el registro daba el motivo del sistema, en inglés.
+    [WindowsFact]
+    public void Si_la_cancion_esta_abierta_en_otro_programa_lo_dice_y_se_puede_repetir()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var paths = new AppPaths(dir);
+            Directory.CreateDirectory(paths.UndoDir);
+            var mp3 = Path.Combine(dir, "Tema.mp3");
+            var (original, linea) = AjustarVolumen(mp3, -2);
+            File.WriteAllText(Path.Combine(paths.UndoDir, "run_20261009_210800.jsonl"), linea + "\n");
+            var log = new Logger();
+            var registro = new List<string>();
+            log.OnLog += x => registro.Add(x.Message);
+
+            using (new FileStream(mp3, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.Equal(1, new UndoEngine(paths, log).UndoLastRun().Errors);
+
+            Assert.Contains(registro, x => x.Contains("[Tema.mp3]: Está abierto en otro programa"));
+            Assert.Equal(1, new UndoEngine(paths, log).UndoLastRun().Reverted);
+            Assert.Equal(original, File.ReadAllBytes(mp3));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
     // Caso real del 09-10 a las 21:08: 29 MP3 ajustados a −3 / −4,5 dB. Deshacer los devuelve a su
     // nivel; un segundo clic NO puede volver a subirlos: tiene que ir a la ejecución anterior.
     [Fact]
@@ -370,6 +396,167 @@ public class DeshacerRepetibleTests
             Assert.Equal(Contraportada, trasera.Data.Data);
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // En M4A le pasa a cualquier canción con varias imágenes: TagLib las da todas por frontales.
+    [Theory]
+    [InlineData(".mp3", true)]
+    [InlineData(".mp3", false)]
+    [InlineData(".m4a", true)]
+    [InlineData(".m4a", false)]
+    public void Con_varias_portadas_deshacer_solo_cambia_la_que_puso_la_aplicacion(string extension, bool teniaCaratula)
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var paths = new AppPaths(dir);
+            var cancion = Path.Combine(dir, "pista01" + extension);
+            if (extension == ".m4a") File.WriteAllBytes(cancion, M4aMinimo());
+            else Mp3Fixture.WriteMinMp3(cancion);
+            var copia = "";
+            if (teniaCaratula)
+            {
+                Directory.CreateDirectory(paths.PortadasDir);
+                copia = Path.Combine(paths.PortadasDir, "abc123.jpg");
+                File.WriteAllBytes(copia, PortadaVieja);
+            }
+            PonerImagenes(cancion, Imagen(PortadaNueva, TagLib.PictureType.FrontCover, "image/jpeg"),
+                                   Imagen(Contraportada, TagLib.PictureType.FrontCover, "image/png"));
+
+            var manifiesto = Path.Combine(dir, "run_20261017_120000.jsonl");
+            File.WriteAllText(manifiesto, Linea(new UndoRecord
+            {
+                OrigPath = cancion, FinalPath = cancion,
+                Fields = new() { [UndoEngine.CoverField] = FieldChange.Portada(copia, PortadaNueva) },
+            }) + "\n");
+
+            Assert.Equal(1, new UndoEngine(paths).UndoLastRun(manifiesto).Reverted);
+
+            Assert.Equal(teniaCaratula ? new[] { PortadaVieja, Contraportada } : new[] { Contraportada },
+                         Imagenes(cancion).Select(p => p.Data.Data));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // A un JPEG con bytes de más al final TagLib no le da ningún tipo al releerlo de un M4A: la canción
+    // pasaba por no tener carátula, y deshacer dejaba la nueva diciendo que la había devuelto.
+    [Fact]
+    public void En_un_m4a_una_portada_con_bytes_de_mas_tambien_es_la_portada()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var paths = new AppPaths(dir);
+            var cancion = Path.Combine(dir, "pista01.m4a");
+            File.WriteAllBytes(cancion, M4aMinimo());
+            byte[] vieja = PortadaVieja.Append((byte)0).ToArray(), nueva = PortadaNueva.Append((byte)0).ToArray();
+            PonerImagenes(cancion, Imagen(vieja, TagLib.PictureType.FrontCover, "image/jpeg"));
+
+            FieldChange? cambio;
+            using (var f = TagLib.File.Create(cancion))
+            {
+                var puesta = Imagen(nueva, TagLib.PictureType.FrontCover, "image/jpeg");
+                Assert.Null(Tagging.SustituirCaratula(f.Tag, puesta, overwrite: false, paths.PortadasDir));   // ya tiene
+                cambio = Tagging.SustituirCaratula(f.Tag, puesta, overwrite: true, paths.PortadasDir);
+                f.Save();
+            }
+            Assert.Equal(new[] { nueva }, Imagenes(cancion).Select(p => p.Data.Data));
+            var manifiesto = Path.Combine(dir, "run_20261017_120000.jsonl");
+            File.WriteAllText(manifiesto, Linea(new UndoRecord
+            {
+                OrigPath = cancion, FinalPath = cancion, Fields = new() { [UndoEngine.CoverField] = cambio! },
+            }) + "\n");
+
+            Assert.Equal(1, new UndoEngine(paths).UndoLastRun(manifiesto).Reverted);
+
+            Assert.Equal(new[] { vieja }, Imagenes(cancion).Select(p => p.Data.Data));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // La 1.11.0 no veía esa primera imagen y ponía la suya detrás: la canción contaba como cambiada a mano y no se le
+    // devolvía la carátula.
+    [Fact]
+    public void En_un_m4a_se_devuelve_la_portada_que_la_version_anterior_cambio_en_segundo_lugar()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var paths = new AppPaths(dir);
+            Directory.CreateDirectory(paths.PortadasDir);
+            var cancion = Path.Combine(dir, "pista01.m4a");
+            File.WriteAllBytes(cancion, M4aMinimo());
+            var sinTipo = PortadaVieja.Append((byte)0).ToArray();
+            PonerImagenes(cancion, Imagen(sinTipo, TagLib.PictureType.FrontCover, "image/jpeg"), Imagen(PortadaNueva, TagLib.PictureType.FrontCover, "image/jpeg"));
+            var copia = Path.Combine(paths.PortadasDir, "vieja.jpg");
+            File.WriteAllBytes(copia, PortadaVieja);
+            var manifiesto = Path.Combine(dir, "run_20261017_120000.jsonl");
+            File.WriteAllText(manifiesto, Linea(new UndoRecord
+            {
+                OrigPath = cancion, FinalPath = cancion, Fields = new() { [UndoEngine.CoverField] = FieldChange.Portada(copia, PortadaNueva) },
+            }) + "\n");
+
+            Assert.Equal(1, new UndoEngine(paths).UndoLastRun(manifiesto).Reverted);
+
+            Assert.Equal(new[] { sinTipo, PortadaVieja }, Imagenes(cancion).Select(p => p.Data.Data));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // La primera la cambió el usuario después, y la segunda, igual a la del catálogo, ya estaba: no se toca ninguna.
+    [Fact]
+    public void En_un_m4a_una_segunda_imagen_igual_a_la_puesta_no_se_cambia()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var paths = new AppPaths(dir);
+            Directory.CreateDirectory(paths.PortadasDir);
+            var cancion = Path.Combine(dir, "pista01.m4a");
+            File.WriteAllBytes(cancion, M4aMinimo());
+            byte[] delUsuario = { 0xFF, 0xD8, 0xFF, 0xE0, 5, 5, 5, 5, 0xFF, 0xD9 };
+            PonerImagenes(cancion, Imagen(delUsuario, TagLib.PictureType.FrontCover, "image/jpeg"), Imagen(PortadaNueva, TagLib.PictureType.FrontCover, "image/jpeg"));
+            var copia = Path.Combine(paths.PortadasDir, "vieja.jpg");
+            File.WriteAllBytes(copia, PortadaVieja);
+            var manifiesto = Path.Combine(dir, "run_20261017_120000.jsonl");
+            File.WriteAllText(manifiesto, Linea(new UndoRecord
+            {
+                OrigPath = cancion, FinalPath = cancion, Fields = new() { [UndoEngine.CoverField] = FieldChange.Portada(copia, PortadaNueva) },
+            }) + "\n");
+
+            Assert.Equal(0, new UndoEngine(paths).UndoLastRun(manifiesto).Reverted);
+
+            Assert.Equal(new[] { delUsuario, PortadaNueva }, Imagenes(cancion).Select(p => p.Data.Data));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    // En un MP3, lo que llega sin tipo no es una imagen: son datos de otro programa (los de Serato).
+    [Fact]
+    public void Los_datos_de_otro_programa_en_un_mp3_no_son_la_portada()
+    {
+        var tag = new TagLib.Id3v2.Tag();
+        tag.AddFrame(new TagLib.Id3v2.AttachmentFrame { Type = TagLib.PictureType.NotAPicture, Description = "Serato Markers2", Data = new TagLib.ByteVector(1, 2, 3) });
+        Assert.Single(tag.Pictures);
+
+        Assert.NotNull(Tagging.SustituirCaratula(tag, Imagen(PortadaNueva, TagLib.PictureType.FrontCover, "image/jpeg"), overwrite: true, null));
+
+        Assert.Equal(2, tag.Pictures.Length);
+    }
+
+    /// <summary>Lo justo para que TagLib lo abra y guarde etiquetas: ftyp, moov con su mvhd y mdat.</summary>
+    internal static byte[] M4aMinimo()
+    {
+        static byte[] Caja(string tipo, byte[] datos)
+        {
+            var largo = BitConverter.GetBytes(8 + datos.Length);
+            Array.Reverse(largo);   // de mayor a menor
+            return largo.Concat(System.Text.Encoding.ASCII.GetBytes(tipo)).Concat(datos).ToArray();
+        }
+        var mvhd = new byte[100];
+        mvhd[14] = 0x03; mvhd[15] = 0xE8;   // 1000 unidades por segundo
+        return Caja("ftyp", System.Text.Encoding.ASCII.GetBytes("M4A \0\0\0\0M4A "))
+            .Concat(Caja("moov", Caja("mvhd", mvhd))).Concat(Caja("mdat", new byte[64])).ToArray();
     }
 
     [Fact]

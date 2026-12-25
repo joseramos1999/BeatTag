@@ -3,7 +3,10 @@ using System.Collections.ObjectModel;
 using System.Collections.Generic;
 using System.Linq;
 
+using Avalonia;
+using Avalonia.Data.Converters;
 using Avalonia.Media;
+using Avalonia.Styling;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,20 +27,20 @@ public sealed record LogLine(DateTime Time, string Message, LogKind Kind)
 {
     public string Hora => Time.ToString("HH:mm:ss");
 
-    public IBrush Color => Kind switch
-    {
-        LogKind.Err => new SolidColorBrush(Avalonia.Media.Color.FromRgb(0xDC, 0x26, 0x26)),   // rojo
-        LogKind.No => new SolidColorBrush(Avalonia.Media.Color.FromRgb(0xD9, 0x77, 0x06)),    // ámbar
-        LogKind.Ok => new SolidColorBrush(Avalonia.Media.Color.FromRgb(0x16, 0xA3, 0x4A)),    // verde
-        LogKind.Sum or LogKind.Head => new SolidColorBrush(Avalonia.Media.Color.FromRgb(0x25, 0x63, 0xEB)), // azul
-        LogKind.Dim => new SolidColorBrush(Avalonia.Media.Color.FromRgb(0x9C, 0xA3, 0xAF)),   // gris
-        _ => Brushes.Gray,
-    };
+    /// <summary>
+    /// El color de la línea, según su tipo y el tema con el que se pinta («LogErr», «LogOk»… de
+    /// Tema.axaml): un mismo color no se lee bien sobre blanco y sobre gris oscuro.
+    /// </summary>
+    public static readonly IMultiValueConverter Pincel = new FuncMultiValueConverter<object?, IBrush?>(v =>
+        v.ToList() is [LogKind tipo, ThemeVariant tema] && Application.Current?.TryGetResource(Clave(tipo), tema, out var pincel) == true
+            ? pincel as IBrush : Brushes.Gray);
+
+    internal static string Clave(LogKind tipo) => "Log" + tipo;
 
     public FontWeight Peso => Kind is LogKind.Sum or LogKind.Head ? FontWeight.SemiBold : FontWeight.Normal;
 }
 
-/// <summary>Pestaña Ajustes: claves de API (cifradas DPAPI), caché, prueba de conexión y registro (log).</summary>
+/// <summary>Pestaña Ajustes: claves de API (cifradas), caché, prueba de conexión y registro (log).</summary>
 public partial class SettingsViewModel : ViewModelBase, IEstadoPagina
 {
     private const int MaxLogLines = 500;
@@ -470,7 +473,7 @@ public partial class SettingsViewModel : ViewModelBase, IEstadoPagina
     {
         PushToConfig();
         Status = _engine.SaveConfig(out var error)
-            ? "Ajustes guardados (claves cifradas con DPAPI)."
+            ? "Ajustes guardados (claves cifradas)."
             : "⚠ NO se guardó (config anterior intacta): " + error;
     }
 
@@ -581,29 +584,39 @@ public partial class SettingsViewModel : ViewModelBase, IEstadoPagina
     /// no se pudo borrar, e informa del avance cada 500 archivos.
     /// </summary>
     public static (int Borrados, int Fallidos) BorrarContenido(string dir, IProgress<int>? avance = null)
+        => Directory.Exists(dir)
+            ? BorrarArchivos(Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).ToList(), new[] { dir }, avance)
+            : (0, 0);
+
+    /// <summary>
+    /// Borra esos archivos y las subcarpetas de <paramref name="carpetas"/> que se queden vacías. Las
+    /// que no, siguen: dentro hay algo que no se pudo borrar o que ha aparecido después de mirar.
+    /// </summary>
+    private static (int Borrados, int Fallidos) BorrarArchivos(IReadOnlyList<string> archivos, IEnumerable<string> carpetas, IProgress<int>? avance)
     {
-        if (!Directory.Exists(dir)) return (0, 0);
         int borrados = 0, fallidos = 0;
-        foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).ToList())
+        foreach (var f in archivos)
         {
             try { File.Delete(f); borrados++; } catch { fallidos++; }
             if (borrados > 0 && borrados % 500 == 0) avance?.Report(borrados);
         }
-        foreach (var d in Directory.EnumerateDirectories(dir).ToList())
-            try { Directory.Delete(d, true); } catch { }
+        foreach (var d in carpetas.Where(Directory.Exists)
+                                  .SelectMany(c => Directory.EnumerateDirectories(c, "*", SearchOption.AllDirectories))
+                                  .OrderByDescending(d => d.Length).ToList())   // las de dentro, antes
+            try { Directory.Delete(d); } catch { }
         return (borrados, fallidos);
     }
 
     /// <summary>
-    /// Qué se borraría al limpiar la carpeta de datos, con su tamaño. Se calcula antes de preguntar
-    /// para que la confirmación diga cifras concretas y no un "¿seguro?" a ciegas.
+    /// Qué se borraría al limpiar la carpeta de datos, con su tamaño, y los archivos uno a uno. Se
+    /// calcula antes de preguntar para que la confirmación diga cifras concretas y no un "¿seguro?" a
+    /// ciegas.
     /// </summary>
-    public (string Resumen, long Bytes, List<string> Rutas) InspeccionarLimpieza()
+    private (string Resumen, List<string> Archivos) InspeccionarLimpieza()
     {
         var p = _engine.Paths;
-        var rutas = new List<string>();
+        var archivos = new List<string>();
         var partes = new List<string>();
-        long total = 0;
 
         void Mirar(string ruta, string nombre)
         {
@@ -614,14 +627,14 @@ public partial class SettingsViewModel : ViewModelBase, IEstadoPagina
                     var ficheros = Directory.EnumerateFiles(ruta, "*", SearchOption.AllDirectories).ToList();
                     if (ficheros.Count == 0) return;
                     var bytes = ficheros.Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } });
-                    partes.Add($"{nombre}: {ficheros.Count} archivos ({Tam(bytes)})");
-                    total += bytes; rutas.Add(ruta);
+                    partes.Add($"{nombre}: {ficheros.Count:N0} {Sustantivo.Archivo.De(ficheros.Count)} ({Tam(bytes)})");
+                    archivos.AddRange(ficheros);
                 }
                 else if (File.Exists(ruta))
                 {
                     var bytes = new FileInfo(ruta).Length;
                     partes.Add($"{nombre} ({Tam(bytes)})");
-                    total += bytes; rutas.Add(ruta);
+                    archivos.Add(ruta);
                 }
             }
             catch { }
@@ -639,7 +652,7 @@ public partial class SettingsViewModel : ViewModelBase, IEstadoPagina
         // «Limpiar» está para recuperar espacio de lo que se regenera solo; eso no se regenera solo.
         // Cada una tiene su propio botón donde toca, avisando de lo que se pierde.
 
-        return (partes.Count == 0 ? "No hay nada que limpiar." : string.Join("\n", partes), total, rutas);
+        return (string.Join("\n", partes), archivos);
     }
 
     private static string Tam(long b)
@@ -648,41 +661,46 @@ public partial class SettingsViewModel : ViewModelBase, IEstadoPagina
          : $"{b / 1024.0:0.#} KB";
 
     /// <summary>
-    /// Borra lo regenerable de la carpeta de datos. NO toca la configuración, las listas de artista
-    /// ni los manifiestos de deshacer: esos son la única forma de revertir cambios ya aplicados a
-    /// los archivos, y perderlos sería irreversible de verdad.
+    /// «Limpiar carpeta de datos»: mira qué hay, pregunta con <paramref name="confirmar"/> (recibe el
+    /// resumen) y borra lo regenerable. NO toca la configuración, las listas de artista ni los
+    /// manifiestos de deshacer: esos son la única forma de revertir cambios ya aplicados a los
+    /// archivos, y perderlos sería irreversible de verdad.
+    ///
+    /// Como «Vaciar caché», mira y borra en segundo plano con la página ocupada desde el clic: medido
+    /// con 20.480 archivos, la ventana se quedaba parada 1,4 s antes de preguntar y 4,7 s después. Se
+    /// borran los archivos que se miraron, ni uno más: lo que aparezca mientras se confirma se queda.
     /// </summary>
-    public void LimpiarCarpetaDatos()
-    {
-        var (_, _, rutas) = InspeccionarLimpieza();
-        int borrados = 0;
-        foreach (var r in rutas)
+    public Task LimpiarCarpetaDatosAsync(Func<string, Task<bool>> confirmar)
+        => TareaExclusiva.EjecutarAsync(() => IsBusy, ocupada => IsBusy = ocupada, async () =>
         {
+            Status = "Mirando qué hay en la carpeta de datos…";
+            var (resumen, archivos) = await Task.Run(InspeccionarLimpieza);
+            if (archivos.Count == 0) { Status = "No hay nada que limpiar."; return; }
+            Status = "";
+            if (!await confirmar(resumen)) return;
+
+            Status = "Limpiando la carpeta de datos…";
             try
             {
-                if (Directory.Exists(r))
-                {
-                    foreach (var f in Directory.EnumerateFiles(r, "*", SearchOption.AllDirectories))
-                        try { File.Delete(f); borrados++; } catch { }
-                    foreach (var d in Directory.EnumerateDirectories(r))
-                        try { Directory.Delete(d, true); } catch { }
-                }
-                else if (File.Exists(r)) { File.Delete(r); borrados++; }
+                var p = _engine.Paths;
+                var avance = new Progress<int>(n => Status = $"Limpiando la carpeta de datos… {n:N0} de {archivos.Count:N0} archivos borrados.");
+                var (borrados, fallidos) = await Task.Run(() => BorrarArchivos(archivos, new[] { p.LogsDir, p.ReportsDir, p.CacheDir }, avance));
+
+                // Las cachés viven además en memoria: sin esto seguirían sirviendo datos ya borrados. Solo
+                // las que se han mirado: si no estaban en el disco, la confirmación no las nombraba.
+                if (archivos.Contains(p.ScanCachePath)) _engine.Library.ClearScanCache();
+                if (archivos.Contains(p.AnalysisCachePath)) _engine.ClearAnalysisCache();
+                // Las mediciones de volumen también. Sin esto, la pestaña seguía usándolas y el siguiente
+                // guardado (al medir, al ajustar, al renombrar una canción…) volvía a escribir el archivo
+                // entero: el borrado se deshacía o no según lo que se hiciera antes de cerrar. La ganancia
+                // que ya se ha aplicado se conserva (ver LoudnessScanner.Clear).
+                if (archivos.Contains(p.LoudnessCachePath)) _engine.Loudness.Clear();
+
+                Status = $"Carpeta de datos limpiada: {borrados:N0} {Sustantivo.Archivo.De(borrados)}. Se conservan ajustes, listas de artista y el historial de deshacer."
+                       + (fallidos > 0 ? $" No se pudieron borrar {fallidos:N0} (estaban en uso)." : "");
             }
-            catch { }
-        }
-
-        // Las cachés viven además en memoria: sin esto seguirían sirviendo datos ya borrados.
-        try { _engine.Library.ClearScanCache(); _engine.ClearAnalysisCache(); } catch { }
-        // Las mediciones de volumen también. Sin esto, la pestaña seguía usándolas y el siguiente
-        // guardado (al medir, al ajustar, al renombrar una canción…) volvía a escribir el archivo
-        // entero: el borrado se deshacía o no según lo que se hiciera antes de cerrar. La ganancia
-        // que ya se ha aplicado se conserva (ver LoudnessScanner.Clear).
-        if (rutas.Contains(_engine.Paths.LoudnessCachePath, StringComparer.OrdinalIgnoreCase))
-            try { _engine.Loudness.Clear(); } catch { }
-
-        Status = $"Carpeta de datos limpiada: {borrados} {(borrados == 1 ? "archivo" : "archivos")}. Se conservan ajustes, listas de artista y el historial de deshacer.";
-    }
+            catch (Exception e) { Status = "No se pudo limpiar del todo la carpeta de datos: " + e.Message; }
+        });
 
     /// <summary>
     /// Cuántos renombrados de BeatTag siguen vigentes en el historial. Se calcula en segundo plano
@@ -957,6 +975,22 @@ public partial class SettingsViewModel : ViewModelBase, IEstadoPagina
         GuardarPoolBusqueda();
         await Shell.OpenUrlAsync(url);
         Status = "Abierta en el navegador la búsqueda de «Daft Punk One More Time». Si sale la página de resultados de tu pool, la dirección es correcta.";
+    }
+
+    /// <summary>Avisar al abrir si hay una versión nueva (activado por defecto). Se guarda al momento.</summary>
+    public bool AvisarVersionNueva
+    {
+        get => _engine.Config.AvisarVersionNueva;
+        set
+        {
+            if (_engine.Config.AvisarVersionNueva == value) return;
+            _engine.Config.AvisarVersionNueva = value;
+            if (!value) _engine.Avisos.Quitar(AppEngine.AvisoVersion);
+            Status = _engine.SaveConfig(out var error)
+                ? (value ? "Se avisará cuando haya una versión nueva." : "Ya no se comprobará si hay una versión nueva.")
+                : "⚠ NO se guardó (config anterior intacta): " + error;
+            OnPropertyChanged();
+        }
     }
 
     // --- Catálogo: ISRC (equipo catalogo_bandeja, C14) ---

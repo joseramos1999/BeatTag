@@ -46,6 +46,41 @@ public static class ReglasCatalogo
     }
 
     /// <summary>
+    /// De quién es el remix que nombra el título de una etiqueta o de la huella («One Kiss (R3HAB Remix)» →
+    /// «r3hab»), o "" si no nombra a nadie: «(Remix)», «(El Remix)», «(2024 Remix)».
+    /// </summary>
+    public static string RemixerDelTitulo(string titulo)
+    {
+        var autor = RemixParser.Autor(RemixParser.ConAutor(titulo).FirstOrDefault(r => Regex.IsMatch(r.Kind, DeezerProvider.RemixRe)).Remixer);
+        return TextUtils.Nk(autor) is { Length: > 2 } n && !n.All(char.IsDigit) ? autor : "";
+    }
+
+    /// <summary>¿Nombra el catálogo a todos los que firman el remix? Cada fuente los une a su manera: «A &amp; B», «A vs B», «DJ A».</summary>
+    public static bool EsSuRemix(string remixer, string titulo, string artista)
+    {
+        // El artista solo cuenta si el título no firma el remix: «Te Boté (Remix)», de Nio García, Ozuna, Bad Bunny…
+        // CleanDbTitle pone entre paréntesis el que Spotify escribe tras un guion: «Levitating - Boys Noize Remix».
+        var catalogo = TextUtils.Nk(RemixerDelTitulo(Descriptors.CleanDbTitle(titulo, titulo)).Length == 0 ? $"{titulo} {artista}" : titulo);
+        return Regex.Split(remixer, @"(?i)[,&+/]|\b(?:x|vs|and|y|feat|ft|dj)\b").All(n => catalogo.Contains(TextUtils.Nk(n)));
+    }
+
+    /// <summary>El título es el de un remix y lo que da el catálogo no: es la original o el remix de otro.</summary>
+    public static bool CambiaElRemix(string titulo, string enCatalogo, string artista)
+        => Regex.IsMatch(titulo, DeezerProvider.RemixRe)
+           && !(Regex.IsMatch(enCatalogo, DeezerProvider.RemixRe) && EsSuRemix(RemixerDelTitulo(titulo), enCatalogo, artista));
+
+    /// <summary>
+    /// ¿Es un directo? Si el «Live» es del título que se busca («Live Forever», no «Creep Live»), en él y en el del catálogo
+    /// solo cuenta el que va detrás del paréntesis o del guion: «Live Forever (Live at Knebworth)».
+    /// </summary>
+    public static bool EsDirecto(string titulo, string buscado)
+    {
+        const string antesDeLaVersion = @"^.*?(?=[(\[]|\s[-–—]\s|$)";
+        var delTitulo = Regex.IsMatch(Regex.Match(buscado, antesDeLaVersion).Value, @"(?i)\blive\s+[^\s\d]");
+        return Regex.IsMatch(delTitulo ? Regex.Replace(titulo, antesDeLaVersion, "") : titulo, DeezerProvider.LiveRe);
+    }
+
+    /// <summary>
     /// Parecido mínimo entre títulos para el respaldo aproximado. Estaba en 0,88/0,90 y era
     /// demasiado laxo: medido sobre una tirada real de 12.428 canciones, en la franja 0,88-0,95
     /// entraban temas DISTINTOS que empiezan igual («Carnavalito Style» contra «Carnavalito

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using Avalonia.Data.Converters;
 using System.ComponentModel;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -173,7 +174,7 @@ public partial class MainViewModel : ViewModelBase
         // aunque nadie la abra (equipo «listas», tanda 3).
         Pendientes = new PendientesViewModel(engine);
         // Página rekordbox (equipo «rekordbox», tanda 4): las listas abiertas en otras páginas se las da el shell.
-        Rekordbox = new RekordboxViewModel(engine, ListasAbiertasParaRekordbox);
+        Rekordbox = new RekordboxViewModel(engine, ListasAbiertasParaRekordbox, PonerAlDiaListasAbiertasAsync);
         Novedades = new NovedadesViewModel(engine);   // equipo «novedades», tanda 4 (P5)
         // Nace con el shell: vigila la biblioteca para avisar de que una vista previa ya no vale (B8).
         OrganizarGenero = new OrganizarPorGeneroViewModel(engine);
@@ -189,9 +190,11 @@ public partial class MainViewModel : ViewModelBase
                 {
                     // Cancelar: el envío a la papelera se detiene entre un archivo y el siguiente al
                     // cerrar, en lugar de esperar 15 s y cortarse a medias (hallazgo rendimiento-3).
-                    // En la Bandeja, también el paso a la biblioteca.
+                    // En Biblioteca, también la importación de rekordbox; en la Bandeja, el paso a la
+                    // biblioteca. Toda página que escriba en un lote de canciones necesita su Cancelar:
+                    // sin él, cerrar corta el guardado de una y le daña el audio.
                     new() { Indice = 0,  Icono = "📚", Nombre = "Biblioteca", Vm = Library, Ocupada = () => Library.IsBusy,
-                            Cancelar = Library.CancelarPapelera },
+                            Cancelar = Library.Cancelar },
                     new() { Indice = 13, Icono = "📥", Nombre = "Bandeja de entrada", Vm = Bandeja, Ocupada = () => Bandeja.IsBusy,
                             Cancelar = Bandeja.Cancelar },
                     new() { Indice = 2,  Icono = "✏",  Nombre = "Editor",     Vm = Editor, Ocupada = () => Editor.IsBusy },
@@ -215,7 +218,8 @@ public partial class MainViewModel : ViewModelBase
                             Cancelar = () => NotFound.CancelCommand.Execute(null) },
                     new() { Indice = 7,  Icono = "🎤", Nombre = "Comprobar audio", Vm = Identify, Ocupada = () => Identify.IsBusy,
                             Cancelar = () => Identify.CancelCommand.Execute(null) },
-                    new() { Indice = 14, Icono = "🎚", Nombre = "Ficha DJ", Vm = Fichas, Ocupada = () => Fichas.IsBusy },
+                    new() { Indice = 14, Icono = "🎚", Nombre = "Ficha DJ", Vm = Fichas, Ocupada = () => Fichas.IsBusy,
+                            Cancelar = Fichas.Cancelar },
                 },
             },
             new()
@@ -358,7 +362,7 @@ public partial class MainViewModel : ViewModelBase
                 // registros: el escaneo de arranque dejaba todas las pestañas en gris 1-8 s (7.774 ms
                 // con el disco de giro en frío). Si la caché no la tiene entera, se escanea como
                 // siempre.
-                if (Engine.Library.CargarDesdeCache()) _ = ComprobarBibliotecaAsync();
+                if (await Engine.Library.CargarDesdeCacheAsync()) _ = ComprobarBibliotecaAsync();
                 else await Library.ScanAsync();
             }
             Enrich.LoadCached();      // rellena la previsualización con lo que ya haya analizado
@@ -372,6 +376,7 @@ public partial class MainViewModel : ViewModelBase
         }
         _ = Trends.EnsureCountriesAsync();   // la lista de paises, lista para cuando abras Tendencias
         _ = ArrancarIaLocalAsync();          // que Ollama este listo cuando haga falta
+        _ = Task.Run(() => Engine.AvisarVersionNuevaAsync());
     }
 
     /// <summary>
@@ -411,12 +416,20 @@ public partial class MainViewModel : ViewModelBase
 
     [ObservableProperty] private bool _hayAvisos;
 
+    /// <summary>Uno de los avisos es el de versión nueva: la banda enseña el botón de la descarga.</summary>
+    [ObservableProperty] private bool _hayVersionNueva;
+
     private void RefrescarAvisos()
     {
         var textos = Engine.Avisos.Textos;
         Avisos = string.Join("\n", textos);
         HayAvisos = textos.Count > 0;
+        HayVersionNueva = Engine.Avisos.Tiene(AppEngine.AvisoVersion);
     }
+
+    /// <summary>Abre en el navegador la página de la última versión. BeatTag no la descarga.</summary>
+    [RelayCommand]
+    private Task AbrirDescargaAsync() => Shell.OpenUrlAsync(Etiquetador.Core.VersionNueva.PaginaDescarga);
 
     /// <summary>El usuario los ha leído. Si el problema sigue, el aviso vuelve cuando se repita.</summary>
     [RelayCommand]
@@ -438,14 +451,34 @@ public partial class MainViewModel : ViewModelBase
     public async Task CancelarParaCerrarAsync()
     {
         Cerrando = true;
+        CancelarLoQueEstaEnMarcha();
+        if (!await EsperarAQueTermineAsync(() => Busy, EsperaAlCerrar, TimeSpan.FromMilliseconds(100)))
+            Engine.Logger.Err($"El proceso no terminó en {EsperaAlCerrar.TotalSeconds:0} s; se cierra guardando lo que haya.");
+        GuardarAlCerrar();
+    }
+
+    /// <summary>Lo que se espera con el sistema apagándose: da para terminar la canción en curso.</summary>
+    public static readonly TimeSpan EsperaAlApagar = TimeSpan.FromSeconds(1.5);
+
+    /// <summary>
+    /// Cierre porque el sistema se apaga: no hay tiempo para preguntar, pero lo que esté en marcha
+    /// también se cancela para no cortar el guardado de una canción. La espera BLOQUEA a propósito: al
+    /// volver de aquí la ventana se cierra. Por eso escribir en un archivo y anotarlo para deshacer van
+    /// siempre juntos en otro hilo: lo que quede detrás de un await ya no llega a ejecutarse.
+    /// </summary>
+    public void CancelarPorApagado(TimeSpan espera)
+    {
+        CancelarLoQueEstaEnMarcha();
+        Thread.Sleep(espera);
+        GuardarAlCerrar();
+    }
+
+    private void CancelarLoQueEstaEnMarcha()
+    {
         var pagina = Paginas.FirstOrDefault(p => p.Indice == BusyTabIndex);
         Engine.Logger.Head($"Cerrando con un proceso en marcha en «{pagina?.Nombre ?? BusyWhat}»: se cancela y se guarda lo hecho.");
         try { pagina?.Cancelar?.Invoke(); }
         catch (Exception e) { Engine.Logger.Error("No se pudo cancelar el proceso al cerrar", e); }
-
-        if (!await EsperarAQueTermineAsync(() => Busy, EsperaAlCerrar, TimeSpan.FromMilliseconds(100)))
-            Engine.Logger.Err($"El proceso no terminó en {EsperaAlCerrar.TotalSeconds:0} s; se cierra guardando lo que haya.");
-        GuardarAlCerrar();
     }
 
     /// <summary>
@@ -709,4 +742,11 @@ public partial class MainViewModel : ViewModelBase
                                                             Asistente.Mezcla.Pasos.Select(p => p.FilePath).ToList()));
         return res;
     }
+
+    /// <summary>
+    /// Antes de exportarlas, esas listas buscan sus archivos en la biblioteca de ahora: las canciones
+    /// renombradas desde que se cargaron se quedaban fuera sin decirlo.
+    /// </summary>
+    private Task PonerAlDiaListasAbiertasAsync(CancellationToken ct)
+        => Task.WhenAll(Trends.PonerAlDiaAsync(ct), Playlists.PonerAlDiaAsync(ct), Novedades.PonerAlDiaAsync(ct));
 }

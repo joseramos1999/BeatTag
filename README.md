@@ -5,7 +5,7 @@ varias fuentes, completa los tags (título, artista, álbum, año, género, BPM,
 nombre de archivo limpio y consistente, y te deja aplicarlo por lotes — con **deshacer** para cada
 cambio.
 
-Reescritura en **C# / .NET 9 + Avalonia** de la app original en PowerShell. Windows.
+Reescritura en **C# / .NET 10 + Avalonia** de la app original en PowerShell. Windows y macOS.
 
 > ⚠️ Toda operación que escribe en tus archivos es **reversible**: cada tirada genera un manifiesto
 > de deshacer que restaura tags y nombres exactamente como estaban.
@@ -33,7 +33,8 @@ Reescritura en **C# / .NET 9 + Avalonia** de la app original en PowerShell. Wind
   Editor, Volumen, géneros, renombrados, Bandeja, herramientas del Asistente…), con su tipo y su
   estado, y un archivo por fila. Cada una se puede deshacer entera o solo en las canciones que
   elijas, aunque haya otras después; antes de deshacer se revisa qué tocaron las ejecuciones
-  posteriores y se explica qué va a pasar. Al deshacer, las ejecuciones posteriores siguen al
+  posteriores y se explica qué va a pasar. Se puede cancelar a mitad: lo que falta sigue pendiente, y
+  al repetirlo continúa donde se quedó. Al deshacer, las ejecuciones posteriores siguen al
   archivo si vuelve a su nombre anterior, y su huella acústica y lo que respondió «Comprobar audio»
   siguen valiendo. Los procesos largos guardan lo hecho por tramos, así que un cierre inesperado no
   pierde la tirada entera.
@@ -46,6 +47,11 @@ Reescritura en **C# / .NET 9 + Avalonia** de la app original en PowerShell. Wind
   mayúsculas. Selección múltiple con Ctrl+clic y Mayús+clic para marcar, aplicar o descartar por
   bloques.
 - **Editor**: edición manual de título y tags, con reproducción de un fragmento para comprobar.
+- **Comprobar audio**: identifica cada canción por cómo suena y marca las que no son lo que dice su
+  nombre, sin escribir nada en los archivos. Pregunta primero a **AcoustID** (gratis, con tu clave), al
+  que solo se envía una huella calculada en tu equipo. Lo que no reconozca puede ir a **AudD**, que
+  recibe un fragmento de audio de 12 segundos y es **de pago** (las primeras 300 consultas son
+  gratuitas): viene desactivado y con un máximo de consultas.
 - **Duplicados**: agrupa copias (por artista+título, solo título, o +duración) y **marca en verde la
   que conviene conservar**, según el criterio que elijas: carpeta prioritaria, mejor calidad o mayor
   duración. Puedes marcar las sobrantes de todos los grupos a la vez y enviarlas a la papelera de
@@ -62,9 +68,9 @@ Reescritura en **C# / .NET 9 + Avalonia** de la app original en PowerShell. Wind
 - **Calidad**: clasifica el audio por bitrate/formato y filtra el de baja calidad. Con **«Analizar
   calidad real»** mide hasta qué frecuencia llega el audio y señala como **sospechosos** los archivos
   que declaran más calidad de la que tienen (un 128 kbps recodificado a 320): es una sospecha que
-  conviene escuchar, no un veredicto, y no modifica ningún archivo. Fuera de Windows solo se miden
-  MP3, WAV y AIFF.
-- **Formatos**: MP3, FLAC, WAV, **AIFF** (.aif y .aiff), M4A, AAC, OGG, Opus y WMA. Los AIFF-C que
+  conviene escuchar, no un veredicto, y no modifica ningún archivo.
+- **Formatos**: MP3, FLAC, WAV, **AIFF** (.aif y .aiff), M4A, AAC, OGG, Opus y WMA. En macOS, los OGG,
+  Opus y WMA no se pueden escuchar ni medir. Los AIFF-C que
   exportan algunas aplicaciones de macOS se pueden escuchar, medir y comprobar, y entran en la
   biblioteca con su duración, su calidad y sus etiquetas, pero BeatTag todavía no escribe en ellos:
   para etiquetarlos, conviértelos a AIFF o WAV sin comprimir.
@@ -147,7 +153,7 @@ Reescritura en **C# / .NET 9 + Avalonia** de la app original en PowerShell. Wind
   Artista) y **poner o corregir el género por carpeta y por artista**, con el estilo que indique la
   propia versión por delante. Ver [IA local](#-ia-local-opcional).
 - **Estadísticas**: reparto de la biblioteca por BPM, género, calidad, década y Clean/Explícito.
-- **Importar rekordbox**: trae BPM y clave musical desde un XML de rekordbox.
+- **Importar rekordbox**: trae BPM y clave musical desde un XML de rekordbox. Se puede cancelar a mitad.
 - **rekordbox**: una página que compara la colección exportada de rekordbox con la biblioteca,
   repara las rutas rotas sin perder los cue points y lleva a rekordbox las listas de BeatTag (ver
   «rekordbox y los cue points», más abajo).
@@ -156,7 +162,9 @@ Reescritura en **C# / .NET 9 + Avalonia** de la app original en PowerShell. Wind
   restaura en este u otro equipo, también de Windows a macOS, reescribiendo las rutas de la música.
   Cada arranque guarda además una copia automática si algo ha cambiado.
 - **Caché persistente** en tres niveles (respuestas de red, escaneo y análisis): no se reprocesa lo
-  ya hecho salvo que lo pidas.
+  ya hecho salvo que lo pidas. Las canciones que mueves con el Explorador o Finder dentro de la
+  biblioteca se reconocen al escanear y conservan su ficha, sus análisis de audio y de volumen y lo
+  decidido sobre ellas.
 
 ### Mezclas y mashups
 
@@ -169,16 +177,35 @@ tú.
 
 ## 📥 Descargar
 
-La versión compilada (`BeatTag.exe`, ejecutable único y autocontenido) se publica en la página de
-**[Releases](../../releases)**. Descárgala y ejecútala — no requiere instalar .NET.
+La versión compilada se publica en la página de **[Releases](../../releases)** y no requiere instalar
+.NET:
 
-Requisitos: **Windows 10/11 (x64)**.
+| Sistema | Archivo |
+|---|---|
+| Windows 10/11 (x64) | `BeatTag.exe`, un solo archivo |
+| macOS 12 o más reciente, con Apple Silicon (M1 o posterior) | `BeatTag-macos-arm64.tar.gz` |
+| macOS 12 o más reciente, con procesador Intel | `BeatTag-macos-intel.tar.gz` |
+
+En macOS, la primera vez hay que autorizarla, porque no está notarizada por Apple. Descomprime el
+archivo, intenta abrir `BeatTag.app` y después ve a **Ajustes del Sistema → Privacidad y seguridad →
+Abrir igualmente**. O, desde el Terminal:
+
+```bash
+xattr -dr com.apple.quarantine BeatTag.app
+open BeatTag.app
+```
+
+Al abrirse, BeatTag consulta en GitHub, como mucho una vez al día, si hay una versión nueva, y lo
+avisa con un enlace a la descarga. No envía ningún dato tuyo, no descarga ni instala nada, y se
+desactiva en **Ajustes → Mantenimiento**.
 
 ## 🔑 Claves de API (opcional)
 
-BeatTag funciona con Deezer e iTunes sin configuración. Para usar **Spotify, Discogs o AcoustID**,
-introduce tus claves en la pestaña **Ajustes**. Se guardan **cifradas** en tu equipo con DPAPI
-(Windows Data Protection, por usuario) — **nunca** salen del equipo ni se incluyen en el repo.
+BeatTag funciona con Deezer e iTunes sin configuración. Para usar **Spotify, Discogs, AcoustID o
+AudD** (este último, de pago), introduce tus claves en la pestaña **Ajustes**. Se guardan **cifradas**
+en tu equipo, ligadas a tu usuario (DPAPI en Windows, el Llavero en macOS), y cada una viaja
+**únicamente** al servicio al que pertenece. No se envían a ningún otro sitio, ni a BeatTag, que no
+tiene servidor.
 
 ## 📁 Dónde se guardan tus datos
 
@@ -205,7 +232,8 @@ descartado y marcado en Enriquecer (`aplicadas.json`, `descartadas.json`, `marca
 avisos aceptados y las identificaciones de «Comprobar audio» (`audio-aceptadas.json`,
 `identificacion.json`) y los ajustes (`config.net.json`, sin las claves de API, que en otro equipo se
 vuelven a introducir). **«Restaurar copia…»** enseña antes qué sustituye y, si la música está en otra
-carpeta o en otro sistema, reescribe las rutas guardadas.
+carpeta o en otro sistema, reescribe las rutas guardadas; también sigue a las canciones que BeatTag
+haya renombrado o movido después de hacer la copia.
 
 La carpeta `copias` guarda las copias automáticas que se hacen al abrir BeatTag si algo ha cambiado
 (`auto_…zip`) y las que se hacen justo antes de restaurar otra (`antes-de-restaurar_…zip`); de cada
@@ -246,7 +274,8 @@ cuánto acierta:
 
 - **Buscar con una frase**: lo seguro (géneros y artistas de la biblioteca, BPM, décadas, «sin
   palabrotas») se lee con reglas; la IA solo añade condiciones que justifica con tus palabras, y
-  salen desmarcadas.
+  salen desmarcadas. Entiende límites («más de 135 bpm», «antes de los 90»), y lo que la frase excluye
+  («sin reggaeton») no se añade como condición, aunque una colección tampoco puede descartarlo.
 - **Proponer fichas**: solo idioma y voz (acierta el idioma en unas 7 de cada 10). No propone la
   energía, porque no sabe estimarla.
 - **Unificar géneros**: las grafías conocidas se resuelven con reglas; la IA solo puede elegir entre
@@ -355,7 +384,7 @@ Dos listas ampliables desde **Ajustes**, en `Documentos\Etiquetador de Musica\`:
 
 ## 🛠️ Compilar desde el código
 
-Necesitas el [SDK de .NET 9](https://dotnet.microsoft.com/download).
+Necesitas el [SDK de .NET 10](https://dotnet.microsoft.com/download).
 
 ```bash
 cd EtiquetadorNet
@@ -369,6 +398,9 @@ dotnet test
 # Publicar el ejecutable unico (self-contained, win-x64)
 dotnet publish Etiquetador.App/Etiquetador.App.csproj -c Release -r win-x64 \
   --self-contained -p:PublishSingleFile=true -o publicado
+
+# En un Mac: montar los dos paquetes de macOS (Apple Silicon e Intel)
+../scripts/empaquetar-macos.sh
 ```
 
 ## 🧱 Estructura
@@ -377,9 +409,9 @@ dotnet publish Etiquetador.App/Etiquetador.App.csproj -c Release -r win-x64 \
 |---|---|
 | `Etiquetador.Core` | Lógica: proveedores, matching/scoring, pipeline, cachés, deshacer. Sin UI. |
 | `Etiquetador.App`  | Interfaz Avalonia (MVVM con CommunityToolkit.Mvvm). |
-| `Etiquetador.Tests`| Tests unitarios (xUnit) del Core. |
+| `Etiquetador.Tests`| Pruebas (xUnit) del Core y de la aplicación, sin abrir ventanas. |
 
-**Stack:** .NET 9 · Avalonia 12 · CommunityToolkit.Mvvm · TagLibSharp · NAudio · xUnit.
+**Stack:** .NET 10 · Avalonia 12 · CommunityToolkit.Mvvm · TagLibSharp · NAudio · xUnit.
 
 ## 🤝 Contribuir
 

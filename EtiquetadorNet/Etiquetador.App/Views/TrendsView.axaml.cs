@@ -42,13 +42,13 @@ public partial class TrendsView : UserControl
     }
 
     // Lo que falta, a Pendientes: las filas elegidas o todas las que faltan.
-    private void AnadirSeleccionadas_Click(object? sender, RoutedEventArgs e)
+    private async void AnadirSeleccionadas_Click(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is TrendsViewModel vm) AccionesLista.AnadirAPendientes(RowsGrid, vm, todasLasQueFaltan: false);
+        if (DataContext is TrendsViewModel vm) await AccionesLista.AnadirAPendientesAsync(RowsGrid, vm, todasLasQueFaltan: false);
     }
 
-    private void AnadirTodas_Click(object? sender, RoutedEventArgs e)
+    private async void AnadirTodas_Click(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is TrendsViewModel vm) AccionesLista.AnadirAPendientes(RowsGrid, vm, todasLasQueFaltan: true);
+        if (DataContext is TrendsViewModel vm) await AccionesLista.AnadirAPendientesAsync(RowsGrid, vm, todasLasQueFaltan: true);
     }
 }

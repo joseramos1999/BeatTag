@@ -17,59 +17,75 @@ public static class Tagging
     public static Dictionary<string, FieldChange> ApplyTags(ProcessResult info, bool overwrite, FieldFlags fields, TagLib.Picture? coverPic,
         string? carpetaPortadas = null)
     {
+        var anioValido = TextUtils.Rx(@"^\d{4}$").IsMatch(info.Year);
+        // Un año o un BPM escritos a mano que no se entienden: no se escribe nada y se dice, como en el
+        // Editor. Descartarlos en silencio daba la canción por aplicada sin ellos.
+        if (fields.Year && info.Year.Length > 0 && !anioValido && info.EsEditado(nameof(info.Year)))
+            throw new FormatException($"No se ha escrito nada: el año «{info.Year}» no es válido. Escribe uno de cuatro cifras, como 2004, o deja la celda vacía.");
+        if (fields.Bpm && info.Bpm.Length > 0 && BpmEtiqueta.DeTexto(info.Bpm) == 0 && info.EsEditado(nameof(info.Bpm)))
+            throw new FormatException($"No se ha escrito nada: el BPM «{info.Bpm}» no es válido. Escribe uno como 128 o 127,5, o deja la celda vacía.");
+
         // Con «using»: si algo falla a mitad, el archivo no se queda abierto (y bloqueado en Windows).
-        using var f = AbrirParaEscribir(info.FilePath);
+        using var f = AbrirParaEscribir(info.FilePath, conEspacio: false);
         var tag = f.Tag;
         var log = new Dictionary<string, FieldChange>();
+        // Lo que el usuario ha escrito a mano en la tabla se escribe siempre: «Sobrescribir» decide
+        // sobre lo que propone el catálogo.
+        bool Pisa(string campo) => overwrite || info.EsEditado(campo);
 
-        if (fields.Genre && info.Genre.Length > 0 && (overwrite || string.IsNullOrEmpty(tag.JoinedGenres)))
+        if (fields.Genre && Ai.GenerosIa.ValoresParaEscribir(info.Genre) is { Length: > 0 } generos
+            && (Pisa(nameof(info.Genre)) || string.IsNullOrEmpty(tag.JoinedGenres)))
         {
             var old = tag.Genres.ToList();
-            var neu = new[] { info.Genre };
-            log["Genre"] = FieldChange.Arr(old, neu);
-            tag.Genres = neu;
+            log["Genre"] = FieldChange.Arr(old, generos);
+            tag.Genres = generos;
         }
-        if (fields.Album && info.Album.Length > 0 && (overwrite || string.IsNullOrEmpty(tag.Album)))
+        if (fields.Album && info.Album.Length > 0 && (Pisa(nameof(info.Album)) || string.IsNullOrEmpty(tag.Album)))
         {
             log["Album"] = FieldChange.Str(tag.Album ?? "", info.Album);
             tag.Album = info.Album;
         }
-        if (fields.Year && TextUtils.Rx(@"^\d{4}$").IsMatch(info.Year) && (overwrite || tag.Year == 0))
+        // El mismo año no se reescribe: TagLib dejaría una fecha completa («2019-05-23») en «2019», y
+        // deshacer solo puede devolver el año.
+        if (fields.Year && anioValido && (Pisa(nameof(info.Year)) || tag.Year == 0)
+            && uint.Parse(info.Year) is var ny && ny != tag.Year)
         {
-            var ny = uint.Parse(info.Year);
             log["Year"] = FieldChange.Num(tag.Year, ny);
             tag.Year = ny;
         }
-        if (fields.Artist && info.Artist.Length > 0 && (overwrite || string.IsNullOrEmpty(tag.JoinedPerformers)))
+        if (fields.Artist && info.Artist.Length > 0 && (Pisa(nameof(info.Artist)) || string.IsNullOrEmpty(tag.JoinedPerformers)))
         {
             var old = tag.Performers.ToList();
             var neu = PartirInterpretes(info.Artist).ToList();
             log["Artist"] = FieldChange.Arr(old, neu);
             tag.Performers = neu.ToArray();
         }
-        if (fields.Title && info.Title.Length > 0 && (overwrite || string.IsNullOrEmpty(tag.Title)))
+        if (fields.Title && info.Title.Length > 0 && (Pisa(nameof(info.Title)) || string.IsNullOrEmpty(tag.Title)))
         {
             log["Title"] = FieldChange.Str(tag.Title ?? "", info.Title);
             tag.Title = info.Title;
 
-            // Quién firma la versión, en su propio campo (TPE4 en ID3, REMIXER en Vorbis y MP4):
+            // Quién firma la versión, en su propio campo (TPE4 en ID3, REMIXEDBY en Vorbis):
             // rekordbox y Serato lo enseñan en su columna y dejan filtrar y ordenar por él. Hasta
             // ahora solo acababa como texto dentro del título, y para reunir todas las ediciones de
             // «Miguel Roma» o «Alex Cortes» había que buscar dentro de los títulos. Va con el título
             // porque es la misma información: si el título no se escribe, esto tampoco.
             // Sale de RemixerTag y no de Remixer: lo que guardó en la caché una versión anterior no
             // lo trae, y su Remixer en bruto no debe acabar en el tag (ver ProcessResult.RemixerTag).
+            // Si el usuario ha corregido el título y ya no lo nombra, ha descartado esa versión.
             var remixer = info.RemixerTag ?? "";
-            if (remixer.Length > 0 && (overwrite || string.IsNullOrEmpty(tag.RemixedBy)))
+            var conRemixer = SinAgrupar(tag);
+            if (remixer.Length > 0 && (overwrite || string.IsNullOrEmpty(conRemixer.RemixedBy))
+                && (!info.EsEditado(nameof(info.Title)) || info.Title.Contains(remixer, StringComparison.OrdinalIgnoreCase)))
             {
-                var antes = tag.RemixedBy ?? "";
-                tag.RemixedBy = remixer;
+                var antes = conRemixer.RemixedBy ?? "";
+                conRemixer.RemixedBy = remixer;
                 // Hay formatos sin ese campo: solo se anota lo que de verdad ha quedado escrito.
-                if ((tag.RemixedBy ?? "") == remixer) log["Remixer"] = FieldChange.Str(antes, remixer);
+                if ((conRemixer.RemixedBy ?? "") == remixer) log["Remixer"] = FieldChange.Str(antes, remixer);
             }
         }
         var bpmActual = BpmEtiqueta.Leer(tag);
-        if (fields.Bpm && BpmEtiqueta.DeTexto(info.Bpm) is var nb and > 0 && EscribeBpm(info, bpmActual, overwrite))
+        if (fields.Bpm && BpmEtiqueta.DeTexto(info.Bpm) is var nb and > 0 && nb != bpmActual && EscribeBpm(info, bpmActual, overwrite))
         {
             try
             {
@@ -83,8 +99,12 @@ public static class Tagging
             var cambio = SustituirCaratula(tag, coverPic, overwrite, carpetaPortadas);
             if (cambio != null) log["Cover"] = cambio;
         }
-        EscribirIsrc(tag, info, fields, log);
+        EscribirIsrc(SinAgrupar(tag), info, fields, log);
+        if (log.Count == 0) return log;   // nada que escribir: el archivo se queda como está
 
+        ErroresDeArchivo.ExigirEscribible(info.FilePath);
+        // Aquí y no al abrirlo: una propuesta que solo cambia el nombre no necesita espacio.
+        ComprobarEspacio(info.FilePath, coverPic?.Data?.Count ?? 0);
         f.Save();
         f.Dispose();
         AnotarLoReleido(info.FilePath, log);
@@ -99,7 +119,7 @@ public static class Tagging
     /// como dos valores, y deshacer, que compara lo que hay en el archivo con lo anotado, los daba por
     /// cambiados a mano y no los devolvía. Es lo mismo que resuelven Unificar géneros (Relectura) y el
     /// Asistente (EtiquetasPorReglas.Corregidos); aquí basta con corregir el registro, porque
-    /// ApplyEngine lo anota después de escribir. Solo se relee si hay alguna barra.
+    /// ApplyEngine lo anota después de escribir. Solo se relee si hay alguna barra o algún «;».
     /// </summary>
     internal static void AnotarLoReleido(string ruta, Dictionary<string, FieldChange> log)
     {
@@ -116,16 +136,53 @@ public static class Tagging
     /// Abre el archivo con TagLib para cambiar sus etiquetas. Un AIFF-C, que TagLib no sabe abrir,
     /// se rechaza con un texto claro (<see cref="LectorAiff.TextoNoSeEscribe"/>): antes llegaba a la
     /// lista de Enriquecer el «File form type is not AIFF» de TagLib, en inglés y sin decir qué hacer.
-    /// Lo demás lanza lo mismo que TagLib.
+    /// Lo demás lanza lo mismo que TagLib. Uno de solo lectura se abre: antes de escribir en él hay que
+    /// llamar a <see cref="ErroresDeArchivo.ExigirEscribible"/>.
+    ///
+    /// Con el disco casi lleno también se rechaza (ver <see cref="ComprobarEspacio"/>).
     /// </summary>
-    public static TagLib.File AbrirParaEscribir(string ruta)
+    /// <param name="conEspacio">false si quien llama comprueba el espacio por su cuenta antes de guardar.</param>
+    public static TagLib.File AbrirParaEscribir(string ruta, bool conEspacio = true)
     {
+        if (conEspacio) ComprobarEspacio(ruta);
+
         try { return TagLib.File.Create(ruta); }
         catch (Exception e) when (e is not IOException and not UnauthorizedAccessException && LectorAiff.EsAifc(ruta))
         {
             throw new NotSupportedException(LectorAiff.TextoNoSeEscribe, e);
         }
     }
+
+    /// <summary>
+    /// Falla si no queda sitio para guardar las etiquetas. TagLib se lo hace a la etiqueta moviendo el
+    /// audio dentro del propio archivo: si el disco se llena a mitad, el guardado falla y la canción pierde
+    /// el final sin copia de la que recuperarlo. MEDIDO en canciones de 60 s con una carátula de 200 KB y
+    /// el disco lleno (simulado): el MP3 se quedaba en 54,9 s, el FLAC en 56,9 y el OGG en 30,4.
+    /// </summary>
+    /// <param name="crece">Bytes que se van a añadir y pueden pasar del margen (una carátula).</param>
+    private static void ComprobarEspacio(string ruta, long crece = 0)
+    {
+        long libre;
+        try { libre = EspacioLibre(ruta); }
+        catch { return; }   // no se puede consultar (una carpeta de red): se sigue
+        if (libre < MargenDeEspacio + crece)
+            throw new IOException($"No hay espacio suficiente en el disco (quedan {libre / (1024 * 1024)} MB libres). Las etiquetas no se han cambiado.");
+    }
+
+    /// <summary>Lo que debe quedar libre para escribir: más de lo que crece cualquier etiqueta normal.</summary>
+    internal const long MargenDeEspacio = 20L * 1024 * 1024;
+
+    /// <summary>Bytes libres en el disco de un archivo. Las pruebas ponen aquí un disco lleno.</summary>
+    internal static Func<string, long> EspacioLibre = ruta => new DriveInfo(ruta).AvailableFreeSpace;
+
+    /// <summary>
+    /// La etiqueta en la que leer y escribir la tonalidad, el remixer y el ISRC. En OGG y Opus la que
+    /// da TagLib agrupa los comentarios de todos los flujos y no tiene esos tres campos: los lee vacíos y
+    /// al escribirlos no hace nada, sin avisar. El comentario del primer flujo, donde TagLib escribe
+    /// también los demás campos, sí los tiene. En el resto de formatos es la misma etiqueta.
+    /// </summary>
+    public static TagLib.Tag SinAgrupar(TagLib.Tag tag)
+        => tag is TagLib.Ogg.GroupedComment ogg ? ogg.Comments.FirstOrDefault() ?? tag : tag;
 
     /// <summary>Clave del ISRC en el manifiesto de deshacer (la restaura UndoEngine).</summary>
     public const string IsrcField = "Isrc";
@@ -197,7 +254,7 @@ public static class Tagging
     public static FieldChange? SustituirCaratula(TagLib.Tag tag, TagLib.IPicture nueva, bool overwrite, string? carpetaPortadas)
     {
         var imagenes = (tag.Pictures ?? Array.Empty<TagLib.IPicture>()).ToList();
-        var idx = IndiceCaratula(imagenes);
+        var idx = IndiceCaratula(tag, imagenes);
         if (idx >= 0 && !overwrite) return null;
 
         var anterior = "";
@@ -217,11 +274,23 @@ public static class Tagging
         return FieldChange.Portada(anterior, pic.Data?.Data);
     }
 
-    /// <summary>Posición de la carátula frontal: la de tipo «FrontCover» o, si no hay, la primera de tipo «Otro». -1 si no hay.</summary>
-    public static int IndiceCaratula(IReadOnlyList<TagLib.IPicture> imagenes)
+    /// <summary>
+    /// Posición de la primera imagen que es portada, o -1. Un M4A no guarda qué es cada imagen porque todas
+    /// son portadas, y TagLib lo deduce de sus bytes: a un JPEG con bytes de más al final no le da ningún
+    /// tipo. Solo en M4A: en un MP3, lo que llega sin tipo no es una imagen (los datos de Serato).
+    /// </summary>
+    internal static int IndicePortada(TagLib.Tag tag, IReadOnlyList<TagLib.IPicture> imagenes)
     {
+        if (tag.TagTypes.HasFlag(TagLib.TagTypes.Apple)) return imagenes.Count > 0 ? 0 : -1;
         for (int i = 0; i < imagenes.Count; i++)
             if (imagenes[i].Type == TagLib.PictureType.FrontCover) return i;
+        return -1;
+    }
+
+    /// <summary>Posición de la carátula frontal (<see cref="IndicePortada"/>) o, si no hay, la primera de tipo «Otro». -1 si no hay.</summary>
+    private static int IndiceCaratula(TagLib.Tag tag, IReadOnlyList<TagLib.IPicture> imagenes)
+    {
+        if (IndicePortada(tag, imagenes) is >= 0 and var portada) return portada;
         for (int i = 0; i < imagenes.Count; i++)
             if (imagenes[i].Type == TagLib.PictureType.Other) return i;
         return -1;
@@ -243,7 +312,8 @@ public static class Tagging
                        + ExtensionImagen(datos, imagen.MimeType);
             Directory.CreateDirectory(carpeta);
             var ruta = Path.GetFullPath(Path.Combine(carpeta, nombre));
-            if (!File.Exists(ruta)) File.WriteAllBytes(ruta, datos);
+            // Con otro tamaño es una copia que se quedó a medias (disco lleno, cierre a mitad): se rehace.
+            if (new FileInfo(ruta) is not { Exists: true } copia || copia.Length != datos.Length) File.WriteAllBytes(ruta, datos);
             // Reutilizada: se le pone la fecha de hoy. La poda (UndoEngine.PodarPortadas) respeta las
             // copias recientes porque la línea del manifiesto que la cita se escribe DESPUÉS; con la
             // fecha vieja, una copia reutilizada podría borrarse justo en ese hueco.
@@ -406,12 +476,12 @@ public static class Tagging
     /// Si el BPM se llegaría a escribir. Un BPM que ya tiene el archivo no se sustituye por el del
     /// catálogo ni con «Sobrescribir» activado: el del archivo suele salir de analizar el audio
     /// (rekordbox, Serato), y el del catálogo es el de la pista que se encontró, que en una edición de
-    /// DJ ni siquiera es la misma. Sí se sustituye por el que declara el nombre o por el que el usuario
-    /// haya escrito a mano en la tabla (entonces ya no coincide con el del catálogo).
+    /// DJ ni siquiera es la misma. Con «Sobrescribir» sí se sustituye por el que declara el nombre, y
+    /// siempre por el que el usuario haya escrito a mano en la tabla.
     /// </summary>
     private static bool EscribeBpm(ProcessResult info, uint actual, bool overwrite)
     {
-        if (actual == 0) return true;
+        if (actual == 0 || info.EsEditado(nameof(info.Bpm))) return true;
         if (!overwrite) return false;
         return info.BpmCatalogo.Length == 0 || info.Bpm != info.BpmCatalogo;
     }

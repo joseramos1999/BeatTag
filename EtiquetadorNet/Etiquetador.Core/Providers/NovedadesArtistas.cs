@@ -187,14 +187,15 @@ public static class ArtistasDeLaBiblioteca
     }
 
     /// <summary>
-    /// El título sin versión, «feat.» ni adornos, normalizado: «DtMF (Extended)» y «DtMF» dan lo mismo.
+    /// El título sin versión, «feat.» ni adornos, normalizado: «DtMF (Extended)», «DtMF - Remix» y «DtMF» dan lo mismo.
     /// Vacío si se queda en menos de <see cref="MinimoLetrasTitulo"/> letras o cifras, que no reconocen
     /// a nadie.
     /// </summary>
     public static string ClaveTitulo(string? titulo)
     {
         if (string.IsNullOrWhiteSpace(titulo)) return "";
-        var k = TextUtils.NkClave(Descriptors.CleanKeywords(titulo));
+        // CleanDbTitle pasa a paréntesis la versión tras un guion, que es como la escribe Deezer a veces.
+        var k = TextUtils.NkClave(Descriptors.CleanKeywords(Descriptors.CleanDbTitle(titulo, titulo)));
         return k.Length >= MinimoLetrasTitulo ? k : "";
     }
 }

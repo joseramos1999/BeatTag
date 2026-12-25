@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Data.Converters;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Platform.Storage;
 using Etiquetador.App.ViewModels;
 
@@ -16,6 +17,12 @@ public partial class AsistenteView : UserControl
     public AsistenteView()
     {
         InitializeComponent();
+        foreach (var tabla in this.GetLogicalDescendants().OfType<DataGrid>())
+        {
+            GridBehaviors.EnableWidthMemory(tabla, "Asistente" + tabla.Name);
+            tabla.DoubleTapped += (s, e) => GridBehaviors.AutoFitOnHeaderDoubleTap(s, e);
+        }
+        GridBehaviors.DesplazarSiNoCabe(GeneroScroll);
 
         // El mismo menú contextual que en el resto de pestañas, en las seis tablas. Cada herramienta
         // tiene su propio tipo de fila; el menú solo necesita saber si la fila es un archivo y si

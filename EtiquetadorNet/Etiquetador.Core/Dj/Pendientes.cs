@@ -392,13 +392,17 @@ public static class CrucePendientes
     /// borró), vuelve a pendiente: seguir diciendo «Conseguida» con un archivo que ya no está engaña.
     /// Si existe (se desmarcó su carpeta en Biblioteca) o no se puede saber, se queda como estaba.
     /// </summary>
-    /// <param name="buscar">Artista y título → ruta de la mejor copia, o "" si no está en la biblioteca.</param>
+    /// <param name="buscar">
+    /// Artista, título y archivos que no valen → ruta de la mejor copia, o "" si no está en la biblioteca.
+    /// Los descartados se excluyen al buscar y no después: la mejor copia puede ser justo la descartada, y
+    /// tapaba a la buena.
+    /// </param>
     /// <param name="enBiblioteca">La ruta está en la biblioteca escaneada.</param>
     /// <param name="sinArchivo">
     /// El archivo ya no existe con seguridad (ver <see cref="ArchivoDesaparecido"/>). Toca el disco: solo
     /// se pregunta por las conseguidas que han salido de la biblioteca. Sin él, nunca se destacha.
     /// </param>
-    public static CambiosPendientes Calcular(IReadOnlyList<Pendiente> pendientes, Func<string, string, string> buscar,
+    public static CambiosPendientes Calcular(IReadOnlyList<Pendiente> pendientes, Func<string, string, IReadOnlyCollection<string>, string> buscar,
                                              Func<string, bool> enBiblioteca, Func<string, bool>? sinArchivo = null)
     {
         var conseguidas = new List<(string, string)>();
@@ -407,8 +411,8 @@ public static class CrucePendientes
         foreach (var p in pendientes)
         {
             if (p.EstaConseguida && (p.Archivo.Length == 0 || enBiblioteca(p.Archivo))) continue;
-            var ruta = buscar(p.Artista, p.Titulo);
-            if (ruta.Length == 0 || p.Descartados.Contains(ruta, StringComparer.OrdinalIgnoreCase))
+            var ruta = buscar(p.Artista, p.Titulo, p.Descartados);
+            if (ruta.Length == 0)
             {
                 if (p.EstaConseguida && sinArchivo != null && sinArchivo(p.Archivo)) perdidas.Add((p.Id, p.Archivo));
                 continue;

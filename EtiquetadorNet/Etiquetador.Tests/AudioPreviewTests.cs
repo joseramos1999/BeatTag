@@ -90,8 +90,8 @@ public class AudioPreviewTests
     }
 
     // Un formato que no se sabe leer falla con un mensaje claro, no con lo que sea que lance por
-    // dentro el intento de abrirlo. Fuera de Windows se dice qué formatos sí se leen; en Windows
-    // (hallazgo A6) lo intenta el decodificador del sistema, y si no puede, se dice eso.
+    // dentro el intento de abrirlo: lo intenta el decodificador del sistema (en macOS, afconvert) y,
+    // si no puede, se dice eso.
     [Fact]
     public void Un_formato_no_soportado_falla_claro()
     {
@@ -102,8 +102,92 @@ public class AudioPreviewTests
             File.WriteAllBytes(flac, new byte[] { 0x66, 0x4C, 0x61, 0x43, 0, 0, 0, 0 });
 
             var ex = Assert.Throws<NotSupportedException>(() => AudioPreview.EscribirRecorte(flac));
-            Assert.Contains(OperatingSystem.IsWindows() ? "Windows no ha podido decodificar" : "MP3", ex.Message);
+            Assert.Contains("no ha podido decodificar este archivo .flac", ex.Message);
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
+
+    // ---------- La vista previa de Windows suelta el archivo ----------
+
+    /// <summary>Una salida de audio que no suena: termina cuando se le dice, o falla al empezar.</summary>
+    private sealed class SalidaFalsa(Exception? alEmpezar = null) : IWavePlayer
+    {
+        public event EventHandler<StoppedEventArgs>? PlaybackStopped;
+        public PlaybackState PlaybackState { get; private set; }
+        public float Volume { get; set; }
+        public WaveFormat OutputWaveFormat { get; private set; } = new();
+        public void Init(IWaveProvider origen) => OutputWaveFormat = origen.WaveFormat;
+        public void Play() { if (alEmpezar != null) throw alEmpezar; PlaybackState = PlaybackState.Playing; }
+        public void Pause() { }
+        public void Stop() => PlaybackState = PlaybackState.Stopped;
+        public void Dispose() { }
+        public void Terminar() { Stop(); PlaybackStopped?.Invoke(this, new StoppedEventArgs()); }
+    }
+
+    /// <summary>Un AIFF de 1 s: se abre sin códecs, así que vale en los dos sistemas.</summary>
+    private static void ConAiff(Action<string> prueba)
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var aiff = Path.Combine(dir, "a.aif");
+            using (var w = new AiffFileWriter(aiff, new WaveFormat(8000, 16, 1))) w.Write(new byte[16000], 0, 16000);
+            prueba(aiff);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    private static void AsegurarLibre(string ruta)
+    {
+        using var _ = File.Open(ruta, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+    }
+
+    // Antes, al terminar sola la canción, seguía abierta hasta la siguiente reproducción: otro programa
+    // que quisiera escribir en ella la encontraba en uso.
+    [Fact]
+    public void Al_terminar_sola_la_cancion_se_suelta_el_archivo()
+        => ConAiff(aiff =>
+        {
+            var salida = new SalidaFalsa();
+            using var preview = new AudioPreview(caminoMac: false, reproductor: null, salida: () => salida);
+            preview.Play(aiff);
+            Assert.True(preview.IsPlaying);
+
+            salida.Terminar();
+
+            Assert.False(preview.IsPlaying);
+            Assert.Null(preview.CurrentPath);
+            AsegurarLibre(aiff);
+        });
+
+    // El aviso de una reproducción anterior no puede parar la que suena ahora.
+    [Fact]
+    public void El_final_de_la_anterior_no_para_la_que_suena()
+        => ConAiff(aiff =>
+        {
+            var salidas = new Queue<SalidaFalsa>(new[] { new SalidaFalsa(), new SalidaFalsa() });
+            var primera = salidas.Peek();
+            using var preview = new AudioPreview(caminoMac: false, reproductor: null, salida: salidas.Dequeue);
+            preview.Play(aiff);
+            preview.Play(aiff);
+
+            primera.Terminar();
+
+            Assert.True(preview.IsPlaying);
+            Assert.Equal(aiff, preview.CurrentPath);
+        });
+
+    // Sin dispositivo de audio: se dice, como siempre, y el archivo no se queda abierto.
+    [Fact]
+    public void Si_falla_la_salida_de_audio_se_dice_y_se_suelta_el_archivo()
+        => ConAiff(aiff =>
+        {
+            var fallo = new InvalidOperationException("sin dispositivo de audio");
+            using var preview = new AudioPreview(caminoMac: false, reproductor: null, salida: () => new SalidaFalsa(fallo));
+
+            Assert.Same(fallo, Assert.Throws<InvalidOperationException>(() => preview.Toggle(aiff)));
+
+            Assert.Null(preview.CurrentPath);
+            AsegurarLibre(aiff);
+        });
 }

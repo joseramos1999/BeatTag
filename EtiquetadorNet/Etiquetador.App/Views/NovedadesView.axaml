@@ -110,7 +110,7 @@
                                 <DataGridTextColumn Header="Tipo" Binding="{Binding Detalle.Tipo}" Width="75" MinWidth="60" />
                                 <DataGridTextColumn Header="Dur." Binding="{Binding DurText}" Width="55" MinWidth="50" />
                                 <DataGridTextColumn Header="Disponibilidad" Binding="{Binding Estado}" Width="110" MinWidth="90" />
-                                <DataGridTextColumn Header="Artista consultado" Binding="{Binding Detalle.Por}" Width="130" MinWidth="90" />
+                                <DataGridTextColumn Header="Artista consultado" Binding="{Binding Detalle.Por}" Width="130" MinWidth="120" />
                                 <DataGridTextColumn Header="Aviso" Binding="{Binding Detalle.Aviso}" Width="200" MinWidth="80" />
                                 <DataGridTextColumn Header="Versión" Binding="{Binding Version}" Width="100" MinWidth="80" />
                                 <DataGridTextColumn Header="Archivo en la biblioteca" Binding="{Binding FileName}" Width="*" MinWidth="140" />
@@ -155,7 +155,7 @@
                             <DataGridTextColumn Header="En Deezer" Binding="{Binding DeezerNombre}" Width="180" MinWidth="100" />
                             <DataGridTextColumn Header="Seguidores" Binding="{Binding FansTexto}" SortMemberPath="Fans" Width="110" MinWidth="80" />
                             <DataGridTextColumn Header="Estado" Binding="{Binding EstadoTexto}" Width="280" MinWidth="120" />
-                            <DataGridTextColumn Header="Lanzamientos en el plazo" Binding="{Binding RecientesTexto}" SortMemberPath="Recientes" Width="*" MinWidth="120" />
+                            <DataGridTextColumn Header="Lanzamientos en el plazo" Binding="{Binding RecientesTexto}" SortMemberPath="Recientes" Width="*" MinWidth="160" />
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>

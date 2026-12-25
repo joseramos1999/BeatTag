@@ -140,7 +140,7 @@ public static class Compatibles
             if (!esAcapella && tipo == TipoPieza.Acapella && x.Bpm > 0
                 && DiferenciaRelativa(x.Bpm, c.Bpm) > opciones.MargenBpmAcapella + 1e-9)
                 continue;
-            if (mismaCancion.Count > 0 && ClavesCancion(c).Overlaps(mismaCancion)) continue;
+            if (mismaCancion.Claves.Count > 0 && Coinciden(ClavesCancion(c), mismaCancion)) continue;
 
             var d = OrdenMezcla.DiferenciaBpm(x.Bpm, c.Bpm);
             salida.Add(new Compatible(c, tipo, tono, d, Relacion(x.Bpm, c.Bpm, d), OrdenMezcla.Coste(x, fx, c, fichaDe?.Invoke(c))));
@@ -184,27 +184,38 @@ public static class Compatibles
     ///
     /// En un mashup, además, las de cada una de sus partes: desde «Blue Vs Baby Hello» no tiene
     /// sentido proponer «Baby Hello», que ya está sonando dentro.
+    ///
+    /// Las del título recortado van aparte (ver <see cref="IndiceVersiones.SinVersion"/>).
     /// </summary>
-    private static HashSet<string> ClavesCancion(Track t, bool conPartes = false)
+    private static (HashSet<string> Claves, HashSet<string> Recortadas) ClavesCancion(Track t, bool conPartes = false)
     {
         var claves = new HashSet<string>(StringComparer.Ordinal);
+        var recortadas = new HashSet<string>(StringComparer.Ordinal);
         var deEtiquetas = RevisionBandeja.ClaveCancion(t);
-        if (deEtiquetas.Length > 0) claves.Add(deEtiquetas);
+        if (deEtiquetas.Clave.Length > 0) claves.Add(deEtiquetas.Clave);
+        if (deEtiquetas.Recortada.Length > 0) recortadas.Add(deEtiquetas.Recortada);
 
         var p = Pipeline.FileNameParser.Parse(t.FileName);
         var artistas = IndiceVersiones.ClavesArtista(t.Artist).Concat(IndiceVersiones.ClavesArtista(p.FnArtist)).ToList();
-        var titulos = new List<string> { IndiceVersiones.ClaveTitulo(string.IsNullOrWhiteSpace(t.Title) ? p.FnTitle : t.Title) };
+        var titulos = new List<(string Clave, string Recortada)> { IndiceVersiones.ClaveTitulo(string.IsNullOrWhiteSpace(t.Title) ? p.FnTitle : t.Title, artistas) };
         if (conPartes)
             foreach (var fuente in new[] { t.Title, p.FnTitle, p.FnArtist })
                 foreach (var parte in IndiceVersiones.Partes(fuente))
                 {
-                    titulos.Add(IndiceVersiones.ClaveTitulo(parte));
+                    titulos.Add(IndiceVersiones.ClaveTitulo(parte, artistas));
                     artistas.AddRange(IndiceVersiones.ClavesArtista(parte));
                 }
 
-        foreach (var titulo in titulos.Where(x => x.Length > 0))
+        foreach (var (clave, recortada) in titulos)
             foreach (var a in artistas)
-                claves.Add(a + "|" + titulo);
-        return claves;
+            {
+                if (clave.Length > 0) claves.Add(a + "|" + clave);
+                if (recortada.Length > 0) recortadas.Add(a + "|" + recortada);
+            }
+        return (claves, recortadas);
     }
+
+    /// <summary>¿Son la misma canción? Coincidir solo en el título recortado no basta.</summary>
+    private static bool Coinciden((HashSet<string> Claves, HashSet<string> Recortadas) a, (HashSet<string> Claves, HashSet<string> Recortadas) b)
+        => a.Claves.Overlaps(b.Claves) || a.Claves.Overlaps(b.Recortadas) || a.Recortadas.Overlaps(b.Claves);
 }

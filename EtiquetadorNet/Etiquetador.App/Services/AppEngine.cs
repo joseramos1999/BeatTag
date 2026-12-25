@@ -89,6 +89,24 @@ public sealed class AppEngine
     /// </summary>
     public AvisosApp Avisos { get; } = new();
 
+    /// <summary>Clave del aviso de versión nueva.</summary>
+    public const string AvisoVersion = "version";
+
+    /// <summary>
+    /// Al abrir: si se ha publicado una versión posterior a esta, lo dice en la banda de avisos, con la
+    /// dirección de descarga. Si no hay red o GitHub no contesta, no dice nada.
+    /// </summary>
+    public async Task AvisarVersionNuevaAsync(HttpClient? http = null)
+    {
+        if (!Config.AvisarVersionNueva) return;
+        // Con un cliente propio: el límite de una consulta al día depende de su caché, que el usuario
+        // puede tener desactivada para los catálogos, y que GitHub falle no es un fallo de un análisis.
+        using var api = new ApiClient(Paths, http) { PodaAutomatica = false, Log = Logger };
+        var version = await VersionNueva.BuscarAsync(api).ConfigureAwait(false);
+        if (version.Length > 0 && Config.AvisarVersionNueva)
+            Avisos.Poner(AvisoVersion, $"Hay una versión nueva de BeatTag, la {version} (esta es la {AppInfo.Version}). Se descarga en {VersionNueva.PaginaDescarga}");
+    }
+
     /// <summary>
     /// Alguna ficha ha cambiado. Las fichas se editan desde dos páginas (Ficha DJ y Bandeja) y se
     /// leen desde una tercera (Colecciones): sin este aviso, una colección seguiría enseñando lo de
@@ -98,7 +116,7 @@ public sealed class AppEngine
     public void AvisarFichasCambiadas() => FichasCambiadas?.Invoke();
 
     /// <summary>Reproductor de vista previa (uno a la vez), compartido entre pestañas.</summary>
-    public AudioPreview Preview { get; } = new();
+    public AudioPreview Preview { get; }
 
     /// <summary>Petición de "editar esta canción" desde otras pestañas (lo atiende el shell).</summary>
     public event Action<string>? EditRequested;
@@ -167,6 +185,7 @@ public sealed class AppEngine
                 else Logger.Err("Configuración: no se pudo guardar lo rescatado: " + errRescate);
             }
         }
+        Preview = new AudioPreview(Logger);
         Api = new ApiClient(Paths) { CacheOn = Config.Cache, Log = Logger };
         Logger.Detail($"Config: caché={Config.Cache} · fuentes: deezer={Config.UseDeezer} itunes={Config.UseItunes} "
                     + $"spotify={Config.UseSpotify} discogs={Config.UseDiscogs} mb={Config.UseMusicBrainz} "
@@ -230,6 +249,8 @@ public sealed class AppEngine
                      ("fichas", Fichas.AvisoCarga), ("colecciones", Colecciones.AvisoCarga), ("bandeja", Bandeja.AvisoCarga),
                      ("analisis", Analysis.AvisoCarga), ("descartadas", Ignored.AvisoCarga), ("aplicadas", Applied.AvisoCarga),
                      ("marcas", Marks.AvisoCarga), ("audio-aceptadas", AudioAceptadas.AvisoCarga), ("escaneo", Library.AvisoCache),
+                     ("alias", ArtistAliases.Current.AvisoCarga), ("grafias", ArtistExc.AvisoCarga),
+                     ("identificacion", Identificacion.AvisoCarga),
                  })
         {
             if (aviso.Length == 0) continue;
@@ -237,6 +258,8 @@ public sealed class AppEngine
             Avisos.Poner("carga:" + clave, aviso);
         }
         Logger.Detail($"Fichas de DJ: {Fichas.Count} · colecciones: {Colecciones.Todas.Count}");
+
+        Library.AlEscanear = TrasEscanear;
 
         // Cada vez que la biblioteca se reescanea -típicamente tras aplicar o deshacer renombrados-,
         // las fichas se recolocan con sus archivos. Se suscribe AQUÍ, antes de que existan las
@@ -283,12 +306,13 @@ public sealed class AppEngine
 
     /// <summary>
     /// Guarda todo lo que vive en memoria y tiene cambios: análisis, casillas «Aplicar», aplicadas,
-    /// descartadas, avisos aceptados de «Comprobar audio», sonoridad, huellas e identificación. Cada
+    /// descartadas, avisos aceptados de «Comprobar audio», sonoridad, huellas e identificación, y las
+    /// fichas de DJ (se guardan con cada cambio, pero ese guardado puede haber fallado). Cada
     /// uno solo escribe si hay algo nuevo, así que llamarlo de más no cuesta. Los fallos se anotan en
     /// el registro y en los avisos de la ventana, y se devuelven.
     ///
     /// Hay que llamarlo desde el hilo que modifica esas cachés (el de la interfaz) o con todo parado:
-    /// la caché de análisis no admite que se guarde mientras otro hilo le añade resultados.
+    /// las casillas y las listas pequeñas no admiten que se guarden mientras otro hilo las cambia.
     /// </summary>
     public IReadOnlyList<string> GuardarTodo(string cuando)
     {
@@ -300,6 +324,7 @@ public sealed class AppEngine
             try { error = guardar(); }
             catch (Exception e) { error = e.Message; }
             if (error.Length > 0) fallos.Add($"{que}: {error}");
+            else Avisos.Quitar("guardar:" + que);   // el que dejara Registrar al fallar antes
         }
 
         Uno("el análisis", Analysis.Save);
@@ -307,11 +332,21 @@ public sealed class AppEngine
         Uno("las canciones aplicadas", Applied.Save);
         Uno("las canciones descartadas", Ignored.Save);
         Uno("los avisos aceptados de Comprobar audio", AudioAceptadas.Save);
-        // Estas tres registran por su cuenta lo que les pase al guardar.
+        // Detrás del guardado de las canciones movidas por fuera (TrasEscanear), que va en otro hilo.
+        Uno("las fichas de DJ", () =>
+        {
+            GuardadoDeMovidas.Wait(TimeSpan.FromSeconds(10));
+            return Fichas.SinGuardar ? Fichas.Guardar() : "";
+        });
+        Uno("las identificaciones por audio", Identificacion.Save);
+        // Estas registran por su cuenta lo que les pase al guardar.
         Uno("la sonoridad", () => { Loudness.Save(); return ""; });
         Uno("las huellas", () => { EsperarColaDeHuellas(); Fingerprints.Save(); return ""; });
-        Uno("la identificación", () => { Identificacion.Save(); return ""; });
         Uno("la calidad real", () => { EspectroCargado?.Save(); return ""; });   // P4 (equipo audio_medido)
+        // La última: si algo de lo anterior ha fallado, lo de las canciones movidas por fuera queda por guardar,
+        // salvo que repetirlo sea peor.
+        Uno("la caché de escaneo", () => (fallos.Count == 0 && !_movidasSinLeer) || _sinRepetir > Library.GuardadosHasta
+                                         ? Library.MovidasGuardadas(Library.AvisosConMovidas) : Library.GuardarCache());
 
         foreach (var f in fallos) Logger.Err($"No se pudo guardar ({cuando}) {f}");
         if (fallos.Count > 0) Avisos.Poner("guardar", "No se ha podido guardar " + string.Join(" · ", fallos));
@@ -322,9 +357,10 @@ public sealed class AppEngine
     /// <summary>
     /// Anota en el registro y en los avisos un guardado que ha fallado (antes el error se perdía:
     /// ninguna llamada miraba lo que devolvía Save). Si ahora ha ido bien, quita el aviso que hubiera
-    /// de una vez anterior. Devuelve el error.
+    /// de una vez anterior. Devuelve el error. También para las páginas con almacén propio: su estado lo
+    /// cambia el siguiente mensaje, y el fallo dejaba de verse al momento.
     /// </summary>
-    private string Registrar(string que, string error)
+    internal string Registrar(string que, string error)
     {
         if (error.Length == 0) { Avisos.Quitar("guardar:" + que); return error; }
         Logger.Err($"No se pudo guardar {que}: {error}");
@@ -351,9 +387,8 @@ public sealed class AppEngine
     /// minutos. Así un cierre a la fuerza, un corte de luz o un reinicio de Windows Update pierden
     /// como mucho eso, y no la tirada entera. Devuelve si ha guardado.
     ///
-    /// Hay que llamarlo desde el bucle, entre canción y canción (cuando nada está escribiendo en la
-    /// caché de análisis). El análisis, que es lo que más pesa, se escribe fuera del hilo de la
-    /// interfaz mientras el bucle espera.
+    /// Hay que llamarlo desde el bucle, entre canción y canción. El análisis, que es lo que más pesa,
+    /// se escribe fuera del hilo de la interfaz mientras el bucle espera.
     /// </summary>
     public async Task<bool> PuntoDeControlAsync()
     {
@@ -436,20 +471,23 @@ public sealed class AppEngine
     /// </summary>
     public void SeguirArchivo(string origen, string destino, SelloArchivo antes)
     {
+        SeguirExclusionDeVolumen(new[] { (origen, destino) });
+        SeguirSustituciones(new[] { (origen, destino) });
+        SeguirAudio(origen, destino, antes);
+    }
+
+    /// <summary><see cref="SeguirArchivo"/> sin la exclusión de Volumen ni las sustituciones, que con muchos archivos van de una vez.</summary>
+    private void SeguirAudio(string origen, string destino, SelloArchivo antes, bool porFuera = false)
+    {
         var mueve = !string.Equals(origen, destino, StringComparison.Ordinal);
-        if (mueve) SeguirSustituciones(origen, destino);
-        if (mueve) SeguirExclusionDeVolumen(origen, destino);
         try
         {
             if (mueve)
             {
+                if (!porFuera) Library.SeguirArchivo(origen, destino);   // a esas ya las ha seguido el escaneo; otra vez se llevaría la entrada de la que ocupa su sitio
                 Identificacion.Mover(origen, destino);
                 Loudness.Mover(origen, destino);
-                if (AudioAceptadas.Contains(origen))
-                {
-                    AudioAceptadas.Remove(origen);
-                    AudioAceptadas.Add(destino);
-                }
+                AudioAceptadas.Mover(origen, destino);
             }
             if (antes.Existe)
             {
@@ -480,15 +518,21 @@ public sealed class AppEngine
     /// sonoridad pasaba a la ruta nueva, la fila volvía a salir sin excluir y con «Ajustar» marcada, y
     /// el siguiente «Ajustar volumen» la cambiaba en contra de lo que pidió el DJ.
     /// </summary>
-    private void SeguirExclusionDeVolumen(string origen, string destino)
+    private void SeguirExclusionDeVolumen(IReadOnlyCollection<(string Origen, string Destino)> movidas)
     {
         // Sin exclusiones (lo normal) no se molesta a la interfaz por cada renombrado de un lote.
         if (Config is not { VolumenCancionesExcluidas.Count: > 0 }) return;
         EnLaInterfaz(() =>
         {
-            if (!CambiarRutaExcluida(Config.VolumenCancionesExcluidas, origen, destino)) return;
+            // shortcut: cada excluida se busca en la lista entera, que son decenas; con miles, un diccionario.
+            var lista = Config.VolumenCancionesExcluidas;
+            var excluidas = new HashSet<string>(lista, StringComparer.OrdinalIgnoreCase);
+            var cambiadas = movidas.Where(m => m.Origen != m.Destino && excluidas.Contains(m.Origen)
+                                               && CambiarRutaExcluida(lista, m.Origen, m.Destino)).ToList();
+            if (cambiadas.Count == 0) return;
             SaveConfig();
-            Logger.Detail($"Volumen: «{Path.GetFileName(destino)}» sigue excluida del ajuste con su nombre nuevo.");
+            foreach (var (_, destino) in cambiadas)
+                Logger.Detail($"Volumen: «{Path.GetFileName(destino)}» sigue excluida del ajuste con su nombre nuevo.");
         });
     }
 
@@ -519,6 +563,8 @@ public sealed class AppEngine
         if (!antes.Existe) return;
         try { Identificacion.Retocar(ruta, antes.M, antes.S); }
         catch (Exception e) { Logger.Error($"No se pudo poner al día la identificación de «{Path.GetFileName(ruta)}»", e); }
+        try { Library.Retocar(ruta, antes); }
+        catch (Exception e) { Logger.Error($"No se pudo poner al día lo leído de «{Path.GetFileName(ruta)}»", e); }
         SeguirEspectro(ruta, ruta, antes);   // P4 (equipo audio_medido): el volumen no mueve el corte
         EnColaDeHuellas(() => Fingerprints.Retocar(ruta, antes.M, antes.S));
     }
@@ -532,42 +578,98 @@ public sealed class AppEngine
     /// limpieza de packs, hacía caducar sus huellas y sus respuestas de «Comprobar audio» por la fecha,
     /// y la siguiente comprobación volvía a mandar al servicio de pago las que AcoustID no reconoce.
     /// </summary>
-    private void SeguirDeshecho(ArchivoDeshecho a) => SeguirDeshecho(a, SeguirArchivo, VolumenDeshecho, TrasladoDeshecho);
+    internal void SeguirDeshecho(ArchivoDeshecho a)
+    {
+        SeguirDeshecho(a, SeguirArchivo, VolumenDeshecho, TrasladoDeshecho);
+        // La ficha, archivo por archivo y en este mismo orden: en una cadena de nombres, moverlas al acabar
+        // las dejaría en la canción de al lado. En un traslado ya la ha movido.
+        if (a.Desde == a.Hasta || Fichas.Obtener(a.Desde) == null) return;
+        Fichas.Mover(a.Desde, a.Hasta);
+        Interlocked.Exchange(ref _trasladosSinGuardar, 1);   // TrasDeshacer guarda las fichas
+    }
 
-    // --- Lo que sigue a un archivo que cambia de carpeta (Organizar por género, B6) ---
+    // --- Lo que sigue a un archivo que cambia de ruta (Organizar por género, B6) ---
 
     /// <summary>
-    /// La aplicación acaba de mover un archivo a OTRA carpeta sin tocar su contenido (Organizar por
-    /// género, o deshacer un traslado): además de las cachés de audio (<see cref="SeguirArchivo"/>), lo
-    /// siguen lo leído por el escaneo, su ficha de DJ y lo decidido sobre él en Enriquecer (aplicada,
-    /// descartada y sus casillas). <paramref name="antes"/> es el sello tomado justo antes de moverlo.
+    /// La aplicación acaba de mover o renombrar un archivo sin tocar su audio (Organizar por género, la
+    /// Bandeja, el Editor, el renombrado del Asistente, o deshacer un traslado): además de las cachés de
+    /// audio y de lo leído por el escaneo (<see cref="SeguirArchivo"/>), lo siguen su ficha de DJ y lo
+    /// decidido sobre él en Enriquecer (<see cref="SeguirDecisiones(string, string)"/>).
+    /// <paramref name="antes"/> es el sello tomado justo antes de moverlo.
     ///
     /// POR QUÉ. MEDIDO al organizar una biblioteca real: sin seguir la caché de escaneo, el escaneo de
     /// después releía con TagLib las 13.352 canciones (340.680 ms frente a 7.774 ms); sin lo demás se
     /// perdían 296 aplicadas (Enriquecer las volvía a proponer), 80 descartadas, 142 casillas y las
-    /// fichas. Va en un método aparte, y no dentro de SeguirArchivo, para no cambiar el camino de
-    /// escritura de etiquetas de Enriquecer y del Asistente. La caché de análisis no se mueve: guarda la
-    /// ruta dentro de cada resultado, y moverla dejaría propuestas con la ruta vieja; el coste es que
-    /// Enriquecer vuelva a consultar las propuestas que quedaran pendientes.
+    /// fichas. Va en un método aparte, y no dentro de SeguirArchivo, porque <see cref="AplicarUnoAsync"/>
+    /// llama a ese, y las páginas que lo usan siguen lo decidido por su cuenta. La caché de análisis no se mueve: guarda la ruta dentro de cada resultado, y moverla dejaría
+    /// propuestas con la ruta vieja; el coste es que Enriquecer vuelva a consultar las propuestas que
+    /// quedaran pendientes.
     ///
     /// Se puede llamar desde un hilo de fondo; no guarda en disco (ver <see cref="GuardarLoQueSigueAlArchivo"/>).
     /// </summary>
     public void SeguirTraslado(string origen, string destino, SelloArchivo antes)
+        => SeguirTraslados(new[] { (origen, destino, antes) });
+
+    private void SeguirTraslados(IReadOnlyCollection<(string Origen, string Destino, SelloArchivo Antes)> movidas, bool porFuera = false)
     {
-        SeguirArchivo(origen, destino, antes);
-        if (string.Equals(origen, destino, StringComparison.Ordinal)) return;
-        try
+        var rutas = movidas.Select(m => (m.Origen, m.Destino)).ToList();
+        SeguirExclusionDeVolumen(rutas);
+        SeguirSustituciones(rutas);
+        AudioAceptadas.Releer();   // como las listas de SeguirDecisiones
+        Identificacion.FaltaLoRespondido();   // también vuelve a intentar leerlo
+        foreach (var (origen, destino, antes) in movidas)
         {
-            Fichas.Mover(origen, destino);
-            Library.SeguirArchivo(origen, destino);
-            // Aplicadas, descartadas y casillas no tienen cerrojo: se tocan en el hilo de la interfaz, y
-            // aquí desde el de Organizar por género o el de deshacer, que bloquean el resto de la
-            // aplicación mientras duran (como aplicar en Enriquecer).
-            Applied.Mover(origen, destino);
-            Ignored.Mover(origen, destino);
-            Marks.Mover(origen, destino);
+            // Antes de que llegue el suyo: ver SeguirDecisiones.
+            if (!porFuera && !string.Equals(origen, destino, StringComparison.OrdinalIgnoreCase)) AudioAceptadas.Remove(destino);
+            SeguirAudio(origen, destino, antes, porFuera);
         }
-        catch (Exception e) { Logger.Error($"No se pudo poner al día lo guardado de «{Path.GetFileName(destino)}» tras moverlo", e); }
+        SeguirDecisiones(rutas, porFuera);
+    }
+
+    /// <summary>
+    /// La parte de <see cref="SeguirTraslado"/> que no son cachés: la ficha de DJ y lo decidido en Enriquecer.
+    /// Aparte para las páginas que escriben y renombran con <see cref="AplicarUnoAsync"/> (Enriquecer,
+    /// Incompletas, No encontradas).
+    ///
+    /// Se llama una sola vez por cambio de ruta. Ningún movimiento de BeatTag sobrescribe, así que lo que
+    /// hubiera decidido en el destino era de otra canción que ya no está (enviada a la papelera): se olvida, o
+    /// la que llega lo heredaría y Enriquecer se la saltaría como «ya aplicada».
+    /// </summary>
+    public void SeguirDecisiones(string origen, string destino) => SeguirDecisiones(new[] { (origen, destino) }, porFuera: false);
+
+    private void SeguirDecisiones(IReadOnlyCollection<(string Origen, string Destino)> movidas, bool porFuera)
+    {
+        // Si su archivo estaba bloqueado al abrir, lo de estas canciones aún no está en memoria y no las seguiría.
+        Applied.Releer();
+        Ignored.Releer();
+        Marks.Releer();
+        foreach (var (origen, destino) in movidas)
+        {
+            if (string.Equals(origen, destino, StringComparison.Ordinal)) continue;
+            try
+            {
+                // Por fuera se puede llegar encima de otra canción, y esa quizá siga existiendo con otro nombre o en
+                // otra carpeta que no está en la biblioteca: su ficha no se pierde. Se aparta como los archivos
+                // ilegibles, donde no pueda haber una canción: en la ruta que queda libre la heredaría la próxima
+                // descarga con ese nombre.
+                if (porFuera && Fichas.Obtener(origen) != null && Fichas.Obtener(destino) is { } reemplazada)
+                    Fichas.Poner($"{destino}.reemplazada_{DateTime.Now:yyyyMMdd_HHmmssfff}", reemplazada);
+                Fichas.Mover(origen, destino);
+                // Las movidas por fuera no olvidan nada: si algo no se pudo guardar, el siguiente arranque las
+                // vuelve a seguir (ver TrasEscanear), y lo del destino ya es lo suyo.
+                if (!porFuera && !string.Equals(origen, destino, StringComparison.OrdinalIgnoreCase))
+                {
+                    Applied.Remove(destino);
+                    Ignored.Remove(destino);
+                    Marks.OlvidarArchivo(destino);
+                }
+                Applied.Mover(origen, destino);
+                Ignored.Mover(origen, destino);
+            }
+            catch (Exception e) { Logger.Error($"No se pudo poner al día lo guardado de «{Path.GetFileName(destino)}» tras moverlo", e); }
+        }
+        try { Marks.Mover(movidas); }
+        catch (Exception e) { Logger.Error("No se pudieron poner al día las casillas «Aplicar» tras mover archivos", e); }
     }
 
     // Un deshacer ha seguido algún traslado y hay que guardar lo que lo sigue (lo mira TrasDeshacer).
@@ -580,16 +682,111 @@ public sealed class AppEngine
     }
 
     /// <summary>
-    /// Guarda lo que <see cref="SeguirTraslado"/> pone al día en memoria: las fichas, lo decidido en
+    /// Guarda lo que <see cref="SeguirDecisiones"/> pone al día en memoria: las fichas, lo decidido en
     /// Enriquecer y la caché de escaneo. Fuera del hilo de la interfaz.
     /// </summary>
-    private void GuardarLoQueSigueAlArchivo()
+    public void GuardarLoQueSigueAlArchivo()
     {
-        Registrar("las fichas de DJ", Fichas.Guardar());
+        GuardarFichas();
         Registrar("las canciones aplicadas", Applied.Save());
         Registrar("las canciones descartadas", Ignored.Save());
         Registrar("las casillas «Aplicar»", Marks.Save());
         Registrar("la caché de escaneo", Library.GuardarCache());
+    }
+
+    /// <summary>Lo que se está guardando de las canciones movidas por fuera (lo esperan las pruebas).</summary>
+    internal Task GuardadoDeMovidas { get; private set; } = Task.CompletedTask;
+
+    /// <summary>
+    /// Un escaneo acaba de terminar y las páginas aún no lo saben (ver <see cref="LibraryStore.AlEscanear"/>).
+    /// Las canciones movidas con el Explorador o Finder conservan lo mismo que si las hubiera movido BeatTag
+    /// (<see cref="SeguirTraslado"/>). En el hilo de la interfaz, para que las páginas lo encuentren
+    /// ya hecho; por eso casi nunca se mira el disco: solo llevan sello las que han cambiado de fecha al
+    /// moverse (a un USB en FAT32 o exFAT).
+    /// shortcut: con esas son unas 0,1 ms por canción (MEDIDO: 2,2 s con 20.000 a la vez). Si estorba, traer
+    /// también su sello nuevo, que el escaneo ya ha mirado.
+    /// </summary>
+    internal void TrasEscanear(ArchivosEscaneados e)
+    {
+        // Si algo no se puede leer o guardar, la próxima vez que se abra se vuelven a emparejar, y no pasa nada: en la
+        // ruta de antes ya no queda nada suyo. Salvo si una ha ocupado el sitio de otra también movida: ahí está lo de
+        // la nueva, y pasaría a la otra. A esas se las sigue una sola vez; y si las fichas no se pudieron leer al
+        // abrir, que no se reintenta, ninguna: se dejan enteras para la próxima.
+        var movidas = e.Movidas;
+        var ocupados = movidas.Select(m => m.Origen).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        ocupados.IntersectWith(movidas.Select(m => m.Destino));
+        if (ocupados.Count > 0)
+        {
+            if (Fichas.SoloLectura) movidas = movidas.Where(m => !ocupados.Contains(m.Origen) && !ocupados.Contains(m.Destino)).ToList();
+            else _sinRepetir = Library.AvisosConMovidas;
+        }
+        if (movidas.Count > 0) SeguirTraslados(movidas, porFuera: true);
+        SeguirPorEnlace(e.PorEnlace);
+        // Lo de un archivo que sigue sin poderse leer está en el disco con la ruta de antes.
+        if (Library.MovidasSinGuardar)
+            _movidasSinLeer |= Fichas.SoloLectura || Marks.AvisoCarga.Length > 0 || Identificacion.AvisoCarga.Length > 0
+                            || new[] { Applied, Ignored, AudioAceptadas }.Any(l => l.AvisoCarga.Length > 0);
+        // Detrás en la cola: la huella de una canción movida ya la ha seguido y no se pierde. Si alguna se ha dejado
+        // para la próxima vez, la suya sigue en la ruta de antes.
+        if (!_movidasSinLeer) EnColaDeHuellas(() =>
+        {
+            var quitadas = Fingerprints.Podar(e.Vistas, e.Recorridas);
+            if (quitadas > 0) Logger.Detail($"Huellas de audio: se quitan {quitadas} de canciones que ya no existen.");
+        });
+        if (movidas.Count > 0)
+            Logger.Detail($"Biblioteca: {movidas.Count} canción(es) movida(s) fuera de BeatTag conservan su ficha, sus medidas y lo decidido sobre ellas.");
+        if (!Library.MovidasSinGuardar) return;
+
+        // Lo pequeño, que se toca desde este hilo, se guarda aquí; lo que pesa, fuera. La caché de escaneo va
+        // la última y solo si lo demás ha ido bien: mientras no esté, el siguiente arranque las vuelve a emparejar.
+        var fallos = Registrar("las canciones aplicadas", Applied.Save())
+                   + Registrar("las canciones descartadas", Ignored.Save())
+                   + Registrar("las casillas «Aplicar»", Marks.Save())
+                   + Registrar("los avisos aceptados de Comprobar audio", AudioAceptadas.Save());
+        var hasta = Library.AvisosConMovidas;
+        // Detrás del de un escaneo anterior: dos a la vez chocarían en los mismos archivos.
+        GuardadoDeMovidas = GuardadoDeMovidas.ContinueWith(_ =>
+        {
+            try
+            {
+                GuardarCachesDeAudio();
+                fallos += Registrar("las fichas de DJ", Fichas.Guardar());
+                if (fallos.Length == 0 && !_movidasSinLeer) Registrar("la caché de escaneo", Library.MovidasGuardadas(hasta));
+            }
+            catch (Exception x) { Logger.Error("Guardar lo que sigue a las canciones movidas", x); }
+        }, TaskScheduler.Default);
+    }
+
+    // Hay canciones movidas cuya ficha, o lo decidido sobre ellas, no se ha podido leer (ver TrasEscanear).
+    private bool _movidasSinLeer;
+
+    // El último aviso con una canción en el sitio de otra también movida: emparejarlas otra vez cruzaría lo de las
+    // dos, así que al cerrar se guarda la caché de escaneo aunque algo haya fallado. Lo que ha fallado se queda en el
+    // disco con la ruta de antes, sin perderse.
+    // shortcut: si la aplicación se cierra a la fuerza antes de guardarla (cerca de un segundo tras escanear, con
+    // miles de huellas), se repite. Si llega a pasar, anotar en la propia caché lo que queda por seguir.
+    private int _sinRepetir;
+
+    /// <summary>
+    /// Canciones que estaban en la biblioteca dos veces, por su carpeta y por un enlace a ella, y ahora solo una.
+    /// Lo que se sabía por la fila del enlace pasa a la que queda, sin quitar lo que ya tuviera.
+    /// shortcut: las casillas «Aplicar» no, porque las dos filas pueden decir cosas distintas; manda la que queda.
+    /// </summary>
+    private void SeguirPorEnlace(IReadOnlyList<(string Origen, string Destino)> canciones)
+    {
+        if (canciones.Count == 0) return;
+        SeguirExclusionDeVolumen(canciones);
+        foreach (var (origen, destino) in canciones)
+        {
+            if (Fichas.Obtener(destino) == null) Fichas.Mover(origen, destino);
+            Applied.Mover(origen, destino);
+            Ignored.Mover(origen, destino);
+            AudioAceptadas.Mover(origen, destino);
+            Loudness.Juntar(origen, destino);
+            if (!Identificacion.TieneRespuesta(destino)) Identificacion.Mover(origen, destino);
+            EnColaDeHuellas(() => { if (Fingerprints.Get(destino) == null) Fingerprints.Mover(origen, destino); });
+        }
+        Logger.Detail($"Biblioteca: {canciones.Count} canción(es) que también salían por un enlace de carpeta quedan una sola vez.");
     }
 
     /// <summary>
@@ -605,6 +802,7 @@ public sealed class AppEngine
         using (var manifiesto = ManifiestoDeshacer.Abrir(Paths.NuevoManifiesto(), out var error))
             res = OrganizadorPorGenero.Ejecutar(plan, manifiesto, error, SeguirTraslado, Logger, progreso, ct);
         if (res.Movidas > 0) GuardarLoQueSigueAlArchivo();
+        AvisarArchivosSustituidos(res.Hechos.SelectMany(h => new[] { h.Origen, h.Destino }).ToList());
         GuardarCachesDeAudio();
         return res;
     }
@@ -631,6 +829,7 @@ public sealed class AppEngine
         using (var manifiesto = ManifiestoDeshacer.Abrir(Paths.NuevoManifiesto(), out var error))
             res = PasarABiblioteca(rutas, carpeta, manifiesto, error, SeguirTraslado, Logger, progreso, ct);
         if (res.Movidas > 0) GuardarLoQueSigueAlArchivo();
+        AvisarArchivosSustituidos(res.Hechos.SelectMany(h => new[] { h.Origen, h.Destino }).ToList());
         GuardarCachesDeAudio();
         return res;
     }
@@ -712,28 +911,36 @@ public sealed class AppEngine
     }
 
     /// <summary>
-    /// «Deshacer última», con las cachés de audio al día al terminar. Fuera del hilo de la interfaz.
+    /// Deshace la ejecución pendiente más reciente, sin preguntar, con las cachés de audio al día al
+    /// terminar. La página usa <see cref="DeshacerCambios"/>, con la ejecución que se ha confirmado.
     /// </summary>
     public UndoResult DeshacerUltima() => TrasDeshacer(Undo.UndoLastRun());
 
     /// <summary>
-    /// Deshace desde el historial los cambios elegidos de una ejecución (null: todos), con las cachés
-    /// de audio al día al terminar. Fuera del hilo de la interfaz.
+    /// Deshace los cambios elegidos de una ejecución (null: todos), con las cachés de audio al día al
+    /// terminar. Al cancelar se para entre registro y registro. Fuera del hilo de la interfaz.
     /// </summary>
-    public UndoResult DeshacerCambios(string manifiesto, IReadOnlyCollection<string>? huellas)
-        => TrasDeshacer(Undo.DeshacerCambios(manifiesto, huellas));
+    /// <param name="alDeshacer">Lo que hay que dejar hecho en cuanto se deshace, antes de guardar las cachés (ver TrasDeshacer).</param>
+    public UndoResult DeshacerCambios(string manifiesto, IReadOnlyCollection<string>? huellas, CancellationToken ct = default,
+                                      Action<UndoResult>? alDeshacer = null)
+    {
+        var res = Undo.DeshacerCambios(manifiesto, huellas, ct);
+        alDeshacer?.Invoke(res);
+        return TrasDeshacer(res);
+    }
 
     /// <summary>
     /// Guarda lo ligero (identificación, que puede llevar respuestas pagadas, y sonoridad) si el
     /// deshacer tocó algo. Las huellas (más de 150 MB en una biblioteca grande) las guarda el reloj
-    /// cada cinco minutos y el cierre, como tras las herramientas del Asistente.
+    /// cada cinco minutos y el cierre, como tras las herramientas del Asistente. Lo ligero va al final: puede
+    /// tener que esperar a que se lean las huellas, y con el sistema apagándose eso ya no da tiempo.
     /// </summary>
     private UndoResult TrasDeshacer(UndoResult res)
     {
         if (res.None || res.Tocadas.Count == 0) return res;
-        GuardarCachesLigeras();
         // Un traslado deshecho movió en memoria la ficha, lo decidido en Enriquecer y la caché de escaneo.
         if (Interlocked.Exchange(ref _trasladosSinGuardar, 0) == 1) GuardarLoQueSigueAlArchivo();
+        GuardarCachesLigeras();
         return res;
     }
 
@@ -789,13 +996,27 @@ public sealed class AppEngine
     /// Aplica una propuesta (etiquetas, carátula y nombre) igual que <see cref="ApplyEngine.ApplyOneAsync"/>,
     /// y además hace que las cachés de audio sigan al archivo. Es lo que deben llamar Enriquecer, No
     /// encontradas e Incompletas en lugar de ir directamente a <see cref="Apply"/>.
+    ///
+    /// Si el historial para deshacer no se puede escribir, no toca el archivo y lo dice en
+    /// <see cref="ApplyOneResult.UndoErr"/>: quien aplica un lote tiene que parar ahí (hallazgo M10).
     /// </summary>
     public async Task<ApplyOneResult> AplicarUnoAsync(ProcessResult info, bool over, FieldFlags fields,
         string coverMode, TagLib.Picture? pngPic, string? undoFile, string doneLogPath, CancellationToken ct = default,
         bool aplicada = false, string? origen = null)
     {
+        if (undoFile != null)
+        {
+            // Se comprueba y se cierra: ApplyEngine lo abre por su cuenta para anotar, después de escribir.
+            using var historial = ManifiestoDeshacer.Abrir(undoFile, out var error);
+            if (historial == null)
+                return new ApplyOneResult(info.FilePath, false, null, false,
+                    $"no se pudo anotar en el historial para deshacer ({error}); el archivo se ha quedado como estaba. " +
+                    "Revisa que la carpeta de datos tenga espacio libre y permiso de escritura.", true, "", error);
+        }
         var antes = SelloArchivo.De(info.FilePath);
         var res = await Apply.ApplyOneAsync(info, over, fields, coverMode, pngPic, undoFile, doneLogPath, ct, aplicada, origen).ConfigureAwait(false);
+        // El aviso aceptado que hubiera en la ruta nueva era de otra canción: ver SeguirDecisiones.
+        if (!string.Equals(info.FilePath, res.FinalPath, StringComparison.OrdinalIgnoreCase)) AudioAceptadas.Remove(res.FinalPath);
         SeguirArchivo(info.FilePath, res.FinalPath, antes);
         return res;
     }
@@ -853,10 +1074,8 @@ public sealed class AppEngine
                 _huerfanasConocidas = r.Huerfanas;
                 if (r.Movidas == 0) continue;
 
-                var err = Fichas.Guardar();
-                Logger.Detail($"Fichas de DJ: {r.Movidas} recolocada(s) tras renombrar archivos."
-                            + (err.Length > 0 ? $" ⚠ No se pudo guardar: {err}" : ""));
-                if (err.Length > 0) Avisos.Poner("guardar:fichas", "No se han podido guardar las fichas de DJ: " + err);
+                Logger.Detail($"Fichas de DJ: {r.Movidas} recolocada(s) tras renombrar archivos.");
+                GuardarFichas();
                 // Las páginas ya se recalcularon con el escaneo: hay que decirles que las fichas se movieron.
                 if (hiloInterfaz != null) hiloInterfaz.Post(_ => AvisarFichasCambiadas(), null);
                 else AvisarFichasCambiadas();
@@ -893,13 +1112,29 @@ public sealed class AppEngine
 
     // --- Fichas de DJ: lo comparten la página de fichas y la bandeja ---
 
+    /// <summary>
+    /// Guarda las fichas en disco. Por aquí pasa todo el que las guarda: con una sola clave de aviso, el
+    /// de un fallo se quita en cuanto otro guardado va bien. Devuelve "" o el error.
+    /// </summary>
+    public string GuardarFichas() => Registrar("las fichas de DJ", Fichas.Guardar());
+
     /// <summary>Aplica unos cambios a la ficha de cada archivo y lo guarda en disco. Devuelve "" o el error.</summary>
     public string GuardarFichas(IReadOnlyList<string> rutas, CambiosFicha cambios)
     {
         foreach (var r in rutas) Fichas.Poner(r, cambios.AplicarA(Fichas.Obtener(r)));
-        var err = Fichas.Guardar();
-        if (err.Length > 0) Logger.Err("No se pudieron guardar las fichas de DJ: " + err);
-        return err;
+        return GuardarFichas();
+    }
+
+    /// <summary>
+    /// Lo mismo, pero escribe en segundo plano: al volver, las fichas ya están cambiadas en memoria. Es
+    /// para la energía con el teclado, que guarda con cada pulsación: en un disco duro ocupado, cada una
+    /// podía detener la ventana unas décimas de segundo. Si se cierra antes de que termine,
+    /// <see cref="GuardarTodo"/> lo espera.
+    /// </summary>
+    public Task<string> GuardarFichasEnSegundoPlano(IReadOnlyList<string> rutas, CambiosFicha cambios)
+    {
+        foreach (var r in rutas) Fichas.Poner(r, cambios.AplicarA(Fichas.Obtener(r)));
+        return Task.Run(GuardarFichas);
     }
 
     /// <summary>
@@ -910,9 +1145,7 @@ public sealed class AppEngine
     public string GuardarFichas(IEnumerable<(string Ruta, CambiosFicha Cambios)> cambios)
     {
         foreach (var (r, c) in cambios) Fichas.Poner(r, c.AplicarA(Fichas.Obtener(r)));
-        var err = Fichas.Guardar();
-        if (err.Length > 0) Logger.Err("No se pudieron guardar las fichas de DJ: " + err);
-        return err;
+        return GuardarFichas();
     }
 
     /// <param name="UndoErr">Cambios que están en disco y NO quedaron anotados para deshacer ("" si ninguno).</param>
@@ -982,6 +1215,7 @@ public sealed class AppEngine
                     if (antes.SequenceEqual(despues, StringComparer.Ordinal) || antes.SequenceEqual(previstos, StringComparer.Ordinal)) sinCambio++;
                     else
                     {
+                        ErroresDeArchivo.ExigirEscribible(ruta);
                         // Se anota ANTES de tocar el archivo: si el historial ya no se puede escribir,
                         // este archivo y los siguientes se quedan como estaban. Que quede anotado un
                         // cambio que luego falle no estorba: deshacer solo devuelve un campo si sigue
@@ -1063,6 +1297,20 @@ public sealed class AppEngine
         return texto;
     }
 
+    /// <summary>
+    /// Por qué se para un lote de <see cref="AplicarUnoAsync"/> en una canción con UndoErr. Si llegó a
+    /// cambiarse (el disco se llenó justo al anotarla), se dice: es la única que no se puede deshacer.
+    /// </summary>
+    internal static string ParadaAlAplicar(string ruta, ApplyOneResult res, bool esLaPrimera, Logger? log)
+    {
+        if (!res.TagOk) return esLaPrimera ? SinHistorial(res.UndoErr, log) : Parada(ruta, res.UndoErr, log);
+        var texto = $"Se ha detenido en «{Path.GetFileName(ruta)}»: ese archivo ya está cambiado, pero no se pudo anotar en el " +
+                    $"historial para deshacer ({res.UndoErr}) y su cambio NO se puede deshacer. Los siguientes se han quedado como " +
+                    "estaban. Revisa que la carpeta de datos tenga espacio libre y permiso de escritura.";
+        log?.Err(texto);
+        return texto;
+    }
+
     /// <param name="UndoErr">Renombrados que están hechos y NO quedaron anotados para deshacer ("" si ninguno).</param>
     /// <param name="Detenido">Por qué se paró porque el historial no se podía escribir, o "" (hallazgo M10).</param>
     public sealed record ResultadoRenombrado(IReadOnlyList<(string Origen, string Destino)> Hechos, IReadOnlyList<string> Fallos,
@@ -1070,9 +1318,9 @@ public sealed class AppEngine
 
     /// <summary>
     /// Renombra archivos dentro de su carpeta. Cada renombrado queda anotado para deshacer en cuanto
-    /// se hace, y con eso también sirve para reparar la colección de rekordbox. La ficha de DJ y las
-    /// cachés de audio siguen al archivo. Si el historial no se puede escribir, el que no quedó
-    /// anotado vuelve a su nombre y no se renombra ninguno más.
+    /// se hace, y con eso también sirve para reparar la colección de rekordbox. La ficha de DJ, lo
+    /// decidido en Enriquecer y las cachés de audio siguen al archivo. Si el historial no se puede
+    /// escribir, el que no quedó anotado vuelve a su nombre y no se renombra ninguno más.
     ///
     /// A diferencia de Enriquecer, si el nombre ya existe NO se añade «(2)»: dos archivos que acaban
     /// llamándose igual suelen ser la misma canción, y eso se dice en vez de esconderlo.
@@ -1083,17 +1331,12 @@ public sealed class AppEngine
     {
         ResultadoRenombrado res;
         using (var manifiesto = ManifiestoDeshacer.Abrir(Paths.NuevoManifiesto(), out var error))
-            res = Renombrar(cambios, manifiesto, error, (de, a) =>
-            {
-                Fichas.Mover(de, a);
-                SeguirArchivo(de, a, default);   // renombrar no cambia ni la fecha ni el tamaño
-            }, Logger, progreso, ct);
+            res = Renombrar(cambios, manifiesto, error,
+                            (de, a) => SeguirTraslado(de, a, default),   // renombrar no cambia ni la fecha ni el tamaño
+                            Logger, progreso, ct);
 
-        if (res.Hechos.Count > 0)
-        {
-            var err = Fichas.Guardar();
-            if (err.Length > 0) Registrar("las fichas de DJ", err);
-        }
+        if (res.Hechos.Count > 0) GuardarLoQueSigueAlArchivo();
+        AvisarArchivosSustituidos(res.Hechos.SelectMany(h => new[] { h.Origen, h.Destino }).ToList());
         GuardarCachesDeAudio();
         return res;
     }
@@ -1153,15 +1396,14 @@ public sealed class AppEngine
     public string BorrarFichas(IReadOnlyList<string> rutas)
     {
         foreach (var r in rutas) Fichas.Quitar(r);
-        var err = Fichas.Guardar();
-        if (err.Length > 0) Logger.Err("No se pudieron guardar las fichas de DJ: " + err);
-        return err;
+        return GuardarFichas();
     }
 
     /// <param name="UndoErr">Cambios que están en disco y NO quedaron anotados para deshacer ("" si ninguno).</param>
     /// <param name="Detenido">Por qué se paró porque el historial no se podía escribir, o "" (hallazgo M10).</param>
+    /// <param name="Cancelado">Se paró a petición del usuario antes de llegar a la última.</param>
     public sealed record ResultadoVolcado(int Escritas, int SinCambio, IReadOnlyList<string> Fallos, string UndoErr,
-                                          string Detenido = "");
+                                          string Detenido = "", bool Cancelado = false);
 
     /// <summary>
     /// Copia la ficha de cada archivo a su comentario, conservando lo que el comentario ya tenía.
@@ -1169,28 +1411,36 @@ public sealed class AppEngine
     /// Es la única acción de las fichas que toca la música, y por eso queda anotada para deshacer
     /// como cualquier otra escritura: cada cambio se anota ANTES de hacerlo, y si el historial no se
     /// puede escribir no se toca ningún archivo más. Hay que llamarla fuera del hilo de la interfaz y
-    /// con el reproductor parado (<see cref="ReleaseAudio"/>).
+    /// con el reproductor parado (<see cref="ReleaseAudio"/>). <paramref name="ct"/> se mira solo entre
+    /// un archivo y el siguiente: cortar un guardado a mitad (al cerrar la ventana) daña el audio.
     /// </summary>
-    public ResultadoVolcado VolcarFichasAlComentario(IReadOnlyList<string> rutas)
+    public ResultadoVolcado VolcarFichasAlComentario(IReadOnlyList<string> rutas, CancellationToken ct = default)
     {
         ResultadoVolcado res;
         using (var manifiesto = ManifiestoDeshacer.Abrir(Paths.NuevoManifiesto(), out var error))
-            res = VolcarComentarios(rutas, r => Fichas.Obtener(r), manifiesto, error, SeguirArchivo, Logger);
+            res = VolcarComentarios(rutas, r => Fichas.Obtener(r), manifiesto, error, (de, a, sello) =>
+            {
+                SeguirArchivo(de, a, sello);
+                Library.Retocar(a, sello);   // aquí no se vuelve a escanear
+            }, Logger, ct);
         GuardarCachesDeAudio();
         return res;
     }
 
     /// <summary>El bucle de <see cref="VolcarFichasAlComentario"/>, aparte para poder probar qué pasa si el historial falla.</summary>
     internal static ResultadoVolcado VolcarComentarios(IReadOnlyList<string> rutas, Func<string, FichaDj?> fichaDe,
-        IHistorialDeshacer? historial, string errorHistorial, Action<string, string, SelloArchivo>? seguir, Logger? log)
+        IHistorialDeshacer? historial, string errorHistorial, Action<string, string, SelloArchivo>? seguir, Logger? log,
+        CancellationToken ct = default)
     {
         int escritas = 0, sinCambio = 0;
         var fallos = new List<string>();
         if (historial == null)
             return new ResultadoVolcado(0, 0, fallos, "", SinHistorial(errorHistorial, log));
 
+        var cancelado = false;
         foreach (var ruta in rutas)
         {
+            if (ct.IsCancellationRequested) { cancelado = true; break; }
             try
             {
                 SelloArchivo? sello = null;
@@ -1202,6 +1452,7 @@ public sealed class AppEngine
                     if (despues == antes) sinCambio++;
                     else
                     {
+                        ErroresDeArchivo.ExigirEscribible(ruta);
                         // Antes de tocar el archivo, como en los géneros.
                         var anotado = historial.Anotar(new UndoRecord
                         {
@@ -1226,8 +1477,8 @@ public sealed class AppEngine
                 log?.Log($"Ficha al comentario: {Path.GetFileName(ruta)}: {e.Message}", LogKind.Err);
             }
         }
-        log?.Detail($"Fichas al comentario: {escritas} escritas · {sinCambio} ya estaban al día · {fallos.Count} fallos.");
-        return new ResultadoVolcado(escritas, sinCambio, fallos, "");
+        log?.Detail($"Fichas al comentario: {escritas} escritas · {sinCambio} ya estaban al día · {fallos.Count} fallos{(cancelado ? " · cancelado" : "")}.");
+        return new ResultadoVolcado(escritas, sinCambio, fallos, "", Cancelado: cancelado);
     }
 
     /// <summary>Opciones de proceso a partir de la config actual.</summary>
@@ -1271,21 +1522,72 @@ public sealed class AppEngine
     /// <summary>Guardado best-effort para auto-guardados (opciones, carpetas): registra el fallo pero no lanza.</summary>
     public void SaveConfig() => SaveConfig(out _);
 
-    /// <summary>Procesa un archivo usando la caché de análisis (si <paramref name="force"/>, la ignora y recalcula).</summary>
-    public async Task<ProcessResult> AnalyzeCachedAsync(string filePath, ProcessOptions opts, string sig, bool force, CancellationToken ct = default)
+    /// <summary>
+    /// El resultado guardado de un archivo, o null si hay que analizarlo. Un «no encontrada» que la IA
+    /// local no llegó a mirar deja de valer en cuanto la IA vuelve a estar disponible.
+    /// </summary>
+    public ProcessResult? DeLaCache(string filePath, ProcessOptions opts, string sig)
+    {
+        var r = Analysis.Get(filePath, sig);
+        return r is { Found: false, SinIa: true } && opts.Ai && !Ai.AiBlocked ? null : r;
+    }
+
+    /// <summary>Cuánto puede alargarse cada tirada volviendo a preguntar por las no encontradas (ver <see cref="ReanalizarAsync"/>).</summary>
+    public TimeSpan TopeParaPreguntar { get; set; } = TimeSpan.FromMinutes(TiempoParaPreguntar.Minutos);
+
+    /// <summary>
+    /// Analiza de nuevo una canción porque el usuario lo ha pedido. Las respuestas de los catálogos
+    /// guardadas valen 30 días, también las que no traen nada: si con ellas la canción sale no
+    /// encontrada, se vuelve a preguntar lo que tenga más de un día, por si se ha publicado después.
+    ///
+    /// Repetirlas todas alargaría «Reanalizar todo» en una biblioteca grande. Medido con el limitador
+    /// de ApiClient: cada no encontrada son de 3 a 5 peticiones a Deezer (45 cada 5 s, unos 0,5 s por
+    /// canción) y, si está marcado, otras tantas a iTunes (20 por minuto, de 9 a 15 s). Con 3.000
+    /// serían unos 25 minutos, o de 7 a 12 horas; por eso las tiradas pasan un
+    /// <paramref name="tiempo"/> y las canciones sueltas no.
+    /// </summary>
+    public async Task<ProcessResult> ReanalizarAsync(string filePath, ProcessOptions opts, TiempoParaPreguntar? tiempo = null, CancellationToken ct = default)
+    {
+        using var respuestas = Api.VigilarCache();
+        var r = await Processor.ProcessAsync(filePath, isAcapella: false, opts, ct).ConfigureAwait(false);
+        if (r.Found || r.Skip || r.CleanOnly || !respuestas.HuboViejas) return r;
+        if (tiempo != null && tiempo.Queda <= TimeSpan.Zero) { tiempo.SinTurno++; return r; }
+
+        Logger.Detail($"    {Path.GetFileName(filePath)}: no encontrada con respuestas guardadas hace más de un día; se vuelve a preguntar.");
+        respuestas.SoloRecientes = true;
+        var inicio = System.Diagnostics.Stopwatch.GetTimestamp();
+        var otra = await Processor.ProcessAsync(filePath, isAcapella: false, opts, ct).ConfigureAwait(false);
+        otra.SinIa = r.SinIa;   // en la repetición no se le pregunta: vale lo que pasó la primera vez
+        if (tiempo != null)
+        {
+            // shortcut: el tiempo se lo llevan las primeras de la lista; repetir la tirada el mismo día
+            // sigue por las siguientes, y el estado lo dice (Aviso). Si no basta, ordenar antes por las
+            // añadidas hace poco.
+            tiempo.Queda -= System.Diagnostics.Stopwatch.GetElapsedTime(inicio);
+            if (tiempo.Queda <= TimeSpan.Zero)
+                Logger.Detail("    Se ha agotado el tiempo de esta tirada para volver a preguntar por las no encontradas; las demás usan las respuestas guardadas.");
+        }
+        // Si la red falla en la repetición, vale lo que se sabía.
+        return otra.Found || !otra.IncompletoPorLaRed ? otra : r;
+    }
+
+    /// <summary>
+    /// Procesa un archivo usando la caché de análisis (si <paramref name="force"/>, la ignora y
+    /// recalcula; ver <see cref="ReanalizarAsync"/>, que explica <paramref name="tiempo"/>).
+    /// </summary>
+    public async Task<ProcessResult> AnalyzeCachedAsync(string filePath, ProcessOptions opts, string sig, bool force, CancellationToken ct = default, TiempoParaPreguntar? tiempo = null)
     {
         if (!force)
         {
-            var cached = Analysis.Get(filePath, sig);
+            var cached = DeLaCache(filePath, opts, sig);
             if (cached != null) return cached;
         }
-        // Se cuentan los fallos de red de ESTA canción (va por flujo asíncrono, así que vale también
-        // con varias en paralelo).
-        using var medicion = Api.MedirFallos();
-        var r = await Processor.ProcessAsync(filePath, isAcapella: false, opts, ct).ConfigureAwait(false);
-        if (!SeGuardaEnCache(r, medicion.Fallos))
+        var r = force
+            ? await ReanalizarAsync(filePath, opts, tiempo, ct).ConfigureAwait(false)
+            : await Processor.ProcessAsync(filePath, isAcapella: false, opts, ct).ConfigureAwait(false);
+        if (!SeGuardaEnCache(r, r.FallosDeRed))
         {
-            Logger.Detail($"    {Path.GetFileName(filePath)}: no encontrada con {medicion.Fallos} fallo(s) de red; no se guarda, se volverá a buscar.");
+            Logger.Detail($"    {Path.GetFileName(filePath)}: no encontrada con {r.FallosDeRed} fallo(s) de red; no se guarda, se volverá a buscar.");
             return r;
         }
         Analysis.Set(filePath, sig, r);
@@ -1316,11 +1618,18 @@ public sealed class AppEngine
     // --- Servicios del diálogo "Reanalizar…" (los usan Enriquecer y No encontradas por igual) ---
 
     /// <summary>Coincidencias del catálogo para que el usuario elija a mano.</summary>
-    public Task<IReadOnlyList<Candidate>> FindCandidatesAsync(string artist, string title)
+    public async Task<IReadOnlyList<Candidate>> FindCandidatesAsync(string artist, string title)
     {
         // Si el usuario tiene ambas fuentes apagadas se usa Deezer (no necesita clave) para poder listar.
         var dz = Config.UseDeezer || !Config.UseItunes;
-        return Candidates.FindAsync(artist, title, dz, Config.UseItunes);
+        using var respuestas = Api.VigilarCache();
+        using var red = Api.MedirFallos();
+        respuestas.SoloRecientes = true;   // busca una canción concreta: que salga también lo publicado hace poco
+        var lista = await Candidates.FindAsync(artist, title, dz, Config.UseItunes);
+        if (!red.HuboFallos || !respuestas.HuboViejas) return lista;
+        // Sin conexión, o con un catálogo caído, vale más lo guardado hace días que decir que no hay nada.
+        respuestas.SoloRecientes = false;
+        return await Candidates.FindAsync(artist, title, dz, Config.UseItunes);
     }
 
     /// <summary>Resuelve un enlace de Deezer/Spotify/Apple Music a la canción concreta.</summary>
@@ -1342,8 +1651,9 @@ public sealed class AppEngine
             if (fp is not FingerprintResult f || f.Fingerprint.Length == 0)
                 return new LinkResolver.Result(null, "No se pudo calcular la huella de este archivo.");
 
-            var hit = await AcoustId.LookupAsync(f.Duration, f.Fingerprint, key).ConfigureAwait(false);
-            if (hit == null || hit.Title.Length == 0)
+            var (hit, error, _) = await AcoustId.LookupAsync(f.Duration, f.Fingerprint, key).ConfigureAwait(false);
+            if (error.Length > 0) return new LinkResolver.Result(null, error + ".");
+            if (hit == null)
                 return new LinkResolver.Result(null, "La huella no coincide con ninguna canción conocida.");
 
             return new LinkResolver.Result(
@@ -1408,8 +1718,7 @@ public sealed class AppEngine
     // día con cada canción analizada. Visto en revisión: sin esto el dato no llegaba a ninguna parte.
 
     /// <summary>
-    /// Todo lo que dice la caché de análisis. Solo al arrancar, recién cargada: recorre la caché
-    /// entera, y no admite que se recorra mientras un análisis le añade resultados.
+    /// Todo lo que dice la caché de análisis. Solo al arrancar, recién cargada: recorre la caché entera.
     /// </summary>
     private void PonerLetraDelCatalogo()
     {
@@ -1437,7 +1746,7 @@ public sealed class AppEngine
     /// devuelve ahora a la bandeja y se dice en la ventana. En segundo plano (mover entre dos discos
     /// puede tardar), y sin coste en el caso de siempre: la carpeta de lo apuntado está vacía.
     /// </summary>
-    private void RecuperarSustitucionesCortadas()
+    internal void RecuperarSustitucionesCortadas()
     {
         var diario = SustitucionBandeja.CarpetaDiario(Paths.DataDir);
         if (!SustitucionBandeja.HayQueRecuperar(diario)) return;
@@ -1483,35 +1792,48 @@ public sealed class AppEngine
     }
 
     /// <summary>
-    /// Un archivo que BeatTag acaba de mover o renombrar: el destino de las sustituciones hechas lo
+    /// Archivos que BeatTag acaba de mover o renombrar: el destino de las sustituciones hechas los
     /// sigue, y si es la descarga que deshacer devuelve a la bandeja, la sustitución queda deshecha
-    /// (<see cref="AlmacenSustituciones.Seguir"/>). Solo se guarda si cambia algo, que es raro.
+    /// (<see cref="AlmacenSustituciones.Seguir"/>). Solo se guarda si cambia algo, que es raro, y una vez.
     /// </summary>
-    private void SeguirSustituciones(string origen, string destino)
+    private void SeguirSustituciones(IReadOnlyCollection<(string Origen, string Destino)> movidas)
     {
         try
         {
-            if (SeguirSustituciones(Sustituciones, origen, destino) is { } error)
+            if (SeguirSustituciones(Sustituciones, movidas) is { } error)
                 Registrar("las sustituciones de la bandeja", error);
         }
         catch (Exception e) { Logger.Error("No se pudo poner al día una sustitución de la bandeja tras mover su archivo", e); }
     }
 
     /// <summary>
-    /// La regla de <see cref="SeguirSustituciones(string, string)"/>, aparte para poder probarla sin
+    /// La regla de <see cref="SeguirSustituciones(IReadOnlyCollection{ValueTuple{string, string}})"/>, aparte para poder probarla sin
     /// el motor (que solo se construye sobre la carpeta de datos real de Documentos): el almacén sigue
     /// el traslado y, si ha cambiado algo, se guarda. Devuelve null si no había nada que seguir, o lo
     /// que devolvió el guardado ("" si fue bien).
     /// </summary>
-    internal static string? SeguirSustituciones(AlmacenSustituciones almacen, string origen, string destino)
-        => almacen.Count > 0 && almacen.Seguir(origen, destino) ? almacen.Guardar() : null;
+    internal static string? SeguirSustituciones(AlmacenSustituciones almacen, IReadOnlyCollection<(string Origen, string Destino)> movidas)
+        => almacen.Count > 0 && movidas.Count(m => almacen.Seguir(m.Origen, m.Destino)) > 0 ? almacen.Guardar() : null;
 
     /// <summary>
-    /// Se ha sustituido una copia de la biblioteca: lo calculado sobre esas rutas (una propuesta de
-    /// Enriquecer con su casilla marcada) se hizo con el archivo anterior y ya no vale.
+    /// En esas rutas ya no está el archivo que había, o se ha corregido a mano: se ha sustituido una copia,
+    /// o una página la ha renombrado, movido o identificado (Enriquecer, Editor, Incompletas, No encontradas,
+    /// renombrado del Asistente, Organizar por género, Bandeja, deshacer) o le ha corregido el artista
+    /// (Limpiar packs). Lo calculado sobre ellas (una propuesta de Enriquecer con su casilla marcada, una fila
+    /// de No encontradas) se hizo con lo de antes y ya no vale. Van la ruta de antes y la de después: en la de
+    /// después pudo haber otra canción, y su propuesta se le aplicaría a la que llega. Llega en el hilo de la
+    /// interfaz. Las enviadas a la papelera las avisa la biblioteca (<see cref="LibraryStore.Quitadas"/>).
+    ///
+    /// No avisan los lotes que solo cambian género, álbum, BPM, comentario o volumen: el archivo sigue en su
+    /// sitio y la propuesta es de la misma canción. Retirarla solo obligaría a consultarla otra vez.
     /// </summary>
     public event Action<IReadOnlyCollection<string>>? ArchivosSustituidos;
-    public void AvisarArchivosSustituidos(IReadOnlyCollection<string> rutas) => ArchivosSustituidos?.Invoke(rutas);
+
+    /// <summary>Lanza <see cref="ArchivosSustituidos"/>. Desde cualquier hilo y, tras un lote, una sola vez con todas las rutas.</summary>
+    public void AvisarArchivosSustituidos(IReadOnlyCollection<string> rutas)
+    {
+        if (rutas.Count > 0) EnLaInterfaz(() => ArchivosSustituidos?.Invoke(rutas));
+    }
 
     /// <summary>
     /// Con cada cambio de la biblioteca, mira si se ha deshecho alguna sustitución o si ha vuelto de
@@ -1523,7 +1845,7 @@ public sealed class AppEngine
     /// ellas, recorre una vez la lista de la biblioteca (sin tocar el disco) y solo mira en disco las
     /// pocas cuyo archivo ha dejado de estar (o ha vuelto a estar) en ella.
     /// </summary>
-    private void ConciliarSustituciones()
+    internal void ConciliarSustituciones()
     {
         if (!Library.IsScanned) return;
         try
@@ -1544,7 +1866,7 @@ public sealed class AppEngine
             Registrar("las sustituciones de la bandeja", almacen.Guardar());
             if (c.Deshechas.Count == 0 && c.Recuperadas.Count == 0) return;
 
-            Registrar("las fichas de DJ", Fichas.Guardar());
+            GuardarFichas();
             if (decisiones)
             {
                 Registrar("las canciones aplicadas", Applied.Save());
@@ -1637,4 +1959,22 @@ public sealed class AppEngine
             finally { lock (_cerrojoEspectro) _espectroEnCola--; }
         });
     }
+}
+
+/// <summary>
+/// Lo que le queda a un «Reanalizar todo» para volver a preguntar a los catálogos por las canciones que
+/// siguen sin encontrarse (ver <see cref="AppEngine.ReanalizarAsync"/>).
+/// </summary>
+public sealed class TiempoParaPreguntar
+{
+    public const int Minutos = 5;
+    public required TimeSpan Queda { get; set; }
+
+    /// <summary>Las que siguen sin encontrarse y se han quedado sin volver a preguntar.</summary>
+    public int SinTurno { get; set; }
+
+    /// <summary>Lo que se añade al estado final: sin ello, el usuario daría por buscadas las que faltan.</summary>
+    public string Aviso => SinTurno == 0 ? ""
+        : (SinTurno == 1 ? " 1 sin encontrar no se ha vuelto a consultar" : $" {SinTurno} sin encontrar no se han vuelto a consultar")
+          + " por falta de tiempo: pulsa otra vez «Reanalizar todo» para seguir.";
 }

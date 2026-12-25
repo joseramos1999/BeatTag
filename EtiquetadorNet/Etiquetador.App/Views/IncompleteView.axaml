@@ -12,7 +12,7 @@
         <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,8">
             <TextBlock Classes="titulo" Text="Fichas incompletas" />
             <TextBlock Classes="desc"
-                       Text="Canciones a las que les falta alguna etiqueta: artista, título, álbum, año, género o carátula. Son las que aparecen sin datos en los reproductores." />
+                       Text="Canciones a las que les falta alguna etiqueta: título, artista, género o año. Son las que aparecen sin datos en los reproductores." />
         </StackPanel>
 
         <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
@@ -45,7 +45,7 @@
                 <DataGridTextColumn Header="Título" Binding="{Binding Title}" Width="1.5*" MinWidth="90" />
                 <DataGridTextColumn Header="Artista" Binding="{Binding Artist}" Width="1.2*" MinWidth="80" />
                 <DataGridTextColumn Header="Género" Binding="{Binding Genre}" Width="90" MinWidth="60" />
-                <DataGridTextColumn Header="Año" Binding="{Binding Year}" Width="55" MinWidth="45" />
+                <DataGridTextColumn Header="Año" Binding="{Binding Year}" Width="55" MinWidth="55" />
             </DataGrid.Columns>
         </DataGrid>
     </DockPanel>

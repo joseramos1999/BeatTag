@@ -43,7 +43,7 @@ public class HuellasDuplicadosTests
     /// Un «fpcalc» de mentira: un .cmd en Windows y un guion de shell en el resto. Recibe los mismos
     /// argumentos que el de verdad y no los mira.
     /// </summary>
-    private static string ProgramaFalso(string dir, string nombre, string cuerpoCmd, string cuerpoSh)
+    internal static string ProgramaFalso(string dir, string nombre, string cuerpoCmd, string cuerpoSh)
     {
         if (OperatingSystem.IsWindows())
         {

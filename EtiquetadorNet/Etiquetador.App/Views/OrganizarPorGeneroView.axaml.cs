@@ -13,7 +13,9 @@ public partial class OrganizarPorGeneroView : UserControl
     public OrganizarPorGeneroView()
     {
         InitializeComponent();
-        GridBehaviors.EnableWidthMemory(this, "OrganizarPorGenero");
+        GridBehaviors.EnableWidthMemory(TablaDestinos, "OrganizarDestinos");
+        GridBehaviors.EnableWidthMemory(TablaOrigenes, "OrganizarOrigenes");
+        GridBehaviors.EnableWidthMemory(TablaOmitidas, "OrganizarOmitidas");
     }
 
     // Al volver a la página se mira si la vista previa sigue al día (las carpetas con ajustes de
