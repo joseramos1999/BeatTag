@@ -759,7 +759,8 @@ public sealed class UndoEngine
             catch (Exception e)
             {
                 outcome = Outcome.Error;
-                _log?.Log($"  deshacer ERROR [{Path.GetFileName(RutasDe(node).FirstOrDefault())}]: {e.Message}", LogKind.Err);
+                var rutas = RutasDe(node).ToList();
+                _log?.Log($"  deshacer ERROR [{Path.GetFileName(rutas.FirstOrDefault())}]: {ErroresDeArchivo.Motivo(rutas.FirstOrDefault(File.Exists) ?? "", e)}", LogKind.Err);
             }
             resultado[i] = outcome;
             if (outcome is Outcome.Missing or Outcome.Error) pendiente[i] = true;

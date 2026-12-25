@@ -635,6 +635,13 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
             _engine.Logger.Sum("(tirada CANCELADA: las cifras siguientes son parciales)");
             WriteAnalysisReport(seenResults);
         }
+        catch (Exception e)
+        {
+            ReponerEditadas();
+            _engine.Analysis.Save(); RowsView.Refresh();
+            Status = "Error durante el análisis: " + e.Message;
+            _engine.Logger.Error("Enriquecer: fallo al analizar", e);
+        }
         finally
         {
             _engine.StepProgress = null;   // deja de reportar al salir
@@ -1834,18 +1841,21 @@ public partial class EnrichViewModel : ViewModelBase, IEstadoPagina, IProgresoPa
                           + (huellas == null ? "todo lo pendiente" : $"{huellas.Count} cambio(s) elegidos") + "…");
         UndoResult res;
         var vuelven = 0;
+        var sinReleer = "";
         try
         {
             try { res = await Task.Run(() => _engine.DeshacerCambios(manifiesto, huellas, ct, r => vuelven = AsentarDeshacer(r))); }
             catch (Exception e) { NoSeHaDeshecho(e); return Status; }
             // M12: refleja el estado revertido releyendo solo esos archivos (las dos rutas de cada
             // registro), no las 15-20k canciones de todas las carpetas.
-            if (res.Tocadas.Count > 0) await _engine.Library.RefrescarAsync(res.Tocadas);
+            // Si eso falla (el registro ya lo anota LibraryStore), lo deshecho sigue estando deshecho.
+            try { if (res.Tocadas.Count > 0) await _engine.Library.RefrescarAsync(res.Tocadas); }
+            catch (Exception e) { sinReleer = $" ⚠ Los archivos están como antes, pero no se ha podido releer la biblioteca: {e.Message}. Pulsa «Escanear» en Biblioteca."; }
         }
         finally { IsBusy = false; _cts.Dispose(); _cts = null; }
 
         Status = ResumenDeshacer(res, vuelven, RetirarRevertidas(res),
-                                 nada: "No quedaba nada pendiente en esa ejecución.", reintento);
+                                 nada: "No quedaba nada pendiente en esa ejecución.", reintento) + sinReleer;
         return Status;
     }
 }

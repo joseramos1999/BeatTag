@@ -64,6 +64,32 @@ public class ReanalisisTests : IDisposable
         return _motor.AnalyzeCachedAsync(_cancion, o, o.Signature(), force);
     }
 
+    // La página se quedaba en «Escaneando biblioteca…» para siempre.
+    [Theory]
+    [InlineData("Incompletas")]
+    [InlineData("No encontradas")]
+    [InlineData("Enriquecer")]
+    public Task Si_el_escaneo_falla_la_pagina_lo_dice(string pagina) => UnSoloHilo.Ejecutar(async () =>
+    {
+        Poner("Library", new LibraryStore(_motor.Config, () => { }, new ScanCache(Path.Combine(_m.Dir, "otro.json")), _ => throw new IOException("disco ocupado")));
+
+        var (estado, ocupada) = pagina switch
+        {
+            "Incompletas" => await Analizar(new IncompleteViewModel(_motor), v => v.AnalyzeCommand.ExecuteAsync(null), v => (v.Status, v.IsBusy)),
+            "No encontradas" => await Analizar(new NotFoundViewModel(_motor), v => v.AnalyzeCommand.ExecuteAsync(null), v => (v.Status, v.IsBusy)),
+            _ => await Analizar(new EnrichViewModel(_motor), v => v.AnalyzeAsync(), v => (v.Status, v.IsBusy)),
+        };
+
+        Assert.EndsWith("disco ocupado", estado);
+        Assert.False(ocupada);
+
+        static async Task<(string, bool)> Analizar<T>(T vm, Func<T, Task> analizar, Func<T, (string, bool)> leer)
+        {
+            await analizar(vm);
+            return leer(vm);
+        }
+    });
+
     // ---------- La IA local no estaba ----------
 
     private static readonly string PropuestaIa = JsonSerializer.Serialize(new

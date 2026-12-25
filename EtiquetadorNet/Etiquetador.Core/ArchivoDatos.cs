@@ -74,25 +74,34 @@ public static class ArchivoDatos
                 fs.Write(bytes);
                 fs.Flush(flushToDisk: true);
             }
-            for (var intento = 1; ; intento++)
-            {
-                try
-                {
-                    if (File.Exists(archivo)) File.Replace(tmp, archivo, null);
-                    else File.Move(tmp, archivo);
-                    return;
-                }
-                catch (IOException) when (intento < IntentosIntercambio)
-                {
-                    Dj.ArchivoJson.TrasIntentoFallido?.Invoke(archivo, intento);
-                    Thread.Sleep(EsperaIntercambio);
-                }
-            }
+            Intercambiar(tmp, archivo);
         }
         catch
         {
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Pone el temporal ya escrito en lugar del archivo, con los reintentos de <see cref="Sustituir"/>.
+    /// Aparte para las huellas de audio, que se escriben sin montar antes cientos de megas en memoria.
+    /// </summary>
+    public static void Intercambiar(string tmp, string archivo)
+    {
+        for (var intento = 1; ; intento++)
+        {
+            try
+            {
+                if (File.Exists(archivo)) File.Replace(tmp, archivo, null);
+                else File.Move(tmp, archivo);
+                return;
+            }
+            catch (IOException) when (intento < IntentosIntercambio)
+            {
+                Dj.ArchivoJson.TrasIntentoFallido?.Invoke(archivo, intento);
+                Thread.Sleep(EsperaIntercambio);
+            }
         }
     }
 

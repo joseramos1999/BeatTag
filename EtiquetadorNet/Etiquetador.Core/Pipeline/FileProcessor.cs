@@ -324,6 +324,9 @@ public sealed class FileProcessor
                 if (it == null && firstTitleArtist.Length > 0 && firstArtist.Length > 0 && Nk2(firstTitleArtist, firstArtist) != Nk2(fnTitle, fnArtist)) { it = await _it.SearchAsync(firstTitleArtist, firstArtist, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool, expectedRemixer: remixerExigido).ConfigureAwait(false); if (it != null) variant = "principal"; }
                 if (it == null && firstTitle.Length > 0) { it = await _it.SearchAsync("", firstTitle, localDur, isEdit, ct, verbatim: manual, wantRemix: wantRemix, wantTool: wantTool, expectedRemixer: remixerExigido).ConfigureAwait(false); if (it != null) variant = "titulo"; }
             }
+            // Un remix de iTunes que no se pedía no cierra la búsqueda: se aparta, y solo vale si nadie más tiene la canción.
+            var (remixAjeno, viaRemix) = !forced && it is { Score: < 0 } && Regex.IsMatch(it.Title, DeezerProvider.RemixRe, RegexOptions.IgnoreCase) ? (it, variant) : (null, "");
+            if (remixAjeno != null) { it = null; variant = ""; }
             if (o.SpotifyId.Length > 0 && o.SpotifySecret.Length > 0
                 && (onlySp || (o.Spotify && dz == null && it == null && !forced)))
             {
@@ -352,6 +355,7 @@ public sealed class FileProcessor
                     }
                 }
             }
+            if (remixAjeno != null && primary == null && mb == null) { primary = it = remixAjeno; variant = viaRemix; }
             // Con coincidencia en el catálogo principal, Discogs ya no se consulta aquí: solo rellena
             // los huecos que dejen las demás fuentes (ver más abajo, junto al género).
 

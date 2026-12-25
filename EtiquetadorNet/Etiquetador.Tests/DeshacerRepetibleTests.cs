@@ -43,6 +43,32 @@ public class DeshacerRepetibleTests
         return (original, Linea(rec));
     }
 
+    // Con la canción abierta en exclusiva fallaba ya al leerla, y el registro daba el motivo del sistema, en inglés.
+    [WindowsFact]
+    public void Si_la_cancion_esta_abierta_en_otro_programa_lo_dice_y_se_puede_repetir()
+    {
+        var dir = Mp3Fixture.NewTempDir();
+        try
+        {
+            var paths = new AppPaths(dir);
+            Directory.CreateDirectory(paths.UndoDir);
+            var mp3 = Path.Combine(dir, "Tema.mp3");
+            var (original, linea) = AjustarVolumen(mp3, -2);
+            File.WriteAllText(Path.Combine(paths.UndoDir, "run_20261009_210800.jsonl"), linea + "\n");
+            var log = new Logger();
+            var registro = new List<string>();
+            log.OnLog += x => registro.Add(x.Message);
+
+            using (new FileStream(mp3, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.Equal(1, new UndoEngine(paths, log).UndoLastRun().Errors);
+
+            Assert.Contains(registro, x => x.Contains("[Tema.mp3]: Está abierto en otro programa"));
+            Assert.Equal(1, new UndoEngine(paths, log).UndoLastRun().Reverted);
+            Assert.Equal(original, File.ReadAllBytes(mp3));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
     // Caso real del 09-10 a las 21:08: 29 MP3 ajustados a −3 / −4,5 dB. Deshacer los devuelve a su
     // nivel; un segundo clic NO puede volver a subirlos: tiene que ir a la ejecución anterior.
     [Fact]

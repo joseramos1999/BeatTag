@@ -138,6 +138,23 @@ public class DeshacerUltimaTests : IDisposable
         Assert.Equal(new[] { "Después" }, Titulos(anterior));
     });
 
+    // Ya está deshecho: que después no se pueda releer la biblioteca no lo convierte en un fallo al deshacer.
+    [Fact]
+    public Task Si_tras_deshacer_no_se_puede_releer_la_biblioteca_se_dicen_las_dos_cosas() => UnSoloHilo.Ejecutar(async () =>
+    {
+        var biblioteca = new LibraryStore(new AppConfig { Folders = new() { _dir } }, () => { }, new ScanCache(_paths.ScanCachePath), _ => throw new IOException("disco ocupado"));
+        var motor = MotorDePrueba.Crear(_paths.DataDir, new Logger(), biblioteca);
+        var canciones = Ejecucion("run_20261001_100000.jsonl", TipoEjecucion.EdicionEtiquetas, "a.mp3");
+        var vm = new EnrichViewModel(motor);
+
+        await vm.DeshacerUltimaAsync(_ => Task.FromResult(true));
+
+        Assert.Equal(new[] { "Antes" }, Titulos(canciones));
+        Assert.StartsWith("Deshecho: 1 revertido", vm.Status);
+        Assert.Contains("no se ha podido releer la biblioteca", vm.Status);
+        Assert.False(vm.IsBusy);
+    });
+
     // El historial abierto por otro programa (OneDrive, el antivirus): antes el estado se quedaba en
     // «Deshaciendo la última ejecución…». Tampoco vale pasar a la anterior.
     [Fact]

@@ -45,8 +45,11 @@ public abstract partial class ScanViewModelBase : ViewModelBase, IEstadoPagina
         IsBusy = true;
         try
         {
-            if (!Store.IsScanned) { Status = "Escaneando biblioteca…"; await Store.ScanAsync(); } // Changed -> Recompute
-            else Recompute();
+            if (Store.IsScanned) { Recompute(); return; }
+            Status = "Escaneando biblioteca…";
+            try { await Store.ScanAsync(); }   // Changed -> Recompute
+            // El registro ya lo anota LibraryStore. Sin esto, el estado se quedaba en «Escaneando biblioteca…».
+            catch (System.Exception e) { Status = "No se ha podido escanear la biblioteca: " + e.Message; }
         }
         finally { SoltarOcupacion(); }
     }

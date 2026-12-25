@@ -235,6 +235,29 @@ public class FuentesDelAnalisisTests : IDisposable
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(r.New, "Alesso"));
     }
 
+    // iTunes solo tiene el remix y dura lo mismo: se proponía sin preguntar a quien sí tiene la canción.
+    [Theory]
+    [InlineData("Spotify", "Columbia")]
+    [InlineData("MusicBrainz", "Columbia")]
+    [InlineData("nadie", "Columbia (Tiesto Remix)")]   // si nadie más la tiene, queda para revisar
+    public async Task El_remix_que_no_se_pedia_no_cierra_la_busqueda(string quienLaTiene, string titulo)
+    {
+        _m.Red.Responde("itunes.apple.com/search", """{"results":[{"artistName":"Quevedo","trackName":"Columbia (Tiesto Remix)","trackTimeMillis":2000}]}""")
+              .Responde("accounts.spotify.com/api/token", Token)
+              .Responde("api.spotify.com/v1/search", quienLaTiene == "Spotify"
+                  ? """{"tracks":{"items":[{"name":"Columbia","artists":[{"name":"Quevedo"}],"duration_ms":2000}]}}""" : """{"tracks":{"items":[]}}""")
+              .Responde("musicbrainz.org", quienLaTiene == "MusicBrainz" ? CatalogoFalso.MusicBrainz(100, "Columbia", "Quevedo").ToJsonString() : """{"recordings":[]}""");
+
+        var r = await Procesador().ProcessAsync(Cancion("Quevedo - Columbia.mp3"), isAcapella: false, new ProcessOptions
+        {
+            Deezer = false, Itunes = true, Spotify = true, SpotifyId = "id", SpotifySecret = "secreto", MusicBrainz = true,
+        });
+
+        Assert.Equal(("Quevedo", titulo), (r.Artist, r.Title));
+        // Lo que solo encuentra MusicBrainz va siempre a revisión.
+        Assert.Equal(quienLaTiene != "Spotify", r.Revisar.Length > 0 || double.Parse(r.Score, System.Globalization.CultureInfo.InvariantCulture) < 0);
+    }
+
     // Con Spotify en pausa por sus 429 no se le pregunta: guardarla como «no encontrada» la cerraba.
     [Fact]
     public async Task Con_Spotify_en_pausa_la_cancion_cuenta_como_no_preguntada()

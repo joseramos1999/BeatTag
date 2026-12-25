@@ -155,7 +155,8 @@ public partial class EditorViewModel : ViewModelBase, IEstadoPagina, IPaginaVisi
     private void PlayPreview()
     {
         if (SelectedTrack == null) return;
-        try { _engine.Preview.Toggle(SelectedTrack.FilePath); Status = "Reproduciendo (≈25% del tema)…"; }
+        // Si suena o no lo dice el botón: el texto se quedaba en «Reproduciendo…» también al parar y con un archivo dañado.
+        try { _engine.Preview.Toggle(SelectedTrack.FilePath); Status = "Editando: " + SelectedTrack.FileName; }
         catch (Exception e) { Status = "No se pudo reproducir (¿formato sin soporte?): " + e.Message; }
     }
 

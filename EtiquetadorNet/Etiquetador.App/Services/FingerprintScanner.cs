@@ -365,7 +365,7 @@ public sealed class FingerprintScanner
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 1 << 16))
                 JsonSerializer.Serialize(fs, _cache);
-            File.Move(tmp, _cacheFile, true);
+            ArchivoDatos.Intercambiar(tmp, _cacheFile);
         }
         catch (Exception e)
         {

@@ -41,6 +41,26 @@ public class EscrituraDeDatosTests : IDisposable
         finally { ArchivoJson.TrasIntentoFallido = null; }
     }
 
+    // Las huellas de audio tienen su propio guardado (se escriben sin montar antes el texto en memoria): si
+    // coincidía con el cierre, se perdían horas de cálculo.
+    [WindowsFact]
+    public void Las_huellas_tambien_esperan_a_que_se_suelte_el_archivo()
+    {
+        var archivo = new AppPaths(_dir).FingerprintCachePath;
+        var borrada = Path.Combine(_dir, "ya no está.mp3");
+        Directory.CreateDirectory(Path.GetDirectoryName(archivo)!);
+        File.WriteAllText(archivo, System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object> { [borrada] = new { M = 1L, S = 1L, F = new[] { 1, 2, 3 } } }));
+        var huellas = new Etiquetador.App.Services.FingerprintScanner(archivo, "");
+        huellas.Get(borrada);   // la carga
+        Assert.Equal(1, huellas.Podar(new HashSet<string>(), new[] { _dir }));
+        using var lector = new FileStream(archivo, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+
+        var (_, fallos) = Contando(archivo, () => { huellas.Save(); return ""; }, lector.Dispose);
+
+        Assert.Equal(new[] { 1 }, fallos);
+        Assert.DoesNotContain("ya no", File.ReadAllText(archivo));
+    }
+
     // El bloqueo se suelta tras el primer intento fallido, no tras una espera: no depende de la velocidad
     // de la máquina. En macOS los bloqueos de archivo son orientativos y el intercambio no falla.
     [WindowsTheory]

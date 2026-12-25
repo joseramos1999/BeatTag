@@ -203,6 +203,12 @@ public partial class NotFoundViewModel : ViewModelBase, IEstadoPagina, IProgreso
                    + (avisoIa.Length > 0 ? "  ⚠ " + avisoIa : "");
         }
         catch (OperationCanceledException) { _engine.Analysis.Save(); RowsView.Refresh(); Status = $"Cancelado ({Rows.Count} no encontradas hasta ahora)."; }
+        catch (Exception e)
+        {
+            _engine.Analysis.Save(); RowsView.Refresh();
+            Status = "Error durante el análisis: " + e.Message;
+            _engine.Logger.Error("No encontradas: fallo al analizar", e);
+        }
         finally { IsBusy = false; _cts.Dispose(); _cts = null; }
     }
 
